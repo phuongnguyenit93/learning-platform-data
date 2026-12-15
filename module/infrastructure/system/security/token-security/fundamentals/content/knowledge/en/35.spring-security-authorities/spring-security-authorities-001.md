@@ -1,50 +1,50 @@
-# GrantedAuthority từ scope
+# GrantedAuthority from Scope
 
-Giả sử Invoice API của một hệ thống Java dùng **Spring Security 6** để bảo vệ endpoint `GET /api/invoices/INV-42`. Authorization Server (AS) phát **access token** với scope `invoice:read`. Resource Server (RS) kiểm token hợp lệ, Spring chuyển scope này thành một `GrantedAuthority` mang tên **`SCOPE_invoice:read`**, rồi kiểm quyền tại route hoặc method:
+Suppose an Invoice API in a Java system uses **Spring Security 6** to protect the `GET /api/invoices/INV-42` endpoint. The Authorization Server (AS) issues an **access token** with the scope `invoice:read`. The Resource Server (RS) validates the token, Spring converts this scope into a `GrantedAuthority` named **`SCOPE_invoice:read`**, and then checks permissions at the route or method level:
 
 ~~~java
 @PreAuthorize("hasAuthority('SCOPE_invoice:read')")
 public InvoiceDto findInvoice(String invoiceId) {
-    // Vẫn phải kiểm user có quyền với CHÍNH hóa đơn này.
+    // Still must check that the user has permission for THIS specific invoice.
     return invoiceService.loadAuthorizedInvoice(invoiceId);
 }
 ~~~
 
-Đoạn mã có ý nghĩa **chỉ khi** người dùng/ứng dụng đã được xác thực bởi trusted access-token validation pipeline, Spring đã bật **method security**, và phần business code thực hiện kiểm quyền object. Việc token chứa `scope=invoice:read` **không có nghĩa** người cầm token được xem mọi hóa đơn của mọi tenant.
+This code is meaningful **only when** the user/application has been authenticated by a trusted access-token validation pipeline, Spring has **method security** enabled, and the business code enforces object-level authorization. A token containing `scope=invoice:read` **does not mean** the token bearer may view every invoice of every tenant.
 
-Bài **“GrantedAuthority từ scope”** thuộc chương **Spring Security authorities** của module **Security Token Security Fundamentals**. Trọng tâm là đường đi từ **OAuth 2.0 scope trong JWT hoặc opaque token** đến **`GrantedAuthority`/`Authentication`** trong Spring Security, cách cấu hình `JwtGrantedAuthoritiesConverter`, `JwtAuthenticationConverter`, opaque introspection, `hasAuthority` so với `hasRole`, xử lý multi-issuer/multi-tenant và kiểm thử các lỗi phân quyền.
+The lesson **"GrantedAuthority from Scope"** belongs to the **Spring Security authorities** chapter of the **Security Token Security Fundamentals** module. The focus is the path from **OAuth 2.0 scopes in a JWT or opaque token** to **`GrantedAuthority`/`Authentication`** in Spring Security, configuring `JwtGrantedAuthoritiesConverter`, `JwtAuthenticationConverter`, opaque introspection, `hasAuthority` vs. `hasRole`, handling multi-issuer/multi-tenant setups, and testing authorization flaws.
 
-**Nguyên tắc xuyên suốt:** **Scope là quyền được Authorization Server cấp cho một access token; `GrantedAuthority` là cách Spring Security biểu diễn quyền trong một phiên xác thực.** Mapping scope → authority phải dựa trên **token đã được xác minh**, theo **issuer, audience, token type và chính sách của chính API**. Mapping đúng không thay authorization đối tượng, xác minh token, giới hạn scope, revoke hoặc chống token bị đánh cắp/phát lại.
+**Overarching principle:** **A scope is a permission granted by the Authorization Server to an access token; a `GrantedAuthority` is how Spring Security represents a permission within an authentication session.** Mapping scope → authority must rely on a **verified token**, aligned with **issuer, audience, token type, and the API's own policy**. Correct mapping does not replace object authorization, token verification, scope minimization, revocation, or protection against stolen/replayed tokens.
 
-## 1. Bốn tầng phải phân biệt: token, scope, authority và quyền nghiệp vụ
+## 1. Four Layers to Distinguish: Token, Scope, Authority, and Business Permission
 
-Một request đến Invoice API đi qua những tầng độc lập:
+A request to the Invoice API passes through independent layers:
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi access token"] --> B{"RS xác minh JWT hoặc introspection"}
-    B -- "Token sai/expired/inactive" --> X["401 Unauthorized / invalid_token"]
-    B -- "Hợp lệ" --> C["Lấy trusted scope/scp metadata"]
+    A["Client sends access token"] --> B{"RS verifies JWT or introspection"}
+    B -- "Invalid/expired/inactive token" --> X["401 Unauthorized / invalid_token"]
+    B -- "Valid" --> C["Extract trusted scope/scp metadata"]
     C --> D["Converter: scope -> GrantedAuthority SCOPE_*"]
-    D --> E["Authentication trong SecurityContext"]
-    E --> F{"Route/method yêu cầu đúng authority?"}
-    F -- "Không" --> Y["403 Forbidden / insufficient_scope khi phù hợp"]
-    F -- "Có" --> G{"Tenant, ownership và policy đối tượng?"}
-    G -- "Không" --> Y
-    G -- "Có" --> H["Thực hiện API và audit"]
+    D --> E["Authentication in SecurityContext"]
+    E --> F{"Route/method requires matching authority?"}
+    F -- "No" --> Y["403 Forbidden / insufficient_scope when appropriate"]
+    F -- "Yes" --> G{"Tenant, ownership, and object policy?"}
+    G -- "No" --> Y
+    G -- "Yes" --> H["Execute API and audit"]
 ~~~
 
-| Khái niệm | Thuộc về | Ví dụ | Câu hỏi nó trả lời |
+| Concept | Belongs To | Example | Question It Answers |
 |---|---|---|---|
-| **Access token** | OAuth 2.0, do AS cấp | JWT JWS, JWE hoặc opaque string | Credential nào đang được trình tới RS? |
-| **Scope** | AS cấp cho grant/token, RS hiểu theo contract | `invoice:read`, `invoice:write` | Token được phép thực hiện **loại thao tác** nào? |
-| **`GrantedAuthority`** | Spring Security | `SimpleGrantedAuthority("SCOPE_invoice:read")` | Spring đã map claim thành một quyền ứng dụng ra sao? |
-| **`Authentication`** | Spring Security | `JwtAuthenticationToken` / `BearerTokenAuthentication` | Principal nào đã được xác thực và có authorities nào? |
-| **Domain/business permission** | Application/Resource Server | “An được xem hóa đơn INV-42 của tenant A” | Actor có quyền trên **đối tượng cụ thể** không? |
+| **Access token** | OAuth 2.0, issued by AS | JWT JWS, JWE, or opaque string | Which credential is being presented to the RS? |
+| **Scope** | Granted by AS for grant/token, interpreted by RS per contract | `invoice:read`, `invoice:write` | Which **category of operations** is the token permitted to perform? |
+| **`GrantedAuthority`** | Spring Security | `SimpleGrantedAuthority("SCOPE_invoice:read")` | How did Spring map the claim into an application permission? |
+| **`Authentication`** | Spring Security | `JwtAuthenticationToken` / `BearerTokenAuthentication` | Which principal was authenticated and what authorities does it hold? |
+| **Domain/business permission** | Application/Resource Server | "An may view invoice INV-42 of tenant A" | Does the actor have permission on **the specific object**? |
 
-**Không đánh đồng `scope` với vai trò `ROLE_ADMIN`**, và cũng không coi `Authentication.isAuthenticated() == true` là bằng chứng user có quyền làm mọi thao tác.
+**Never equate `scope` with a `ROLE_ADMIN` role**, and never treat `Authentication.isAuthenticated() == true` as proof that the user is authorized to perform every operation.
 
-### Hai quyết định khác nhau
+### Two Different Decisions
 
 ~~~text
 Route-level permission:
@@ -55,11 +55,11 @@ Object-level permission:
   to invoice INV-42?
 ~~~
 
-Thứ nhất có thể kiểm bằng Spring `hasAuthority`. Thứ hai thường cần domain service, repository query đã giới hạn owner/tenant hoặc một authorization policy engine. Bỏ tầng thứ hai có thể tạo **BOLA/IDOR** dù OAuth token hoàn toàn hợp lệ.
+The first can be checked with Spring's `hasAuthority`. The second typically requires a domain service, an owner/tenant-scoped repository query, or an authorization policy engine. Skipping the second layer can introduce **BOLA/IDOR** even when the OAuth token is completely valid.
 
-## 2. Scope OAuth 2.0 là gì và vì sao chỉ scope được cấp mới có giá trị?
+## 2. What Is an OAuth 2.0 Scope and Why Do Only Granted Scopes Count?
 
-Theo OAuth 2.0, `scope` mô tả phạm vi quyền được đề nghị và được AS cấp theo chính sách. Client có thể *request* scope, nhưng **AS quyết định grant cuối cùng**. Request:
+Under OAuth 2.0, `scope` describes the scope of access requested and granted by the AS per policy. A client can *request* a scope, yet **the AS decides the final grant**. Request:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -70,9 +70,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=invoice%3Aread
 ~~~
 
-Không phải lời tuyên bố “Client xin `invoice:admin` thì lập tức có `invoice:admin`”. AS phải kiểm client registration, grant type, user consent/delegation khi có, resource/audience và policy trước khi cấp token.
+It is not a self-fulfilling claim where "Client asks for `invoice:admin` and immediately receives `invoice:admin`." The AS must evaluate client registration, grant type, user consent/delegation when present, resource/audience, and policy before issuing a token.
 
-### Access token JWT minh họa
+### Illustrative JWT Access Token
 
 ~~~json
 {
@@ -88,9 +88,9 @@ Không phải lời tuyên bố “Client xin `invoice:admin` thì lập tức c
 }
 ~~~
 
-Đây là **payload minh họa**, chưa phải một JWT đã được ký. Bất kỳ ai cũng có thể viết JSON như vậy; RS chỉ được tin claims **sau** khi signature/issuer/audience/time/token type đã được kiểm hoặc sau introspection trusted.
+This is an **illustrative payload**, not yet a signed JWT. Anyone can write JSON like that; the RS must trust claims **only after** signature/issuer/audience/time/token-type verification or trusted introspection.
 
-### Cú pháp scope thường là một chuỗi có các phần tử phân tách bằng dấu cách
+### Scope Syntax Is Usually a Space-Delimited String
 
 ~~~text
 scope = "invoice:read invoice:export"
@@ -103,11 +103,11 @@ DO NOT:
   "invoice:read" in "invoice:read-all" by substring
 ~~~
 
-Trong RFC 6749, một chuỗi scope là **danh sách scope-token phân cách bằng SP**; từng token có định danh riêng. `invoice:read-all` không tự tương đương `invoice:read`. Scope **có thể mang dạng phân cấp theo convention của AS**, nhưng **không có quyền kế thừa “admin implies read” mặc định từ OAuth hoặc Spring**.
+In RFC 6749, a scope string is a **list of space-separated scope-tokens**; each token has its own distinct identifier. `invoice:read-all` does not automatically equal `invoice:read`. Scopes **may look hierarchical by AS convention**, yet **neither OAuth nor Spring provides default "admin implies read" inheritance**.
 
-### Scope, audience và resource indicator
+### Scope, Audience, and Resource Indicator
 
-Hai token có cùng scope nhưng audience khác nhau:
+Two tokens with identical scopes yet different audiences:
 
 ~~~text
 Token A:
@@ -121,15 +121,15 @@ Token B:
   scope=read
 ~~~
 
-**Invoice API phải từ chối token B**, dù `read` có vẻ phù hợp. Scope được diễn giải trong **ngữ cảnh issuer + resource/audience + API contract**. RFC 8707 Resource Indicators có thể giúp AS cấp token đúng tài nguyên; RS vẫn phải kiểm audience.
+**The Invoice API must reject Token B**, even though `read` looks matching. Scopes are interpreted within the **context of issuer + resource/audience + API contract**. RFC 8707 Resource Indicators help the AS issue tokens scoped to the right resource; the RS must still validate audience.
 
-### Client credentials không đại diện cho người dùng cuối
+### Client Credentials Do Not Represent an End User
 
-Token từ `client_credentials` có thể đại diện cho **workload/client identity**, không cho `sub=user:an`. Nếu nó mang `invoice:read`, API có thể cho **service** đọc hóa đơn theo một workload permission riêng; không được tự gán người dùng An hoặc bỏ tenant isolation.
+A token from `client_credentials` may represent a **workload/client identity**, not `sub=user:an`. If it carries `invoice:read`, the API may let the **service** read invoices under a dedicated workload permission; never automatically attribute it to user An or bypass tenant isolation.
 
-## 3. `GrantedAuthority`: giá trị quyền mà Spring hiểu
+## 3. `GrantedAuthority`: Permission Values Understood by Spring
 
-Trong Spring Security, interface `GrantedAuthority` biểu diễn một quyền được gắn với `Authentication`. Với quyền đơn giản, framework thường dùng `SimpleGrantedAuthority`:
+In Spring Security, the `GrantedAuthority` interface represents an authority attached to `Authentication`. For simple permissions, the framework commonly uses `SimpleGrantedAuthority`:
 
 ~~~java
 import org.springframework.security.core.GrantedAuthority;
@@ -142,7 +142,7 @@ String value = readInvoice.getAuthority();
 // value = "SCOPE_invoice:read"
 ~~~
 
-### `Authentication` gói principal và authorities
+### `Authentication` Wraps Principal and Authorities
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -155,18 +155,18 @@ Authentication authentication =
 if (authentication != null && authentication.isAuthenticated()) {
     for (GrantedAuthority authority :
             authentication.getAuthorities()) {
-        // Chỉ log loại quyết định đã khử nhạy cảm nếu cần;
-        // không log raw bearer token/principal secrets.
+        // Log only sanitized decision categories if needed;
+        // never log raw bearer tokens or principal secrets.
         String name = authority.getAuthority();
     }
 }
 ~~~
 
-**Không tạo một `Authentication` với `authenticated=true` từ `scope` do browser gửi trong JSON body.** Framework phải tạo principal sau trusted authentication provider: JWT verification, opaque introspection, session authentication hoặc một mechanism được review.
+**Never construct an `Authentication` with `authenticated=true` from a `scope` sent by a browser in a JSON body.** The framework must create the principal through a trusted authentication provider: JWT verification, opaque introspection, session authentication, or a reviewed mechanism.
 
-### `GrantedAuthority` không phải tự nhiên đến từ mọi JWT claim
+### `GrantedAuthority` Does Not Automatically Come from Every JWT Claim
 
-JWT có thể chứa:
+A JWT may contain:
 
 ~~~json
 {
@@ -176,15 +176,15 @@ JWT có thể chứa:
 }
 ~~~
 
-Spring Security **không mặc định chuyển mọi claim thành authority**. Mapping phụ thuộc converter và token profile. Một custom converter có thể thêm roles/permissions, nhưng không được biến các claims **chưa được AS cấp quyền và RS thỏa thuận** thành quyền admin.
+Spring Security **does not convert every claim into an authority by default**. Mapping depends on the converter and token profile. A custom converter can add roles/permissions, yet must never turn claims **not authorized by the AS and agreed upon by the RS** into admin rights.
 
-### Authority thường là chuỗi, không phải ACL hoàn chỉnh
+### Authorities Are Usually Strings, Not Complete ACLs
 
-`SCOPE_invoice:read` chỉ là một tên authority. Không có thông tin record `INV-42`, tenant `A`, người thụ hưởng, số tiền hay điều kiện thời gian trong chuỗi đó. Nếu hệ thống cố nhồi mọi object ID vào scope, token/authority có thể phình to, khó revoke và không phản ánh quyền động. Dùng domain authorization khi cần.
+`SCOPE_invoice:read` is just an authority name. That string carries no information about record `INV-42`, tenant `A`, beneficiary, amount, or time conditions. Packing every object ID into scopes causes tokens and authorities to bloat, complicates revocation, and fails to reflect dynamic permissions. Use domain authorization where needed.
 
-## 4. Default mapping: từ `scope`/`scp` sang `SCOPE_*` trong JWT
+## 4. Default Mapping: From `scope`/`scp` to `SCOPE_*` in JWT
 
-Trong Spring Security OAuth2 Resource Server, **`JwtGrantedAuthoritiesConverter`** có thể đọc claims thường gặp `scope` hoặc `scp` của `Jwt` và tạo `GrantedAuthority` với **prefix mặc định `SCOPE_`**.
+In Spring Security OAuth2 Resource Server, **`JwtGrantedAuthoritiesConverter`** reads common claims `scope` or `scp` from a `Jwt` and creates `GrantedAuthority` instances with the **default prefix `SCOPE_`**.
 
 ~~~json
 {
@@ -194,14 +194,14 @@ Trong Spring Security OAuth2 Resource Server, **`JwtGrantedAuthoritiesConverter`
 }
 ~~~
 
-Các authorities kỳ vọng với converter mặc định:
+Expected authorities with the default converter:
 
 ~~~text
 SCOPE_invoice:read
 SCOPE_invoice:export
 ~~~
 
-Một token có thể dùng `scp` tùy issuer/contract:
+A token may use `scp` depending on the issuer/contract:
 
 ~~~json
 {
@@ -210,9 +210,9 @@ Một token có thể dùng `scp` tùy issuer/contract:
 }
 ~~~
 
-Trong các phiên bản Spring Security 6.x phổ biến, converter hỗ trợ well-known authorities claims, trong đó có `scope` và `scp`, và xử lý string/collection theo contract. **Đừng dựa vào suy đoán nếu AS đưa cả hai claims với giá trị khác nhau**: cần chọn một nguồn authoritative rõ bằng cấu hình, kiểm dependency/version và viết test.
+Across common Spring Security 6.x versions, the converter supports well-known authority claims including `scope` and `scp`, handling strings or collections per contract. **Do not rely on guesswork if an AS emits both claims with differing values**: explicitly select one authoritative source in configuration, verify the dependency/version, and write tests.
 
-### Luồng mặc định của JWT Resource Server
+### Default Flow of a JWT Resource Server
 
 ~~~text
 HTTP request:
@@ -237,9 +237,9 @@ JwtAuthenticationToken(principal=Jwt, authorities)
 AuthorizationManager / @PreAuthorize / business authorization
 ~~~
 
-**Trật tự là yếu tố bảo mật:** Không đọc `scope` từ `Jwt` payload chưa verify rồi cấp `SimpleGrantedAuthority`. Đầu tiên RS phải xác thực JWT đúng issuer/JWKS/algorithm/time/audience/token type, sau đó mới map scopes.
+**Ordering is a security factor:** Never read `scope` from an unverified `Jwt` payload and grant `SimpleGrantedAuthority`. First the RS must authenticate the JWT against the right issuer/JWKS/algorithm/time/audience/token type, and only then map scopes.
 
-### Prefix `SCOPE_` do Spring tạo, không phải OAuth claim
+### The `SCOPE_` Prefix Is Added by Spring, Not an OAuth Claim
 
 ~~~text
 JWT claim:      scope = "invoice:read"
@@ -249,11 +249,11 @@ JWT claim:      scope = "invoice:write"
 Spring authority:     "SCOPE_invoice:write"
 ~~~
 
-OAuth scope **không nhất thiết chứa chuỗi `SCOPE_`**. Nếu token bất ngờ chứa `scope="SCOPE_invoice:read"`, converter mặc định có thể tạo `SCOPE_SCOPE_invoice:read`; đó thường là lỗi contract/claim mapping. Đừng sửa bằng cách bắt đầu so sánh substring.
+OAuth scopes **do not inherently contain the string `SCOPE_`**. If a token unexpectedly carries `scope="SCOPE_invoice:read"`, the default converter may produce `SCOPE_SCOPE_invoice:read`; that typically signals a contract/claim-mapping bug. Never patch around it by switching to substring comparisons.
 
-## 5. `hasAuthority`, `hasRole` và `ROLE_` khác nhau thế nào?
+## 5. How Do `hasAuthority`, `hasRole`, and `ROLE_` Differ?
 
-`hasAuthority` kiểm **tên authority chính xác**. `hasRole` thường áp **role prefix `ROLE_`** theo Spring Security conventions; hệ thống có thể cấu hình role prefix khác, nên phải kiểm application configuration.
+`hasAuthority` checks the **exact authority name**. `hasRole` typically applies the **`ROLE_` role prefix** per Spring Security conventions; systems can configure a different role prefix, so always inspect application configuration.
 
 ~~~java
 // Scope authority:
@@ -261,53 +261,53 @@ OAuth scope **không nhất thiết chứa chuỗi `SCOPE_`**. Nếu token bất
 
 // Role authority:
 @PreAuthorize("hasRole('ADMIN')")
-// Thông thường kiểm authority "ROLE_ADMIN".
+// Typically checks authority "ROLE_ADMIN".
 
-// Tên exact:
+// Exact name:
 @PreAuthorize("hasAuthority('ROLE_ADMIN')")
 ~~~
 
-| Điều kiện | Thực tế thường kiểm | Token chỉ có `scope=invoice:read` có đáp ứng? |
+| Condition | What Is Typically Checked | Does a Token with Only `scope=invoice:read` Satisfy It? |
 |---|---|---|
-| `hasAuthority("SCOPE_invoice:read")` | Authority đúng chuỗi đó | **Có**, nếu converter đã map chuẩn |
-| `hasAuthority("invoice:read")` | Authority không prefix | **Không** theo converter mặc định |
-| `hasRole("invoice:read")` | Thường `ROLE_invoice:read` | **Không**, vì scope không thành role |
-| `hasRole("ADMIN")` | Thường `ROLE_ADMIN` | **Không**, trừ khi app cấp role có kiểm |
-| `isAuthenticated()` | Authentication được framework coi đã xác thực | **Không chứng minh có scope cần thiết** |
-| `permitAll()` | Bỏ điều kiện authentication/authorization ở matcher này | **Không** thích hợp cho private business API |
+| `hasAuthority("SCOPE_invoice:read")` | Exact string authority | **Yes**, if the converter mapped it properly |
+| `hasAuthority("invoice:read")` | Authority without prefix | **No** under the default converter |
+| `hasRole("invoice:read")` | Typically `ROLE_invoice:read` | **No**, because scopes do not become roles |
+| `hasRole("ADMIN")` | Typically `ROLE_ADMIN` | **No**, unless the app grants controlled roles |
+| `isAuthenticated()` | Authentication considered authenticated by framework | **Does not prove the required scope is present** |
+| `permitAll()` | Skips authentication/authorization checks on this matcher | **Not** appropriate for private business APIs |
 
-### Anti-pattern thường gặp
+### Common Anti-Pattern
 
 ~~~java
-// SAI với JWT default scope -> SCOPE_invoice:read.
+// WRONG with default JWT scope -> SCOPE_invoice:read.
 @PreAuthorize("hasRole('invoice:read')")
 public InvoiceDto getInvoice(String id) { /* ... */ }
 ~~~
 
-Lỗi phổ biến có hai dạng:
+Common mistakes take two forms:
 
-1. **False deny:** Token có scope nhưng method kiểm sai prefix, dẫn tới 403.
-2. **Privilege escalation:** Developer thấy lỗi rồi cho `permitAll()` hoặc đổi prefix global không kiểm toàn bộ role policy, vô tình mở endpoint.
+1. **False deny:** The token carries the scope, yet the method checks the wrong prefix, resulting in 403.
+2. **Privilege escalation:** A developer sees the failure and changes it to `permitAll()` or alters the global prefix without auditing the full role policy, accidentally exposing the endpoint.
 
-**Cách sửa đúng:** xác định source claim và converter output, sau đó sử dụng `hasAuthority("SCOPE_invoice:read")` hoặc custom mapping **được thiết kế và kiểm thử nhất quán**.
+**Right fix:** determine the source claim and converter output, then use `hasAuthority("SCOPE_invoice:read")` or a custom mapping **designed and tested consistently**.
 
-### Không tự suy roles từ scope
+### Never Infer Roles Automatically from Scopes
 
-`scope=invoice:admin` **không tự sinh** `ROLE_ADMIN`. Nếu hệ thống có chính sách ánh xạ một OAuth scope thành application role, hãy khai báo **chính sách explicit theo issuer/resource/client**, không dùng `replace("SCOPE_", "ROLE_")` để “tiện lợi”.
+`scope=invoice:admin` **does not automatically produce** `ROLE_ADMIN`. If the system has a policy mapping an OAuth scope to an application role, declare an **explicit policy per issuer/resource/client** rather than using `replace("SCOPE_", "ROLE_")` for "convenience."
 
-## 6. Đừng để converter trở thành lỗ hổng authorization
+## 6. Do Not Let the Converter Become an Authorization Vulnerability
 
-Converter chạy sau xác thực nhưng **đầu vào scope vẫn phản ánh quyền AS cấp theo một contract**. Rủi ro xuất hiện khi:
+The converter runs after authentication, yet **the input scope still reflects grants issued by the AS under a contract**. Risks emerge when:
 
-- RS tin **issuer sai**, không kiểm audience hoặc chấp nhận ID token thay access token.
-- AS cấp scope chưa giới hạn theo client/resource nhưng RS xem như quyền toàn cục.
-- Converter map một custom claim như `user_supplied_roles` thành `ROLE_ADMIN`.
-- Multi-issuer RS gộp scope của hai nhà cung cấp không cùng nghĩa.
-- Code đặt `SCOPE_*` vào authentication trước khi token được verify.
-- Ứng dụng map `scope=read` thành quyền `read-all-tenants` không có tenant binding.
-- Quyền bị revoke nhưng **JWT cũ còn `exp`**, còn converter vẫn map claims cũ.
+- The RS trusts the **wrong issuer**, skips audience validation, or accepts ID tokens in place of access tokens.
+- The AS grants scopes unconstrained by client/resource while the RS treats them as global rights.
+- The converter maps a custom claim such as `user_supplied_roles` to `ROLE_ADMIN`.
+- A multi-issuer RS merges scopes from two providers that do not share the same meaning.
+- Code puts `SCOPE_*` into authentication before the token is verified.
+- The application maps `scope=read` to `read-all-tenants` permission without tenant binding.
+- Permissions are revoked yet **an old JWT remains before `exp`**, and the converter keeps mapping old claims.
 
-### Threat model ngắn
+### Brief Threat Model
 
 ~~~text
 AS-A issues JWT for Payroll API:
@@ -324,13 +324,13 @@ Correct:
   token purpose and lifetime BEFORE authority mapping.
 ~~~
 
-**Độ tin cậy của `GrantedAuthority` phụ thuộc toàn bộ chuỗi**: AS đã cấp quyền hợp lệ, token được xác minh đúng, converter map đúng semantics, và RS còn thực thi quyền tài nguyên. Một claim đúng cú pháp nhưng sai nguồn hoặc sai audience vẫn phải bị từ chối.
+**The trustworthiness of `GrantedAuthority` depends on the entire chain**: the AS issued valid grants, the token was properly verified, the converter mapped semantics faithfully, and the RS enforces resource-level rights. A syntactically valid claim from the wrong source or wrong audience must still be rejected.
 
-## 7. Spring Security 6: cấu hình JWT Resource Server và route authorities
+## 7. Spring Security 6: Configuring JWT Resource Server and Route Authorities
 
-Ví dụ Invoice API **chỉ nhận access token bằng `Authorization: Bearer` header**, không chấp nhận `HttpSession`/cookie làm authentication tại các API routes. Đây là giả định quan trọng khi cấu hình CSRF và stateless session.
+In this example, the Invoice API **accepts access tokens exclusively via the `Authorization: Bearer` header**, never accepting `HttpSession`/cookies as authentication on API routes. This is a critical assumption when configuring CSRF and stateless sessions.
 
-### Trusted issuer và JWKS
+### Trusted Issuer and JWKS
 
 ~~~yaml
 spring:
@@ -342,9 +342,9 @@ spring:
           jwk-set-uri: https://auth.example.test/oauth2/jwks
 ~~~
 
-Hai URI chỉ là **ví dụ**; production phải lấy từ trusted issuer registration/discovery. Khi đặt cả `issuer-uri` và `jwk-set-uri`, Spring Boot/Security phiên bản tương thích có thể dùng JWKS URI trực tiếp nhưng vẫn kiểm issuer; **phải xác minh config/version thực tế**. Dù cấu hình đúng, **audience của Invoice API không tự xuất hiện từ tên issuer**: cần validator audience riêng khi API contract yêu cầu.
+Both URIs are **examples only**; production must obtain them from trusted issuer registration/discovery. When setting both `issuer-uri` and `jwk-set-uri`, compatible Spring Boot/Security versions may use the JWKS URI directly while still validating the issuer; **verify actual config/version behavior**. Even when properly configured, **the Invoice API's audience is not inferred from the issuer name**: a dedicated audience validator is required whenever the API contract demands it.
 
-### Route-level authorization
+### Route-Level Authorization
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -364,8 +364,8 @@ class InvoiceJwtRouteSecurity {
             throws Exception {
         http
             .securityMatcher("/api/invoices/**")
-            // Chỉ dành cho endpoint Bearer-header-only.
-            // Nếu chấp nhận browser auth cookie, phải giữ CSRF defense.
+            // Only for Bearer-header-only endpoints.
+            // If browser auth cookies are accepted, keep CSRF defenses.
             .csrf(csrf -> csrf.disable())
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -384,17 +384,17 @@ class InvoiceJwtRouteSecurity {
 }
 ~~~
 
-**Đọc chính xác đoạn cấu hình:** `requestMatchers(HttpMethod.GET, ...).hasAuthority(...)` kiểm authority trên request **sau khi Resource Server đã xác thực JWT**. `STATELESS` chỉ nói không dùng HTTP session để lưu authentication state trên những routes này; nó **không** làm request miễn khỏi issuer/audience/expiry validation.
+**Reading the configuration accurately:** `requestMatchers(HttpMethod.GET, ...).hasAuthority(...)` evaluates the authority on requests **after the Resource Server has verified the JWT**. `STATELESS` only means HTTP sessions are not used to store authentication state across these routes; it **does not** exempt requests from issuer/audience/expiry validation.
 
-### Lưu ý filter chain
+### Filter Chain Notes
 
-- `securityMatcher("/api/invoices/**")` giới hạn **filter chain**, còn `requestMatchers` giới hạn quyền **bên trong chain**.
-- **Filter chain khác** phải bảo vệ các routes còn lại; nếu không có catch-all an toàn, một endpoint có thể bị bỏ qua các security filters tùy cấu hình.
-- Nếu có BFF cùng process dùng browser cookie ở `/web/**`, phải có chain riêng với **CSRF enabled**, session protection và thứ tự matcher đúng.
-- Chỉ disable CSRF vì **credential trên route này không được browser tự đính kèm**. Nếu một gateway/bộ lọc khác chấp nhận cookie làm auth, phải đánh giá lại.
-- Việc một scope được cấp không thay ownership check tại service/repository.
+- `securityMatcher("/api/invoices/**")` scopes the **filter chain**, while `requestMatchers` scopes permissions **within the chain**.
+- **Another filter chain** must protect remaining routes; without a safe catch-all, endpoints can bypass security filters depending on configuration.
+- If a BFF in the same process uses browser cookies at `/web/**`, it needs a separate chain with **CSRF enabled**, session protection, and proper matcher ordering.
+- Disable CSRF only because **credentials on this route are not auto-attached by browsers**. If another gateway/filter accepts cookies as authentication, re-evaluate.
+- Having a granted scope does not replace ownership checks in services/repositories.
 
-### `401` hay `403`?
+### `401` or `403`?
 
 ~~~text
 No Bearer token / invalid signature / expired token / wrong audience:
@@ -407,13 +407,13 @@ Valid scope but invoice belongs to another user:
   403 or 404 according to privacy / resource policy
 ~~~
 
-Các response và `WWW-Authenticate` details cần tuân **RFC 6750** và policy che thông tin về tài nguyên. Đừng chuyển lỗi thiếu quyền thành `permitAll()` để “sửa 403”.
+Responses and `WWW-Authenticate` details must follow **RFC 6750** and resource-concealment policies. Never turn missing-permission failures into `permitAll()` to "fix 403s."
 
-## 8. `JwtGrantedAuthoritiesConverter`: chọn claim và prefix chủ động
+## 8. `JwtGrantedAuthoritiesConverter`: Actively Choosing Claim and Prefix
 
-Đôi khi AS phát token có `scp` thay vì `scope` hoặc yêu cầu **prefix khác** vì application đã có naming convention riêng.
+Sometimes an AS issues tokens with `scp` instead of `scope` or requires a **different prefix** because the application already follows a distinct naming convention.
 
-### Khi AS dùng `scp`
+### When the AS Uses `scp`
 
 ~~~json
 {
@@ -425,7 +425,7 @@ Các response và `WWW-Authenticate` details cần tuân **RFC 6750** và policy
 }
 ~~~
 
-Ánh xạ tường minh:
+Explicit mapping:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -441,8 +441,8 @@ class InvoiceScopeMapping {
         JwtGrantedAuthoritiesConverter scopes =
             new JwtGrantedAuthoritiesConverter();
 
-        // Không phụ thuộc "scope" hay "scp" được tự phát hiện
-        // khi token của AS có contract rõ ràng.
+        // Do not rely on auto-detecting "scope" or "scp"
+        // when the AS token follows an explicit contract.
         scopes.setAuthoritiesClaimName("scp");
         scopes.setAuthorityPrefix("SCOPE_");
 
@@ -454,7 +454,7 @@ class InvoiceScopeMapping {
 }
 ~~~
 
-Bean converter chỉ có tác dụng khi được **wiring vào Resource Server JWT authentication pipeline**; một cách làm rõ ràng trong cùng `SecurityFilterChain`:
+The converter bean takes effect only when **wired into the Resource Server JWT authentication pipeline**; an explicit way within the same `SecurityFilterChain`:
 
 ~~~java
 .oauth2ResourceServer(rs -> rs
@@ -463,22 +463,22 @@ Bean converter chỉ có tác dụng khi được **wiring vào Resource Server 
     )))
 ~~~
 
-Trong snippet, `invoiceJwtAuthenticationConverter` là **biến/bean đã được inject** vào phương thức cấu hình (không phải một tên có sẵn của framework). Các dòng trên là **một mảnh DSL để gắn vào chain**, không phải file Java độc lập.
+In this snippet, `invoiceJwtAuthenticationConverter` is an **injected variable/bean** passed into the configuration method (not a built-in framework name). The lines above are **a DSL fragment to attach to the chain**, not a standalone Java file.
 
-**Không cấu hình `scp` khi AS thực tế chỉ trả `scope`**, nếu không mọi request có thể nhận empty authorities và bị 403. Tương tự, nếu AS trả cả `scope` và `scp` nhưng với giá trị khác nhau, phải chọn **nguồn authoritative** theo hợp đồng AS/RS; không tự cộng tất cả để mở quyền.
+**Never configure `scp` when the AS actually returns only `scope`**, otherwise every request may receive empty authorities and 403. Likewise, if the AS emits both `scope` and `scp` with differing values, choose the **authoritative source** per the AS/RS contract; do not union everything and unintentionally widen permissions.
 
-### Thay prefix có rủi ro gì?
+### What Are the Risks of Changing the Prefix?
 
 ~~~java
 scopes.setAuthorityPrefix("PERM_");
 // scope "invoice:read" -> authority "PERM_invoice:read"
 ~~~
 
-Khi đổi prefix, mọi `hasAuthority("SCOPE_invoice:read")` cũ **không còn khớp**. Nếu muốn tiếp tục dùng conventions Spring Resource Server, giữ `SCOPE_` trừ khi có lý do rõ và test toàn bộ method/web rules.
+When changing the prefix, all old `hasAuthority("SCOPE_invoice:read")` rules **stop matching**. To stay aligned with Spring Resource Server conventions, keep `SCOPE_` unless there is a clear reason and all method/web rules are tested.
 
-Có thể đặt prefix rỗng trong các profile cần thiết, nhưng cách đó dễ gây **va chạm tên** giữa scope và roles hoặc internal authorities. Hãy đặt namespace có chủ đích thay vì xóa prefix chỉ để viết ít ký tự trong `@PreAuthorize`.
+An empty prefix can be set in profiles that require it, yet doing so invites **naming collisions** between scopes and roles or internal authorities. Namespace intentionally rather than dropping prefixes merely to type fewer characters in `@PreAuthorize`.
 
-### Khi `scope` là chuỗi chứa dấu cách
+### When `scope` Is a Space-Delimited String
 
 ~~~text
 scope="invoice:read invoice:export"
@@ -488,9 +488,9 @@ Expected:
   SCOPE_invoice:export
 ~~~
 
-Một số Spring Security versions cho phép tùy biến delimiter của converter; không dựa vào tùy chọn đó nếu dependency/version không hỗ trợ. Với claims có schema đặc biệt, **nên normalize ở một converter explicit đã được test** thay vì dùng parser tự `split(",")` trên dữ liệu có semantics chưa rõ.
+Some Spring Security versions support customizing the converter's delimiter; do not rely on that option if your dependency/version lacks it. For claims with unusual schemas, **normalize in an explicit, tested converter** rather than calling `split(",")` on data with unclear semantics.
 
-### Không suy ra scope từ `aud` hoặc `sub`
+### Never Infer Scope from `aud` or `sub`
 
 ~~~text
 aud = invoice-api
@@ -506,11 +506,11 @@ Correct:
   sub claim   -> validated principal identity
 ~~~
 
-Ba claims có tác dụng khác nhau; đừng biến việc token dành cho API thành một scope admin.
+The three claims serve distinct purposes; never turn a token's target API into an admin scope.
 
-## 9. `JwtAuthenticationConverter`: principal name và authorities là hai cấu hình riêng
+## 9. `JwtAuthenticationConverter`: Principal Name and Authorities Are Two Separate Settings
 
-`JwtAuthenticationConverter` tạo `JwtAuthenticationToken` từ verified JWT, gồm principal và authorities. Ngoài ánh xạ authority, nó có thể cho phép chọn claim dùng làm tên principal:
+`JwtAuthenticationConverter` builds `JwtAuthenticationToken` from a verified JWT, containing principal and authorities. Beyond authority mapping, it lets you select which claim serves as the principal name:
 
 ~~~java
 JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
@@ -518,21 +518,21 @@ converter.setJwtGrantedAuthoritiesConverter(scopes);
 converter.setPrincipalClaimName("sub");
 ~~~
 
-Với user-delegated access token, `sub` thường mô tả end-user theo issuer. Với `client_credentials`, `sub` có thể là client/workload hoặc không mang nghĩa user, tùy AS profile.
+For user-delegated access tokens, `sub` typically describes the end user per issuer. For `client_credentials`, `sub` may be the client/workload or carry no user semantics, depending on the AS profile.
 
-### Chọn `client_id` làm principal name có thể gây nhầm
+### Choosing `client_id` as the Principal Name Can Cause Confusion
 
-Nếu đổi:
+If changed:
 
 ~~~java
 converter.setPrincipalClaimName("client_id");
 ~~~
 
-thì `Authentication.getName()` có thể trở thành `invoice-web`, **không còn là `user:an`**. Nếu domain service dùng `getName()` để kiểm owner, nó có thể so client ID với user ID và gây bug authorization. **Không đổi principal claim chỉ để hiển thị tên trong log**; xác định rõ actor vs client vs subject.
+then `Authentication.getName()` may become `invoice-web`, **no longer `user:an`**. If a domain service uses `getName()` to check ownership, it may compare a client ID against a user ID and introduce authorization bugs. **Never change the principal claim merely to display a prettier name in logs**; distinguish actor vs. client vs. subject clearly.
 
-### Multi-issuer và subject mapping
+### Multi-Issuer and Subject Mapping
 
-`sub` thường chỉ unique **trong scope của issuer**. Hai AS có thể phát `sub="123"` cho hai người khác nhau:
+`sub` is typically unique **only within an issuer's scope**. Two ASes can issue `sub="123"` for two different people:
 
 ~~~text
 AS A: iss=https://login-a.example.test, sub=123  -> Alice
@@ -545,25 +545,25 @@ Safer identity key:
   issuer + subject + tenant/trust context
 ~~~
 
-Nếu ứng dụng chỉ dùng `Authentication.getName()` và bỏ issuer trong multi-issuer, quyền trên object có thể bị gộp nhầm. Một trusted identity adapter nên giữ **issuer, subject, clientId, tenant và loại grant**.
+If an application relies solely on `Authentication.getName()` and ignores the issuer in a multi-issuer setup, object permissions can collide. A trusted identity adapter should preserve **issuer, subject, clientId, tenant, and grant type**.
 
-### Nguyên tắc cho custom principal
+### Rule for Custom Principals
 
-Không dựng principal bằng `X-User-Id`, `tenant` từ request body hoặc một JWT payload chưa xác minh. Spring converter chỉ được đọc claims từ **trusted decoder output**; business authorization lấy identity từ SecurityContext do framework quản lý.
+Never build a principal from `X-User-Id`, `tenant` in a request body, or an unverified JWT payload. Spring converters must read claims exclusively from **trusted decoder output**; business authorization takes identity from the framework-managed `SecurityContext`.
 
-## 10. JwtDecoder phải xác minh token **trước khi** mapper cấp scope authority
+## 10. JwtDecoder Must Verify the Token **Before** the Mapper Grants Scope Authorities
 
-Nếu token là JWS access token, một payload tự chứa `scope=invoice:admin` là **dữ liệu không tin cậy** cho tới khi RS verify:
+If the token is a JWS access token, a self-contained payload claiming `scope=invoice:admin` is **untrusted data** until the RS verifies:
 
-1. **JWS chữ ký** với AS trusted verification key và algorithm allowlist.
-2. **`iss` exact match**, không chấp nhận issuer tự khai.
-3. **`aud` chứa invoice-api**, đúng resource của chính RS.
-4. **`exp`, `nbf`** và `iat`/max lifetime khi policy yêu cầu.
-5. **Token type/purpose** là OAuth access token, không phải OIDC ID token hoặc refresh token.
-6. **Sender binding** nếu token là DPoP/mTLS-bound.
-7. **Revocation/state** nếu security policy yêu cầu chặn trước expiry.
+1. **JWS signature** with a trusted AS verification key and algorithm allowlist.
+2. **Exact `iss` match**, rejecting self-asserted issuers.
+3. **`aud` containing `invoice-api`**, matching this RS's exact resource.
+4. **`exp`, `nbf`**, and `iat`/max lifetime when required by policy.
+5. **Token type/purpose** is an OAuth access token, not an OIDC ID token or refresh token.
+6. **Sender binding** if the token is DPoP/mTLS-bound.
+7. **Revocation/state** if security policy requires blocking prior to expiry.
 
-### Spring JWT validator minh họa
+### Illustrative Spring JWT Validator
 
 ~~~java
 import java.time.Duration;
@@ -606,7 +606,7 @@ class TrustedInvoiceJwtValidation {
                     null));
         };
 
-        // Ví dụ skew=10s; production chọn theo clock drift và TTL.
+        // Example skew=10s; choose in production based on clock drift and TTL.
         decoder.setJwtValidator(
             new DelegatingOAuth2TokenValidator<>(
                 new JwtIssuerValidator(ISSUER),
@@ -618,9 +618,9 @@ class TrustedInvoiceJwtValidation {
 }
 ~~~
 
-**Quan trọng:** `setJwtValidator` có thể **thay** validator chain mặc định; khi tự cấu hình phải giữ toàn bộ issuer/time/audience/profile validators cần thiết. Snippet cho ba validators cụ thể, **chưa** triển khai mọi yêu cầu `typ`/RFC 9068, DPoP/mTLS và revoke. Những kiểm soát còn thiếu phải được triển khai theo token contract.
+**Important:** `setJwtValidator` can **replace** the default validator chain; when customizing, retain all required issuer/time/audience/profile validators. This snippet shows three concrete validators and **does not yet** implement every `typ`/RFC 9068, DPoP/mTLS, and revocation requirement. Missing controls must be implemented per the token contract.
 
-### Vì sao mapping scope không thể thay chữ ký và audience?
+### Why Can't Scope Mapping Replace Signature and Audience Checks?
 
 ~~~text
 Attacker sends:
@@ -639,13 +639,13 @@ SAFE:
   reject before any scope mapping.
 ~~~
 
-### Chỉ nhận một token profile đã thỏa thuận
+### Accept Only an Agreed Token Profile
 
-Đừng tự đưa token vào `JwtDecoder` chỉ vì nó có 3 phần ngăn bằng dấu chấm; một **opaque token** vẫn có thể chứa ký tự dấu chấm. Format nên được chọn theo trusted issuer/resource/client contract, không theo input attacker để tránh fallback/downgrade authentication.
+Never route a token into `JwtDecoder` merely because it has three dot-separated segments; an **opaque token** can also contain dot characters. Token format must be selected by trusted issuer/resource/client contract, never by attacker input, to prevent authentication fallback/downgrade attacks.
 
-## 11. Opaque token: scope thành authority sau introspection `active=true`
+## 11. Opaque Tokens: Scope Becomes Authority After Introspection `active=true`
 
-Với opaque/reference access token, RS gọi **RFC 7662 Token Introspection** để kiểm trạng thái token:
+With opaque/reference access tokens, the RS calls **RFC 7662 Token Introspection** to verify token state:
 
 ~~~http
 POST /oauth2/introspect HTTP/1.1
@@ -656,7 +656,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<percent-encoded-access-token>&token_type_hint=access_token
 ~~~
 
-Response hợp lệ **minh họa**:
+**Illustrative** valid response:
 
 ~~~json
 {
@@ -671,21 +671,21 @@ Response hợp lệ **minh họa**:
 }
 ~~~
 
-Trong Spring Security Opaque Token Resource Server, `OpaqueTokenIntrospector` xử lý thông tin introspection và tạo principal; các scopes có thể được map thành `GrantedAuthority` với prefix **`SCOPE_`** theo pipeline tương ứng. Không có JWS signature verify ở RS đối với một **opaque reference token**, nhưng có yêu cầu **TLS/AS authentication/trusted endpoint** nghiêm ngặt.
+In Spring Security Opaque Token Resource Server, `OpaqueTokenIntrospector` processes introspection results and builds the principal; scopes can be mapped to `GrantedAuthority` with the **`SCOPE_`** prefix per the corresponding pipeline. There is no JWS signature verification at the RS for an **opaque reference token**, yet strict **TLS/AS authentication/trusted endpoint** requirements apply.
 
-### `active=false` luôn phải từ chối
+### `active=false` Must Always Be Rejected
 
 ~~~json
 {"active": false}
 ~~~
 
-HTTP introspection **200 OK** với `active=false` **không có quyền**. Không được tạo authenticated principal và authority chỉ vì response 200. Nếu JSON `active` vắng, `null` hoặc chuỗi `"true"` thay vì boolean, **phải reject theo schema/contract**, không ép kiểu lỏng.
+An introspection HTTP **200 OK** with `active=false` **grants zero permissions**. Never construct an authenticated principal and authorities merely because the HTTP status was 200. If JSON `active` is absent, `null`, or the string `"true"` instead of a boolean, **reject per schema/contract** rather than coercing loosely.
 
-### Các fields tùy chọn trong RFC 7662
+### Optional Fields in RFC 7662
 
-`iss`, `aud`, `scope`, `exp` có thể **tùy chọn** trong response tùy AS. Nếu Invoice API cần audience isolation hoặc expiry enforcement, **AS/RS phải có contract cung cấp đủ bằng chứng**; không coi thiếu `aud` là “được dùng ở mọi API”. Một token active nhưng không có scope route yêu cầu **không được tự map thành quyền đọc/ghi**.
+`iss`, `aud`, `scope`, and `exp` may be **optional** in responses depending on the AS. If the Invoice API requires audience isolation or expiry enforcement, **the AS/RS contract must supply sufficient evidence**; never treat missing `aud` as "usable on every API." An active token lacking the route's required scope **must never automatically map to read/write permissions**.
 
-### Opaque pipeline
+### Opaque Pipeline
 
 ~~~text
 Authorization: Bearer <opaque-token>
@@ -707,11 +707,11 @@ Authenticated principal + SCOPE_invoice:read
 Route/method authorization + tenant/object ACL
 ~~~
 
-**Không dùng một converter để bypass `active=false` hoặc tin claims từ client body**. `GrantedAuthority` phải được tạo **sau** introspection thành công và policy validation.
+**Never use a converter to bypass `active=false` or trust claims from a client body.** `GrantedAuthority` must be created **after** successful introspection and policy validation.
 
-## 12. Spring Security opaque configuration và authority mapping
+## 12. Spring Security Opaque Configuration and Authority Mapping
 
-Ví dụ Boot properties cho **một API opaque-token-only**:
+Example Boot properties for **an opaque-token-only API**:
 
 ~~~yaml
 spring:
@@ -724,7 +724,7 @@ spring:
           client-secret: <secret-from-protected-config>
 ~~~
 
-Không commit **real introspection client secret** vào Git hoặc Java source. Đây là credential của **RS dùng tại AS**, khác `client_id` của Invoice Web và khác access token mà browser trình.
+Never commit **real introspection client secrets** into Git or Java source. This is the **RS's credential used at the AS**, distinct from Invoice Web's `client_id` and distinct from the access token presented by browsers.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -743,7 +743,7 @@ class InvoiceOpaqueRouteSecurity {
             throws Exception {
         http
             .securityMatcher("/opaque-api/invoices/**")
-            // Chỉ dành cho Bearer header, không nhận auth cookie.
+            // For Bearer header only; does not accept auth cookies.
             .csrf(csrf -> csrf.disable())
             .sessionManagement(s -> s
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -759,11 +759,11 @@ class InvoiceOpaqueRouteSecurity {
 }
 ~~~
 
-Spring `OpaqueTokenIntrospector` và mapping có thể tùy biến cho AS custom claim schema. Bất kỳ custom introspector nào cũng phải giữ **`active`, issuer/trust, audience, expiry và scope normalization** theo contract; không tự trả mọi caller một authority như `ROLE_ADMIN` cho tiện test.
+Spring `OpaqueTokenIntrospector` and mappings can be customized for proprietary AS claim schemas. Any custom introspector must uphold **`active`, issuer/trust, audience, expiry, and scope normalization** per contract; never return an authority like `ROLE_ADMIN` to every caller for testing convenience.
 
-### JWT và opaque không nhất thiết dùng chung một principal class
+### JWT and Opaque Do Not Necessarily Share the Same Principal Class
 
-Thông thường:
+Typically:
 
 ~~~text
 JWT:
@@ -777,11 +777,11 @@ Opaque:
   authorities from introspection results
 ~~~
 
-**Business code không nên phụ thuộc mù quáng vào `@AuthenticationPrincipal Jwt` nếu route cũng hỗ trợ opaque token.** Hãy dùng một trusted adapter tạo domain identity thống nhất (issuer, subject, clientId, tenant, authorities) sau token validation, không parse token string trong controller.
+**Business code should not blindly depend on `@AuthenticationPrincipal Jwt` if routes also support opaque tokens.** Use a trusted adapter producing a unified domain identity (issuer, subject, clientId, tenant, authorities) after token validation, never parsing token strings inside controllers.
 
-## 13. Custom `OpaqueTokenIntrospector`: kiểm token state trước, rồi map scope
+## 13. Custom `OpaqueTokenIntrospector`: Check Token State First, Then Map Scope
 
-Giả sử AS trả scope trong introspection response như chuỗi:
+Suppose the AS returns scopes in the introspection response as a string:
 
 ~~~json
 {
@@ -794,7 +794,7 @@ Giả sử AS trả scope trong introspection response như chuỗi:
 }
 ~~~
 
-RS muốn áp thêm policy **chỉ ánh xạ các scopes mà Invoice API nhận biết**: `invoice:read`, `invoice:write` và `invoice:export`. Ví dụ decorator sau **giả định delegate là một introspector đáng tin đã xử lý `active` và gọi đúng AS**. Không dùng một delegate trả principal từ body HTTP của caller.
+The RS wants to enforce a policy **mapping only scopes recognized by the Invoice API**: `invoice:read`, `invoice:write`, and `invoice:export`. The decorator example below **assumes `delegate` is a trusted introspector that already handles `active` and calls the right AS**. Never use a delegate that returns a principal from the caller's HTTP body.
 
 ~~~java
 import java.time.Clock;
@@ -850,8 +850,8 @@ final class TrustedInvoiceScopeIntrospector
             throw invalid("Token expired or missing exp");
         }
 
-        // Contract ví dụ yêu cầu scope string, không tùy tiện
-        // nhận JSON array hoặc một type khác.
+        // Example contract requires scope string, not arbitrarily
+        // accepting a JSON array or another type.
         Object rawScope = principal.getAttribute("scope");
         if (!(rawScope instanceof String scopesText)) {
             throw invalid("Unexpected scope schema");
@@ -865,7 +865,7 @@ final class TrustedInvoiceScopeIntrospector
             }
         }
 
-        // Không tự nâng custom role từ user-controlled claims.
+        // Never auto-promote custom roles from user-controlled claims.
         return new DefaultOAuth2AuthenticatedPrincipal(
             principal.getName(),
             principal.getAttributes(),
@@ -895,20 +895,20 @@ final class TrustedInvoiceScopeIntrospector
 }
 ~~~
 
-### Cách hiểu giới hạn của ví dụ
+### Understanding the Limits of the Example
 
-1. Delegate **đã phải xác minh `active=true`**, AS credentials và TLS. Decorator không kiểm lại `active` ở đây, cũng không tự gửi HTTP request; một delegate làm sai sẽ phá security model.
-2. Mục này giả định AS contract **bắt buộc trả `iss`, `aud`, `exp` và `scope`**. RFC 7662 không làm tất cả claims đó bắt buộc; nếu AS khác schema, phải **sửa adapter/contract có kiểm soát**, không default wildcard.
-3. Một số introspectors **normalize `scope` thành collection** và `exp` thành `Instant`; snippet cố ý yêu cầu `scope` string. Khi framework/provider có schema khác, test thực tế và hỗ trợ kiểu đã được phê duyệt.
-4. Nếu `scope` rỗng, converter tạo **không có SCOPE authorities**. API protected bằng `hasAuthority("SCOPE_invoice:read")` sẽ từ chối.
-5. Những scopes không thuộc `ALLOWED_SCOPES` bị **bỏ qua**, không map thành roles. Việc chọn allowlist là chính sách **của Invoice API**; với resource khác phải thiết kế lại.
-6. `exp` có thể có precision/kiểu NumericDate khác; production phải validate schema/overflow/clock-skew theo policy. Snippet minh họa strict expiration.
-7. Converter không kiểm `client_id`/subject/tenant, DPoP/mTLS và object ownership. Các ràng buộc đó cần được thực thi riêng.
-8. **Không để lỗi introspection HTTP 401/5xx/timeout biến thành principal `active=true`**. Fail closed hoặc dùng cache còn hợp lệ theo policy.
+1. The delegate **must already have verified `active=true`**, AS credentials, and TLS. The decorator does not re-check `active` here nor send HTTP requests itself; a broken delegate breaks the security model.
+2. This section assumes the AS contract **mandates returning `iss`, `aud`, `exp`, and `scope`**. RFC 7662 does not make all those claims mandatory; if an AS uses a different schema, **adapt the adapter/contract deliberately** rather than defaulting to wildcards.
+3. Some introspectors **normalize `scope` to a collection** and `exp` to an `Instant`; this snippet intentionally requires a `scope` string. When your framework/provider differs, test empirically and support the approved type.
+4. If `scope` is empty, the converter generates **zero SCOPE authorities**. APIs protected by `hasAuthority("SCOPE_invoice:read")` will reject requests.
+5. Scopes outside `ALLOWED_SCOPES` are **ignored** and never mapped to roles. Choosing the allowlist is an **Invoice API** policy; redesign for other resources.
+6. `exp` may vary in precision/NumericDate type; production must validate schema/overflow/clock skew per policy. The snippet illustrates strict expiration.
+7. The converter does not verify `client_id`/subject/tenant, DPoP/mTLS, or object ownership. Those constraints must be enforced separately.
+8. **Never let introspection HTTP 401/5xx/timeout errors turn into an `active=true` principal.** Fail closed or use still-valid cache entries per policy.
 
-### Wiring decorator tránh circular dependency
+### Wiring the Decorator to Avoid Circular Dependencies
 
-Trong Spring, một `@Bean OpaqueTokenIntrospector` không nên inject một bean **cùng loại** mà chính nó cung cấp mà không có `@Qualifier`/khởi tạo rõ: dễ xảy ra circular dependency. Hãy tạo **trusted delegate** bằng provider-supported builder/class, hoặc đăng ký một bean riêng với qualifier, sau đó wrap:
+In Spring, a `@Bean OpaqueTokenIntrospector` must not inject a bean of **the exact same type** it provides without `@Qualifier`/explicit instantiation, or a circular dependency occurs. Construct the **trusted delegate** via a provider-supported builder/class, or register a separate qualified bean, then wrap it:
 
 ~~~text
 Trusted AS HTTP introspector (qualified "trustedDelegate")
@@ -920,9 +920,9 @@ TrustedInvoiceScopeIntrospector(trustedDelegate, Clock.systemUTC())
 OAuth2 Resource Server opaqueToken authentication
 ~~~
 
-Các class/builder tạo delegate thay đổi theo **phiên bản Spring Security**; xác nhận đúng signature và authentication method (Basic/mTLS/khác) thay vì copy một constructor không có trong dependency. Khi ghi test, **mock delegate trả verified principal**, không để test decorator vô tình bỏ kiểm HTTP `active=false` của provider.
+Classes/builders for creating delegates vary across **Spring Security versions**; confirm exact signatures and authentication methods (Basic/mTLS/other) rather than copying a constructor missing from your dependency. When writing tests, **mock the delegate to return a verified principal**, ensuring decorator tests do not accidentally skip testing the provider's HTTP `active=false` handling.
 
-### Audit mapping từ scope thành authority
+### Auditing the Mapping from Scope to Authority
 
 ~~~text
 AS scope (trusted):    invoice:read invoice:export
@@ -935,13 +935,13 @@ Not mapped:
   SCOPE_invoice:write   (not granted by AS)
 ~~~
 
-**Tuyệt đối không tự thêm `SCOPE_invoice:write` chỉ vì client có `invoice:read`**. Quyền ghi là một quyền khác, phải được AS cấp hoặc được domain policy cấp rõ ràng theo một mô hình tách biệt.
+**Never automatically add `SCOPE_invoice:write` simply because the client holds `invoice:read`.** Write permission is a separate grant that must be issued by the AS or explicitly granted by a distinct domain policy.
 
-## 14. Method security: `@PreAuthorize` dùng authority và policy object
+## 14. Method Security: `@PreAuthorize` Using Authorities and Policy Objects
 
-Route-level check ngăn request không có scope cần thiết. **Method security** giúp đặt điều kiện gần business operation hơn, kể cả khi phương thức được gọi từ nhiều endpoints.
+Route-level checks block requests missing required scopes. **Method security** places conditions closer to business operations, even when methods are invoked from multiple endpoints.
 
-### Bật method authorization
+### Enabling Method Authorization
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -952,9 +952,9 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 class MethodAuthorizationConfiguration {}
 ~~~
 
-Trong Spring Security 6, `@EnableMethodSecurity` kích hoạt các method-security mechanisms, bao gồm `@PreAuthorize`. **Không mặc định annotation có hiệu lực nếu chưa bật mechanism** trong application.
+In Spring Security 6, `@EnableMethodSecurity` activates method-security mechanisms, including `@PreAuthorize`. **Never assume annotations take effect without enabling the mechanism** in the application.
 
-### Kiểm scope ở service boundary
+### Checking Scopes at the Service Boundary
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -967,15 +967,15 @@ public class InvoiceQueryService {
     @PreAuthorize("hasAuthority('SCOPE_invoice:read')")
     public InvoiceDto getInvoiceSummary(
             @P("invoiceId") String invoiceId) {
-        // Chưa đủ: cần kiểm ownership/tenant ở bước data access.
+        // Insufficient alone: must check ownership/tenant during data access.
         return readWithOwnerAndTenantConstraint(invoiceId);
     }
 }
 ~~~
 
-`@P("invoiceId")` bảo đảm parameter name được dùng cho Spring Security expression khi compiled Java parameter metadata không sẵn; bạn cũng có thể dùng `-parameters` theo cấu hình build đã kiểm.
+`@P("invoiceId")` ensures the parameter name is available to Spring Security expressions when compiled Java parameter metadata is absent; you can also enable `-parameters` per verified build settings.
 
-### Kết hợp scope với object authorization
+### Combining Scope with Object Authorization
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -989,9 +989,9 @@ public InvoiceDto findInvoice(@P("invoiceId") String invoiceId) {
 }
 ~~~
 
-`invoicePolicy` là Spring bean **đã được đăng ký**, với method `canRead(Authentication, invoiceId)` kiểm trusted identity và quyền trên object. Snippet là **method-level illustration**, không phải một class độc lập có sẵn `invoiceRepository`.
+`invoicePolicy` is a **registered** Spring bean with a `canRead(Authentication, invoiceId)` method checking trusted identity and object permissions. The snippet is a **method-level illustration**, not a standalone class with a prebuilt `invoiceRepository`.
 
-Ví dụ policy cho một **single trusted issuer, user-delegated route**:
+Example policy for a **single trusted issuer, user-delegated route**:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -1018,34 +1018,34 @@ final class InvoicePolicy {
             return false;
         }
 
-        // ĐÚNG CHỈ KHI authentication.getName() đã được
-        // cấu hình là trusted user sub thuộc đúng issuer.
+        // VALID ONLY WHEN authentication.getName() has been
+        // configured as the trusted user sub from the right issuer.
         return ownership.ownerCanRead(
             invoiceId, authentication.getName());
     }
 }
 ~~~
 
-**Production đa tenant/đa issuer không nên chỉ dùng `getName()`**. Phải truyền domain identity `(issuer, subject, tenant, delegatedActor...)` từ trusted adapter và truy vấn **đúng tenant + owner**. `client_credentials` không phải user subject.
+**Multi-tenant/multi-issuer production systems should not rely solely on `getName()`**. Pass the full domain identity `(issuer, subject, tenant, delegatedActor...)` from a trusted adapter and query **matching tenant + owner**. `client_credentials` is not a user subject.
 
-### Proxy và self-invocation
+### Proxies and Self-Invocation
 
-Với AOP proxy-based method security, **lời gọi nội bộ `this.method()` trong cùng object** có thể không đi qua proxy và do đó không kích hoạt `@PreAuthorize` theo cơ chế mặc định. Đừng đặt toàn bộ quyền chỉ trong một method annotation rồi gọi trực tiếp từ internal helper. Kiểm implementation mode/proxy behavior và giữ **object-level authorization tại điểm thực thi dữ liệu**.
+With AOP proxy-based method security, **internal `this.method()` calls within the same object** can bypass the proxy and thus skip `@PreAuthorize` under default behavior. Never place the entire permission check solely in an annotation and invoke it via internal helpers. Verify implementation mode/proxy behavior and keep **object-level authorization at the point of data execution**.
 
-### Chọn nơi đặt kiểm tra
+### Choosing Where to Place Checks
 
-| Tầng | Nên kiểm | Không nên suy |
+| Layer | What to Check | What Not to Infer |
 |---|---|---|
-| `SecurityFilterChain`/request matcher | Route cần scope nào, token phải được xác thực | URL matcher đồng nghĩa mọi object có quyền |
-| `@PreAuthorize` ở service | Scope + policy được gọi với parameters | Tất cả lời gọi nội bộ đều qua proxy |
-| Domain service/repository | Tenant/owner, trạng thái hóa đơn, delegation | Token có `invoice:read` là owner mặc định |
-| Database authorization constraints | Ràng buộc row/tenant/tài nguyên | Chỉ cần filter ở UI sẽ đủ |
+| `SecurityFilterChain`/request matcher | Which scope a route needs, token authenticated | URL matcher implies permission on every object |
+| `@PreAuthorize` on service | Scope + policy invoked with parameters | Every internal call passes through a proxy |
+| Domain service/repository | Tenant/owner, invoice status, delegation | Token with `invoice:read` implies default ownership |
+| Database authorization constraints | Row/tenant/resource constraints | UI filtering alone is sufficient |
 
-Đối với API trả danh sách, **lọc theo principal/tenant trong query** thay vì tải toàn bộ dữ liệu rồi dựa vào frontend ẩn record. Scope chỉ quyết định loại truy cập, không bảo đảm row isolation.
+For list-returning APIs, **filter by principal/tenant inside the query** rather than loading all records and relying on the frontend to hide rows. Scopes determine only the type of access, not row isolation.
 
-## 15. Scope không phải role, role hierarchy hay permission inheritance
+## 15. Scope Is Not Role, Role Hierarchy, or Permission Inheritance
 
-Một mô hình có thể có cả:
+A model can include all three:
 
 ~~~text
 OAuth scope:   invoice:read
@@ -1058,11 +1058,11 @@ Domain permission:
   canApproveInvoice(invoiceId, amount, tenant)
 ~~~
 
-**Chúng không tự đồng nghĩa.** Một role nội bộ có thể đại diện nhiều domain permissions, còn OAuth scope kiểm khách hàng/ứng dụng được AS ủy quyền thao tác ở cấp API.
+**They are not automatically equivalent.** An internal role may represent multiple domain permissions, whereas OAuth scopes govern what API operations a client/app is authorized by the AS to perform.
 
-### Nếu cần ánh xạ custom role claim
+### If Custom Role Claims Must Be Mapped
 
-Giả sử AS phát claim `app_roles` **theo một hợp đồng đã review**, không phải một field user tự chỉnh trong profile:
+Suppose the AS issues an `app_roles` claim **under a reviewed contract**, not a user-editable profile field:
 
 ~~~json
 {
@@ -1073,25 +1073,25 @@ Giả sử AS phát claim `app_roles` **theo một hợp đồng đã review**, 
 }
 ~~~
 
-Một converter có thể thêm `ROLE_INVOICE_REVIEWER` **chỉ khi** trusted issuer/resource/client/claim semantics cho phép. Với các claims tùy biến:
+A converter may add `ROLE_INVOICE_REVIEWER` **only when** trusted issuer/resource/client/claim semantics permit it. For custom claims:
 
-- Áp allowlist role names và namespace riêng, không dùng mọi chuỗi từ claim làm `ROLE_*`.
-- Định nghĩa mapping trong security policy được version hóa.
-- Không cho role từ ID token hoặc user profile tự khai thay role trong access-token contract.
-- Không cho AS-B `app_roles=admin` tự động tương đương ROLE_ADMIN của AS-A.
-- Kiểm role expiration/revoke policy tương tự scopes khi role thay đổi sau issuance.
+- Enforce a role-name allowlist and dedicated namespace rather than turning every claim string into `ROLE_*`.
+- Define mappings in a versioned security policy.
+- Never allow roles from ID tokens or self-asserted user profiles to substitute for an access-token contract.
+- Never let AS-B's `app_roles=admin` automatically equal AS-A's `ROLE_ADMIN`.
+- Check role expiration/revocation policies alongside scopes when roles change post-issuance.
 
-### Role hierarchy không phải OAuth scope hierarchy
+### Role Hierarchy Is Not OAuth Scope Hierarchy
 
-Spring Security có hỗ trợ cơ chế hierarchy cho authorities/roles theo cấu hình. Một khai báo nội bộ như:
+Spring Security supports authority/role hierarchies per configuration. An internal declaration such as:
 
 ~~~text
 ROLE_INVOICE_ADMIN > ROLE_INVOICE_REVIEWER
 ~~~
 
-không có nghĩa OAuth `scope=invoice:admin` tự cấp `invoice:read`. Nếu cần hierarchy, phải thiết kế và test **đúng namespace, resource và issuer**. Không để role hierarchy vượt qua boundary tenant hoặc bỏ qua điều kiện tài chính/approval.
+does not mean OAuth `scope=invoice:admin` automatically grants `invoice:read`. When hierarchies are needed, design and test them **strictly within the right namespace, resource, and issuer**. Never allow role hierarchies to cross tenant boundaries or bypass financial/approval rules.
 
-### Không map bằng chuỗi thay thế
+### Never Map via String Replacement
 
 ~~~text
 UNSAFE:
@@ -1105,11 +1105,11 @@ SAFER:
   explicitly grant ROLE_... only from reviewed role contract.
 ~~~
 
-**Fail closed với claims không biết:** Không phải cứ AS trả một trường mới thì RS phải tự map nó thành authority. Việc thiếu authority có thể gây 403 và cần sửa contract, nhưng không nên “sửa” bằng việc mở toàn bộ roles.
+**Fail closed on unknown claims:** Just because an AS adds a new field does not mean the RS should map it to an authority. Missing authorities cause 403s that call for updating the contract, never "fixing" by opening all roles.
 
-## 16. Multi-issuer và multi-resource: cùng tên scope có thể không cùng quyền
+## 16. Multi-Issuer and Multi-Resource: Identical Scope Names May Not Mean Identical Rights
 
-Một Resource Server phục vụ nhiều tenant/issuer có thể nhận:
+A Resource Server serving multiple tenants/issuers may receive:
 
 ~~~text
 AS-A:
@@ -1125,18 +1125,18 @@ AS-B:
   meaning = read shared reports only
 ~~~
 
-Nếu converter của cả hai phát ra cùng `SCOPE_read` và route kiểm `hasAuthority("SCOPE_read")`, hệ thống có thể **gộp sai quyền** giữa hai security domains.
+If both converters emit `SCOPE_read` and the route checks `hasAuthority("SCOPE_read")`, the system can **wrongly conflate permissions** across two security domains.
 
-### Biện pháp
+### Mitigations
 
-1. Dùng **trusted issuer allowlist** và decoder/introspector riêng hoặc resolver được cấu hình rõ cho mỗi issuer.
-2. Bảo đảm token `aud` đúng resource, `typ` đúng profile và client/grant được phép.
-3. Map scopes thành **internal capabilities** theo `issuer + resource + token profile`, không cộng mọi scope strings vào một namespace chung.
-4. Với tenants có chính sách khác, kiểm tenant authority riêng và **row-level constraints**.
-5. Chống AS mix-up, key confusion và remote JWKS lookup từ token chưa verify.
-6. Audit mapping thay đổi: một issuer thêm scope mới không được mở quyền trên API khác chỉ vì tên trùng.
+1. Use a **trusted issuer allowlist** and dedicated decoders/introspectors or explicitly configured resolvers per issuer.
+2. Ensure token `aud` matches the resource, `typ` matches the profile, and client/grant are allowed.
+3. Map scopes to **internal capabilities** keyed by `issuer + resource + token profile` rather than dumping all scope strings into one flat namespace.
+4. For tenants with differing policies, check tenant authorities separately alongside **row-level constraints**.
+5. Prevent AS mix-up, key confusion, and remote JWKS fetches from unverified tokens.
+6. Audit mapping changes: an issuer introducing a new scope must never unlock permissions on another API merely due to name collision.
 
-### Không cho caller chọn verifier qua input tự khai
+### Never Let Callers Choose the Verifier via Self-Asserted Input
 
 ~~~text
 Attacker-controlled request:
@@ -1152,9 +1152,9 @@ SAFER:
   + normalized authorities per issuer/resource policy.
 ~~~
 
-Một bộ lọc chọn issuer dựa vào `iss` đọc từ JWT **chưa verified** chỉ có thể sử dụng nó như **untrusted routing hint vào một allowlist nhỏ**, không được mở rộng trust để fetch issuer mới từ Internet. Sau routing, issuer phải được kiểm chính xác bởi verifier đã tin cậy.
+A filter selecting an issuer from an `iss` read out of an **unverified** JWT may use it solely as an **untrusted routing hint into a small allowlist**, never expanding trust to fetch arbitrary new issuers from the Internet. After routing, the issuer must be verified precisely by the trusted verifier.
 
-### Mô hình identity nên giữ đủ chiều
+### Identity Models Should Capture Full Dimensions
 
 ~~~java
 record VerifiedActor(
@@ -1166,11 +1166,11 @@ record VerifiedActor(
 ) {}
 ~~~
 
-Đối với user route, `subject` là user được xác thực; với service-to-service `client_credentials`, actor có thể là workload và các nghiệp vụ không có end-user. Không ép mọi access token thành “người dùng hiện tại” để tránh confused deputy.
+For user routes, `subject` is the authenticated user; for service-to-service `client_credentials`, the actor may be a workload with operations having no end user. Never force every access token into "current human user" to avoid confused deputy flaws.
 
-## 17. Authority trong JWT là một **snapshot**: thay scope/role không tự sửa token cũ
+## 17. Authorities in a JWT Are a **Snapshot**: Changing Scopes/Roles Does Not Rewrite Old Tokens
 
-Một access token JWT được AS ký với:
+A JWT access token signed by the AS contains:
 
 ~~~json
 {
@@ -1180,37 +1180,37 @@ Một access token JWT được AS ký với:
 }
 ~~~
 
-Nếu quản trị viên thu hồi quyền `invoice:approve` vào phút thứ hai, **JWT đã ký trước đó không tự thay đổi payload**. `JwtGrantedAuthoritiesConverter` vẫn có thể map `SCOPE_invoice:approve` cho token cũ tới expiry, trừ khi RS có **policy state/revocation khác**.
+If an administrator revokes `invoice:approve` at minute two, **the previously signed JWT does not alter its payload**. `JwtGrantedAuthoritiesConverter` can continue mapping `SCOPE_invoice:approve` for the old token until expiry unless the RS enforces **additional policy state/revocation**.
 
-### Revocation theo hai kiểu token
+### Revocation Across Token Types
 
-| Điều kiện | JWT RS kiểm offline | Opaque RS dùng introspection |
+| Condition | Offline-Verified JWT RS | Opaque RS Using Introspection |
 |---|---|---|
-| Scope/role bị gỡ trong AS | JWT cũ vẫn mang authority snapshot | AS có thể trả inactive hoặc metadata theo state/policy |
-| User logout RP | Cookie/session RP hết hạn; JWT bearer vẫn có thể còn hợp lệ | Token có thể bị AS revoke nếu flow/policy thực hiện |
-| Access token bị revoke | RS không tự biết nếu chỉ verify JWS | AS có thể trả `active=false` ở lần check mới |
-| RS cache quyết định | JWT `exp` và denylist state phải được kiểm | Cache `active=true` có thể kéo dài revoke lag |
-| Key rotation | Public signing key cũ có thể còn verify JWT | Introspection thường không phụ thuộc việc RS cache JWS signing key |
+| Scope/role removed in AS | Old JWT still carries the snapshot authority | AS can return inactive or updated metadata per state/policy |
+| User logs out of RP | RP cookie/session expires; bearer JWT may remain valid | Token can be revoked by AS if flow/policy does so |
+| Access token revoked | RS cannot know automatically if checking JWS only | AS can return `active=false` on the next check |
+| RS decision cache | JWT `exp` and denylist state must be checked | Caching `active=true` can extend revocation lag |
+| Key rotation | Old public signing key may still verify JWTs | Introspection usually does not depend on RS caching JWS keys |
 
-### Nguyên tắc cho thay đổi quyền nhạy cảm
+### Principles for Sensitive Permission Changes
 
-- **Access-token TTL ngắn** giảm thời gian stale authority trong token nhưng **không thu hồi ngay**.
-- **Refresh token rotation/revoke grant** ngăn phát token mới qua credential cũ, nhưng không tự vô hiệu JWT access token đã phát.
-- **Opaque introspection** hoặc JWT denylist/event-driven revocation có thể thực thi policy sớm hơn nếu cache/revoke propagation đáp ứng SLO.
-- **Domain permission check** động ở service/repository có thể chặn thao tác ngay khi ACL thay đổi, nhưng vẫn cần quản lý latency/consistency/cache.
-- Với hành động rất nhạy cảm, dùng **step-up authentication, transaction approval**, audience/scope hẹp và trạng thái policy tại thời điểm commit.
+- **Short access-token TTLs** shrink the stale-authority window yet **do not revoke immediately**.
+- **Refresh token rotation/grant revocation** blocks minting new tokens via old credentials, without automatically invalidating already-issued JWT access tokens.
+- **Opaque introspection** or JWT denylists/event-driven revocation can enforce policies sooner if cache/revocation propagation meets SLOs.
+- **Dynamic domain permission checks** in services/repositories can block actions immediately when ACLs change, though latency/consistency/caching must be managed.
+- For highly sensitive actions, require **step-up authentication, transaction approval**, narrow audiences/scopes, and live policy state at commit time.
 
-### Không cache `Authentication` vô thời hạn
+### Never Cache `Authentication` Indefinitely
 
-Trong stateless bearer RS, một request mới phải được xác thực theo token/policy; nếu code lưu `GrantedAuthority` từ request đầu rồi dùng lại vô thời hạn trong singleton/static cache, expiry và revoke sẽ bị bypass.
+In a stateless bearer RS, each new request must be authenticated per token/policy; storing `GrantedAuthority` from an initial request in an unbounded singleton/static cache bypasses expiration and revocation.
 
-Nếu cần cache authorization decision, khóa cache theo **verified issuer + subject/client + tenant + resource + policy version + expiry/revoke semantics**, và giới hạn TTL. Tuyệt đối không dùng raw token trong metrics/logged cache key.
+If authorization decisions must be cached, key caches by **verified issuer + subject/client + tenant + resource + policy version + expiry/revocation semantics**, with bounded TTLs. Never use raw tokens in metrics or logged cache keys.
 
-## 18. GrantedAuthority không tự chống CSRF, bearer replay hoặc token substitution
+## 18. GrantedAuthority Alone Does Not Prevent CSRF, Bearer Replay, or Token Substitution
 
-Một `GrantedAuthority` đúng là điều kiện **phân quyền**, không phải bằng chứng người gửi hiện tại giữ token một cách hợp pháp.
+A valid `GrantedAuthority` is a **permission condition**, not proof that the current sender legitimately holds the token.
 
-### Bearer token theft/replay
+### Bearer Token Theft/Replay
 
 ~~~text
 T0: AS issues access token A1:
@@ -1228,18 +1228,18 @@ Risk:
     attacker can reuse identical bearer token.
 ~~~
 
-Giảm token lifetime thu hẹp replay window; không ngăn việc token bị dùng ngay sau khi mất. Với mức rủi ro cao, cần xét:
+Shortening token lifetimes narrows the replay window; it does not prevent immediate use after theft. For higher risk levels, consider:
 
-- **DPoP (RFC 9449):** RS kiểm proof JWT cho request, key thumbprint `cnf.jkt`, `htm`, `htu`, `iat`, `jti` replay store, `ath` và nonce khi yêu cầu.
-- **mTLS-bound token (RFC 8705):** kiểm client certificate của kết nối và `cnf.x5t#S256`.
-- **Revocation/introspection/denylist** khi cần ngăn access token trước `exp`.
-- **Bảo vệ TLS, logs, storage, gateway headers** để không làm lộ bearer token.
+- **DPoP (RFC 9449):** RS verifies the request's DPoP proof JWT, key thumbprint `cnf.jkt`, `htm`, `htu`, `iat`, `jti` replay store, `ath`, and nonce when required.
+- **mTLS-bound tokens (RFC 8705):** verify the connection's client certificate and `cnf.x5t#S256`.
+- **Revocation/introspection/denylists** when access tokens must be blocked prior to `exp`.
+- **Protect TLS, logs, storage, and gateway headers** so bearer tokens never leak.
 
-**Không suy rằng chỉ bật `oauth2ResourceServer().jwt()` hoặc `opaqueToken()` đã tự động kiểm DPoP/mTLS**. Sender proof là **lớp token validation riêng theo profile và phiên bản framework**, trước khi chấp nhận mapped authority.
+**Never assume enabling `oauth2ResourceServer().jwt()` or `opaqueToken()` automatically verifies DPoP/mTLS.** Sender proof is a **distinct token validation layer per profile and framework version**, executed before accepting mapped authorities.
 
-### CSRF khi access token nằm trong cookie
+### CSRF When Access Tokens Reside in Cookies
 
-Nếu server cho browser tự gửi **JWT access token trong `HttpOnly` cookie**, một cross-site request có thể đi kèm cookie theo `SameSite`/cookie policy. Chữ ký JWT và `SCOPE_invoice:write` **không xác nhận browser request do người dùng chủ động khởi tạo**.
+If a server lets browsers automatically send **JWT access tokens in an `HttpOnly` cookie**, cross-site requests can include that cookie per `SameSite`/cookie policies. A JWT signature and `SCOPE_invoice:write` **do not confirm the browser request was intentionally initiated by the user**.
 
 ~~~text
 Browser -> BFF:
@@ -1251,9 +1251,9 @@ BFF -> Resource Server:
   Requires issuer/audience/scope/object authorization.
 ~~~
 
-Trong BFF architecture, **CSRF guard ở BFF** cần chạy **trước downstream side effect**. Không tắt CSRF toàn ứng dụng vì “đã có JWT”; chỉ những routes thực sự **Bearer-header-only** và không dựa vào ambient browser credentials mới có threat model khác.
+In a BFF architecture, **CSRF guards at the BFF** must execute **before downstream side effects**. Never disable CSRF globally because "we use JWTs"; only truly **Bearer-header-only** routes free of ambient browser credentials have a different threat model.
 
-### Không sử dụng OIDC ID token để cấp Resource Server authorities
+### Never Use OIDC ID Tokens to Grant Resource Server Authorities
 
 ~~~text
 ID token:
@@ -1265,26 +1265,26 @@ Access token:
   purpose = authorize API request
 ~~~
 
-ID token có thể chứa custom roles hoặc scope-like claims, nhưng không được chấp nhận như **OAuth access token** tại Invoice API chỉ vì chữ ký OP hợp lệ. RS phải kiểm token purpose/profile và audience, nếu không một ID token dành cho RP có thể bị dùng làm credential API.
+ID tokens can contain custom roles or scope-like claims, yet must never be accepted as **OAuth access tokens** at the Invoice API simply because the OP's signature is valid. The RS must verify token purpose/profile and audience; otherwise an ID token meant for an RP can be misused as an API credential.
 
-### Gateway header propagation
+### Gateway Header Propagation
 
-Một gateway có thể chuyển danh tính cho backend bằng trusted headers (sau khi verify JWT/introspection), nhưng:
+A gateway can forward identity to a backend via trusted headers (after verifying JWT/introspection), provided:
 
-- Gateway phải **xóa/ghi đè headers caller tự gửi** như `X-User`, `X-Scopes`, `X-Roles`.
-- Backend phải chỉ nhận các headers này qua **trusted mTLS/network path** hoặc signed internal assertion có kiểm.
-- Gateway phải kiểm đúng issuer/audience/token type và backend vẫn kiểm **domain permissions**, hoặc thực hiện thêm end-to-end token verification theo kiến trúc.
-- Không map `X-Scope: invoice:admin` từ Internet trực tiếp thành `SCOPE_invoice:admin`.
+- The gateway **strips/overwrites caller-supplied headers** such as `X-User`, `X-Scopes`, and `X-Roles`.
+- The backend accepts those headers solely over a **trusted mTLS/network path** or verified signed internal assertion.
+- The gateway checks proper issuer/audience/token type while the backend still enforces **domain permissions**, or performs end-to-end token verification per architecture.
+- Never map `X-Scope: invoice:admin` straight from the Internet into `SCOPE_invoice:admin`.
 
-**Một authority chỉ đáng tin nếu cả nguồn claims và đường truyền tới điểm sử dụng đáng tin.**
+**An authority is trustworthy only if both the claim source and the path to its point of use are trustworthy.**
 
-## 19. Kiểm thử mapping scope: unit, web và integration
+## 19. Testing Scope Mapping: Unit, Web, and Integration
 
-Kiểm thử cần chia thành **ba cấp**, bởi một số mock test Spring Security chỉ đặt Authentication giả vào context và **không đi qua `JwtDecoder` hoặc AS introspection thật**.
+Testing must be split into **three tiers**, because some Spring Security mock tests inject a fake `Authentication` into context and **bypass `JwtDecoder` or live AS introspection**.
 
-### Cấp 1 — Unit test `JwtGrantedAuthoritiesConverter`
+### Tier 1 — Unit Testing `JwtGrantedAuthoritiesConverter`
 
-Với JWT **được dựng chỉ trong test**, kiểm conversion độc lập:
+With a `Jwt` **constructed solely in test**, test conversion in isolation:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1318,22 +1318,22 @@ class InvoiceScopeConverterTest {
 }
 ~~~
 
-**Cực kỳ quan trọng:** `Jwt.withTokenValue("test-only-token")` **không ký JWT**, và converter unit test **không chứng minh một bearer token giả mạo bị RS từ chối**. Đây chỉ là test mapping. Test không có AS trusted signature/key nên không sử dụng kết quả nó làm bằng chứng token security end-to-end.
+**Crucial:** `Jwt.withTokenValue("test-only-token")` **does not sign the JWT**, and a converter unit test **does not prove a forged bearer token would be rejected by the RS**. This tests mapping only. Because no trusted AS signature/key is involved, never cite its pass as proof of end-to-end token security.
 
-### Cấp 2 — Web authorization test qua Spring Security Test
+### Tier 2 — Web Authorization Testing via Spring Security Test
 
-Ví dụ `MockMvc` với `jwt()` request post-processor:
+`MockMvc` example using the `jwt()` request post-processor:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// Ví dụ trong một @SpringBootTest/@AutoConfigureMockMvc test class:
-// mockMvc là MockMvc được inject.
+// Example inside a @SpringBootTest/@AutoConfigureMockMvc test class:
+// mockMvc is the injected MockMvc.
 //
-// Test này đặt một JWT Authentication giả vào request;
-// KHÔNG đi qua JwtDecoder signature validation.
+// This test puts a mock JWT Authentication onto the request;
+// it DOES NOT run JwtDecoder signature validation.
 
 mockMvc.perform(get("/api/invoices/INV-42")
         .with(jwt().authorities(
@@ -1346,31 +1346,31 @@ mockMvc.perform(get("/api/invoices/INV-42")
     .andExpect(status().isForbidden());
 ~~~
 
-**Lưu ý:** Snippet là **mảnh test** cần imports/fixtures (`MockMvc`, `SimpleGrantedAuthority`, invoice test data và mock repository) trong class test thật. Trường hợp trả **200** còn phụ thuộc invoice tồn tại và policy owner/tenant cho actor test; nếu không, assert trạng thái/decision theo fixture.
+**Note:** This snippet is a **test fragment** requiring imports/fixtures (`MockMvc`, `SimpleGrantedAuthority`, invoice test data, and mock repositories) in a real test class. Returning **200** also depends on the invoice existing and matching owner/tenant policy for the test actor; otherwise assert status/decision per fixture.
 
-`jwt()` test helper hỗ trợ kiểm route/method authorization theo authorities, nhưng có thể **bỏ qua decoder, ký token, issuer, audience, alg, expiry**. Để chứng minh những phần đó được thực thi, phải làm integration test sử dụng **token được ký bởi test AS key** và trusted JWKS endpoint của test, không chỉ `jwt()`.
+The `jwt()` test helper assists in verifying route/method authorization by authorities, yet **skips the decoder, signing, issuer, audience, `alg`, and expiry**. To prove those are enforced, write integration tests using **tokens signed by a test AS key** and a test-trusted JWKS endpoint rather than `jwt()` alone.
 
-### Cấp 3 — End-to-end JWT hoặc opaque validation
+### Tier 3 — End-to-End JWT or Opaque Validation
 
-**JWT integration test** nên:
+**JWT integration tests** should:
 
-1. Tạo test AS key pair/JWKS trong test fixture **không dùng production secrets**.
-2. Ký JWS access tokens với `iss`, `aud`, `scope`, `exp` và profile thật.
-3. Gửi `Authorization: Bearer` tới một app context dùng **JwtDecoder thật**.
-4. Thử chữ ký sai, `alg` lạ, `kid` lạ, wrong issuer/audience, ID token và token hết hạn.
-5. Kiểm **401 khi authentication fail**, **403 khi scope thiếu**, **denial** khi object ownership sai.
+1. Generate test AS key pairs/JWKS in test fixtures **without production secrets**.
+2. Sign JWS access tokens with realistic `iss`, `aud`, `scope`, `exp`, and profile.
+3. Send `Authorization: Bearer` to an app context running the **real `JwtDecoder`**.
+4. Test bad signatures, unexpected `alg`, unknown `kid`, wrong issuer/audience, ID tokens, and expired tokens.
+5. Verify **401 on authentication failure**, **403 when scope is missing**, and **denial** on wrong object ownership.
 
-**Opaque integration test** nên:
+**Opaque integration tests** should:
 
-1. Có một **fake/test Authorization Server introspection endpoint** do test sở hữu, kiểm RS client authentication và form encoding.
-2. Trả `{"active":true}`, `{"active":false}`, malformed JSON, missing fields, 401, 429, 503, timeout.
-3. Kiểm mapped authorities trong `Authentication` chỉ xuất hiện khi response **đã trusted và active**.
-4. Test scope parser chính xác và mọi audience/issuer/expiry contract checks.
-5. Test cache TTL không vượt `exp` và revocation SLO; giả lập revoke event + stale response race.
+1. Host a **test-owned fake/mock Authorization Server introspection endpoint** verifying RS client authentication and form encoding.
+2. Return `{"active":true}`, `{"active":false}`, malformed JSON, missing fields, 401, 429, 503, and timeouts.
+3. Verify mapped authorities appear in `Authentication` only when responses are **trusted and active**.
+4. Test exact scope parsing and all audience/issuer/expiry contract checks.
+5. Test cache TTL never exceeding `exp` and revocation SLOs; simulate a revoke event + stale response race.
 
-**Không chạy các test này trên production AS/token endpoint** và không lưu thật token trong test snapshots/console log.
+**Never run these tests against production AS/token endpoints** and never store real tokens in test snapshots or console logs.
 
-### Kiểm mặc định scope/scp bằng unit test
+### Checking Default `scope`/`scp` via Unit Tests
 
 ~~~text
 JWT scope claim string:
@@ -1392,11 +1392,11 @@ Wrongly configured prefix "":
   authority="invoice:read" not "SCOPE_invoice:read".
 ~~~
 
-**Đừng coi test chỉ chạy với `@WithMockUser(roles="ADMIN")` là đã kiểm mapping OAuth scope.** `@WithMockUser(roles="ADMIN")` tạo role-style authorities (thường `ROLE_ADMIN`), không đại diện mặc định cho `SCOPE_invoice:read` từ verified access token.
+**Do not treat tests running solely with `@WithMockUser(roles="ADMIN")` as testing OAuth scope mapping.** `@WithMockUser(roles="ADMIN")` produces role-style authorities (typically `ROLE_ADMIN`), not `SCOPE_invoice:read` mapped from a verified access token.
 
-## 20. Ma trận kiểm thử âm tính và ranh giới quyền
+## 20. Negative Testing and Permission Boundary Matrix
 
-Giả định:
+Assumptions:
 
 ~~~text
 Trusted AS issuer:     https://auth.example.test
@@ -1412,75 +1412,75 @@ Invoice INV-42:        owner=user:an, tenant=org-A
 Invoice INV-99:        owner=user:binh, tenant=org-B
 ~~~
 
-| Ca kiểm thử | Đầu vào/trạng thái | Kỳ vọng |
+| Test Case | Input / State | Expectation |
 |---|---|---|
-| **Scope đơn hợp lệ** | `scope=invoice:read` | Có `SCOPE_invoice:read` |
-| **Nhiều scope trong chuỗi** | `scope="invoice:read invoice:export"` | Hai `SCOPE_*` riêng |
-| **`scp` dạng collection** | `["invoice:read","invoice:export"]` | Mapping đúng theo converter/contract |
-| **Không có scope/scp** | JWT hợp lệ nhưng không scope | Không tự gán `SCOPE_invoice:read` |
-| **Scope rỗng** | `scope=""` | Không có quyền read/write |
-| **Duplicate scope** | `scope="invoice:read invoice:read"` | Không cấp quyền mới, semantics set |
-| **Scope substring** | `invoice:read-all` thay `invoice:read` | Không khớp `SCOPE_invoice:read` |
-| **Scope chữ hoa/thường** | `Invoice:Read` vs `invoice:read` | Không coi tương đương khi contract phân biệt |
-| **Scope có tiền tố sẵn** | `scope=SCOPE_invoice:read` | Không tự bỏ/thêm prefix tùy ý; test contract mismatch |
-| **Custom scp only** | Converter buộc `scope`, token chỉ `scp` | Không map, thấy config bug, không permitAll |
-| **Cả scope và scp trái nhau** | Một claim read, claim khác admin | Chọn authoritative claim explicit, không union |
-| **Unknown scope** | `scope=finance:superuser` | Không tự map thành Invoice admin |
-| **Role-like scope** | `scope=ADMIN` | Không mặc nhiên cấp `ROLE_ADMIN` |
-| **`hasAuthority` đúng prefix** | Authentication có `SCOPE_invoice:read` | GET qua authority guard |
-| **`hasAuthority` sai prefix** | Guard đòi `invoice:read` | 403, không bỏ guard |
-| **`hasRole` thay scope** | Guard `hasRole("invoice:read")` | 403 theo default ROLE convention |
-| **`hasRole("ADMIN")`** | Token chỉ có scope read | 403 |
-| **`isAuthenticated()` làm quyền ghi** | Token chỉ có read, POST route chỉ check authenticated | Test fail; POST phải cần write |
-| **`permitAll()` nhầm route** | Private endpoint mở public | Test fail, deny-by-default |
-| **JWT signature sai** | Attacker đổi payload scope thành admin | 401 trước authority mapping |
-| **JWT `alg=none`** | Header unsigned | 401, không fallback |
-| **JWT key attacker** | JWS ký bởi key không trusted | 401 |
-| **JWT `kid` lạ** | Trỏ key ngoài JWKS allowlist | 401, không remote fetch |
-| **JWT wrong issuer** | Token từ OP/AS khác | 401 |
-| **JWT wrong audience** | `aud=payroll-api` | 401 trước scope mapping |
-| **JWT thiếu audience** | Không có `aud` theo required contract | 401 |
-| **JWT expired** | `now >= exp` với skew=0 | 401 |
-| **JWT not-before future** | `nbf` chưa đạt | 401 |
-| **JWT có exp rất dài** | Vượt maximum lifetime policy | Reject nếu RS contract có max lifetime |
-| **ID token dùng như access token** | Token đúng chữ ký nhưng `aud=invoice-web` | 401, token purpose/audience |
-| **Refresh token tại RS** | Không thuộc access-token profile | 401 |
-| **JWE bị gửi vào JWT-only decoder** | Encrypted access token ngoài profile | Reject/route theo trusted config |
-| **Opaque active=true và read** | AS trusted, aud/iss đúng | `SCOPE_invoice:read`, tiếp tục ACL |
-| **Opaque active=false** | HTTP 200 với `{"active":false}` | 401, zero authorities |
-| **Opaque HTTP 200 nhầm lẫn** | Body active=false | Không coi HTTP success là token success |
-| **Opaque active string** | `{"active":"true"}` | Reject JSON schema |
-| **Opaque active null** | `{"active":null}` | Reject |
-| **Opaque thiếu issuer/audience** | Contract yêu cầu mà metadata thiếu | Fail closed |
-| **Opaque scope kiểu sai** | Object thay vì string/allowed list | Reject schema hoặc normalize đúng explicit contract |
-| **Opaque response scope admin lạ** | `scope=invoice:admin` ngoài allowlist | Không tự cấp `ROLE_ADMIN` |
-| **Opaque introspection 401** | RS client secret sai | Fail closed, alert, không map authorities |
-| **Opaque introspection 5xx** | AS unavailable | Không tạo principal từ cache hết hạn |
-| **Opaque cache stale** | `active=true` đã hết TTL, AS đã revoke | Revalidate hoặc reject theo policy |
-| **Opaque cache vượt exp** | Cache còn record nhưng `exp` qua | Reject |
-| **Opaque response từ RS khác** | Cross-RS cache reuse | Không chuyển audience/authority qua tài nguyên sai |
-| **Wrong token type** | Response là refresh token hoặc token khác | Không map thành API access rights |
-| **User object ACL sai** | Token của An xem INV-99 | 403/404 theo policy dù scope read |
-| **Tenant isolation sai** | Org-B record trong route Org-A | Từ chối |
-| **Client_credentials dùng user route** | Token service có scope read nhưng không user subject | Từ chối nếu route yêu cầu delegated user |
-| **Delegation thiếu** | User token không được delegate access người khác | Từ chối |
-| **Role claim attacker** | Body/query gửi `role=ADMIN` | Không tạo ROLE_ADMIN |
-| **Subdomain cookie CSRF** | Browser tự gửi JWT auth cookie | CSRF guard phải chặn unsafe request |
-| **Bearer token replay** | Attacker có access token còn hiệu lực | Có nguy cơ được nhận nếu Bearer; test cho thấy cần DPoP/mTLS/revoke |
-| **DPoP proof thiếu** | Token có `cnf.jkt` nhưng caller không gửi proof | Reject |
-| **DPoP proof trùng jti** | Replayed proof trong freshness window | Reject theo profile |
-| **mTLS cert sai** | Token certificate-bound với cert khác | Reject |
-| **Authority snapshot sau downgrade** | User vừa mất scope nhưng JWT cũ còn hạn | Có thể còn authority, cần revoke/dynamic ACL theo SLO |
-| **Method security chưa bật** | `@PreAuthorize` có nhưng không được active | Integration test phải phát hiện bypass |
-| **Self-invocation bypass** | `this.approveInvoice()` gọi nội bộ | Test fail nếu annotation bị bypass; dùng proxy/đặt guard đúng |
-| **Multiple chains sai thứ tự** | Catch-all permissive match trước JWT chain | Test phát hiện route không qua expected validation |
-| **Scope parser default thay đổi** | Nâng Spring version | Regression test output authorities/prefix |
-| **Mapped authority trong log** | Có principal/session/token raw | Redaction test fail |
-| **Test jwt() thay test thật** | `jwt()` post-processor cho token unsigned | Không coi mapping/mock success là crypto integration PASS |
-| **Multi-issuer cùng scope** | AS-A/AS-B `read` nhưng khác semantics | Explicit issuer/resource authority translation |
-| **New custom role claim** | AS thêm `roles=superadmin` ngoài contract | Không auto-map thành admin |
+| **Single valid scope** | `scope=invoice:read` | Has `SCOPE_invoice:read` |
+| **Multiple scopes in string** | `scope="invoice:read invoice:export"` | Two distinct `SCOPE_*` authorities |
+| **`scp` as collection** | `["invoice:read","invoice:export"]` | Mapped properly per converter/contract |
+| **No `scope`/`scp`** | Valid JWT with no scope | Does not auto-grant `SCOPE_invoice:read` |
+| **Empty scope** | `scope=""` | No read/write permissions |
+| **Duplicate scope** | `scope="invoice:read invoice:read"` | Grants no extra rights; set semantics |
+| **Scope substring** | `invoice:read-all` instead of `invoice:read` | Does not match `SCOPE_invoice:read` |
+| **Scope casing** | `Invoice:Read` vs `invoice:read` | Not treated as equal when contract is case-sensitive |
+| **Pre-prefixed scope** | `scope=SCOPE_invoice:read` | Do not strip/add prefixes arbitrarily; test contract mismatch |
+| **Custom `scp` only** | Converter forces `scope`, token has only `scp` | Unmapped, exposes config bug, never `permitAll` |
+| **Conflicting `scope` and `scp`** | One claims read, other claims admin | Choose authoritative claim explicitly, never union |
+| **Unknown scope** | `scope=finance:superuser` | Does not auto-map to Invoice admin |
+| **Role-like scope** | `scope=ADMIN` | Does not implicitly grant `ROLE_ADMIN` |
+| **`hasAuthority` right prefix** | Authentication holds `SCOPE_invoice:read` | GET passes authority guard |
+| **`hasAuthority` wrong prefix** | Guard demands `invoice:read` | 403, do not drop the guard |
+| **`hasRole` instead of scope** | Guard `hasRole("invoice:read")` | 403 under default `ROLE_` convention |
+| **`hasRole("ADMIN")`** | Token has only read scope | 403 |
+| **`isAuthenticated()` used for writes** | Token has only read, POST checks only authenticated | Test fails; POST must require write |
+| **Accidental `permitAll()` on route** | Private endpoint exposed publicly | Test fails; deny-by-default |
+| **Invalid JWT signature** | Attacker edits payload scope to admin | 401 before authority mapping |
+| **JWT `alg=none`** | Unsigned header | 401, no fallback |
+| **Attacker-signed JWT key** | JWS signed by untrusted key | 401 |
+| **Unknown JWT `kid`** | References key outside JWKS allowlist | 401, no remote fetch |
+| **JWT wrong issuer** | Token from another OP/AS | 401 |
+| **JWT wrong audience** | `aud=payroll-api` | 401 before scope mapping |
+| **JWT missing audience** | Missing `aud` per required contract | 401 |
+| **Expired JWT** | `now >= exp` with skew=0 | 401 |
+| **Future JWT not-before** | `nbf` not yet reached | 401 |
+| **JWT with huge `exp`** | Exceeds max lifetime policy | Reject if RS contract caps lifetime |
+| **ID token used as access token** | Valid signature yet `aud=invoice-web` | 401, token purpose/audience |
+| **Refresh token at RS** | Outside access-token profile | 401 |
+| **JWE sent to JWT-only decoder** | Encrypted access token outside profile | Reject/route per trusted config |
+| **Opaque `active=true` and read** | Trusted AS, valid `aud`/`iss` | `SCOPE_invoice:read`, proceed to ACL |
+| **Opaque `active=false`** | HTTP 200 with `{"active":false}` | 401, zero authorities |
+| **Opaque HTTP 200 confusion** | Body `active=false` | Never equate HTTP success with valid token |
+| **Opaque string `active`** | `{"active":"true"}` | Reject JSON schema |
+| **Opaque null `active`** | `{"active":null}` | Reject |
+| **Opaque missing issuer/audience** | Required by contract yet metadata missing | Fail closed |
+| **Opaque wrong `scope` type** | Object instead of string/allowed list | Reject schema or normalize per explicit contract |
+| **Opaque unexpected admin scope** | `scope=invoice:admin` outside allowlist | Does not auto-grant `ROLE_ADMIN` |
+| **Opaque introspection 401** | Wrong RS client secret | Fail closed, alert, map no authorities |
+| **Opaque introspection 5xx** | AS unavailable | Never build principal from expired cache |
+| **Opaque stale cache** | Cached `active=true` expired, AS revoked | Revalidate or reject per policy |
+| **Opaque cache past `exp`** | Cache entry exists yet `exp` passed | Reject |
+| **Opaque response from another RS** | Cross-RS cache reuse | Never carry audience/authority to wrong resource |
+| **Wrong token type** | Response represents refresh or other token | Never map to API access rights |
+| **Wrong user object ACL** | An's token reads INV-99 | 403/404 per policy despite read scope |
+| **Broken tenant isolation** | Org-B record on Org-A route | Denied |
+| **`client_credentials` on user route** | Service token has read scope yet no user subject | Denied if route requires delegated user |
+| **Missing delegation** | User token lacks delegated access to another user | Denied |
+| **Attacker role claim** | Body/query sends `role=ADMIN` | Does not create `ROLE_ADMIN` |
+| **Subdomain cookie CSRF** | Browser auto-sends JWT auth cookie | CSRF guard blocks unsafe requests |
+| **Bearer token replay** | Attacker holds unexpired access token | Risk of acceptance if plain Bearer; test shows need for DPoP/mTLS/revocation |
+| **Missing DPoP proof** | Token has `cnf.jkt` yet caller omits proof | Reject |
+| **Duplicate DPoP proof `jti`** | Replayed proof inside freshness window | Reject per profile |
+| **Wrong mTLS cert** | Certificate-bound token with different cert | Reject |
+| **Authority snapshot after downgrade** | User loses scope yet old JWT unexpired | May retain authority; enforce revocation/dynamic ACL per SLO |
+| **Method security not enabled** | `@PreAuthorize` present yet inactive | Integration test catches bypass |
+| **Self-invocation bypass** | Internal `this.approveInvoice()` call | Test fails if annotation bypassed; use proxy/place guard properly |
+| **Misordered multiple chains** | Permissive catch-all matches before JWT chain | Test catches route skipping expected validation |
+| **Default scope parser changes** | Spring version upgrade | Regression test authorities/prefix output |
+| **Mapped authority in logs** | Raw principal/session/token present | Redaction test fails |
+| **`jwt()` test replacing real tests** | `jwt()` post-processor on unsigned token | Never treat mock mapping pass as crypto integration PASS |
+| **Multi-issuer same scope** | AS-A/AS-B `read` with differing semantics | Explicit issuer/resource authority translation |
+| **New custom role claim** | AS adds `roles=superadmin` outside contract | Does not auto-map to admin |
 
-### Bộ kiểm thử giả lập các đường xác thực riêng
+### Test Suite Isolating Each Verification Path
 
 ~~~text
 Unit:
@@ -1500,11 +1500,11 @@ Domain:
   ownership/tenant/approval and database side-effect checks.
 ~~~
 
-**Đừng đánh dấu PASS chỉ vì response trả 403 sau khi database đã bị ghi sai**. Với những trường hợp bị từ chối, test phải assert **không có business side effect** và không có downstream privileged call.
+**Never mark a test as PASS merely because the response returned 403 after the database was already wrongly modified.** For denied cases, tests must assert **zero business side effects** and no privileged downstream calls.
 
-## 21. Tình huống thực hành: Invoice API, Payroll API và hai Authorization Servers
+## 21. Applied Scenario: Invoice API, Payroll API, and Two Authorization Servers
 
-Một doanh nghiệp vận hành:
+An enterprise operates:
 
 ~~~text
 AS-A:
@@ -1537,7 +1537,7 @@ Invoice INV-99:
   owner=user:binh, tenant=org-B
 ~~~
 
-### Bước 1: AS-A cấp JWT access token cho Invoice API
+### Step 1: AS-A Issues a JWT Access Token for Invoice API
 
 Claims:
 
@@ -1554,22 +1554,22 @@ Claims:
 }
 ~~~
 
-Invoice RS verify JWT theo AS-A keys/issuer/audience/time/profile rồi converter map:
+Invoice RS verifies the JWT against AS-A keys/issuer/audience/time/profile, then the converter maps:
 
 ~~~text
 SCOPE_invoice:read
 SCOPE_invoice:export
 ~~~
 
-### Bước 2: Client gọi ba API operations
+### Step 2: Client Calls Three API Operations
 
-| Request | Route authority | Dữ liệu domain | Kết quả |
+| Request | Route Authority | Domain Data | Outcome |
 |---|---|---|---|
-| `GET /api/invoices/INV-42` | Có `SCOPE_invoice:read` | INV-42 thuộc An/org-A | Cho phép khi mọi validation đạt |
-| `GET /api/invoices/INV-99` | Có `SCOPE_invoice:read` | INV-99 thuộc Bình/org-B | Từ chối do ownership/tenant |
-| `POST /api/invoices` | Thiếu `SCOPE_invoice:write` | Dù payload hợp lệ | Từ chối thiếu scope |
+| `GET /api/invoices/INV-42` | Has `SCOPE_invoice:read` | INV-42 belongs to An/org-A | Allowed when all validations pass |
+| `GET /api/invoices/INV-99` | Has `SCOPE_invoice:read` | INV-99 belongs to Binh/org-B | Denied due to ownership/tenant |
+| `POST /api/invoices` | Missing `SCOPE_invoice:write` | Even with valid payload | Denied for missing scope |
 
-### Bước 3: Một token khác do AS-A phát cho Payroll
+### Step 3: Another Token Issued by AS-A for Payroll
 
 ~~~json
 {
@@ -1581,9 +1581,9 @@ SCOPE_invoice:export
 }
 ~~~
 
-Token có tên scope `invoice:read`, nhưng **audience không phải Invoice API**. Invoice RS phải từ chối **trước khi** `JwtGrantedAuthoritiesConverter` có thể cấp quyền sử dụng tại route.
+The token has scope name `invoice:read`, yet **its audience is not Invoice API**. Invoice RS must reject it **before** `JwtGrantedAuthoritiesConverter` can grant route-usable authorities.
 
-### Bước 4: AS-B cấp opaque token cho batch worker
+### Step 4: AS-B Issues an Opaque Token for a Batch Worker
 
 Introspection:
 
@@ -1598,148 +1598,148 @@ Introspection:
 }
 ~~~
 
-Nếu Invoice API **chỉ tin AS-A**, opaque token từ AS-B **không tự được nhận**, dù `active=true` ở AS-B. Nếu Invoice API **đã đăng ký tin AS-B cho route M2M cụ thể**, phải có trusted AS-B introspection client, audience/scope normalization và **workload-specific business authorization**, không giả định worker là `user:an`.
+If the Invoice API **trusts only AS-A**, opaque tokens from AS-B **are not automatically accepted**, even if `active=true` at AS-B. If the Invoice API **registered trust in AS-B for a specific M2M route**, it must have a trusted AS-B introspection client, audience/scope normalization, and **workload-specific business authorization**, never assuming the worker is `user:an`.
 
-### Bước 5: User bị gỡ quyền trong AS-A
+### Step 5: User Loses Permission in AS-A
 
-Admin gỡ `invoice:export` lúc access token ở bước 1 chưa hết hạn. JWT đã ký có thể tiếp tục mang `SCOPE_invoice:export` tới `exp`. Nếu xuất dữ liệu là hành động nhạy cảm, Invoice API cần:
+An admin removes `invoice:export` while the access token from Step 1 has not yet expired. The signed JWT can still carry `SCOPE_invoice:export` until `exp`. If exporting data is sensitive, the Invoice API needs:
 
-- Access token lifetime phù hợp.
-- Grant/token revocation và RS enforcement theo SLO nếu muốn chặn trước expiry.
-- Kiểm quyền export động ở domain ACL hoặc policy store khi cần.
-- Cơ chế reauthentication/step-up nếu hành động nhạy cảm.
+- Appropriate access token lifetimes.
+- Grant/token revocation and RS enforcement per SLO to block before expiry.
+- Dynamic export permission checks in domain ACLs or policy stores when needed.
+- Reauthentication/step-up mechanisms for sensitive actions.
 
-Không thể yêu cầu `JwtGrantedAuthoritiesConverter` tự cập nhật một payload JWT đã ký từ quá khứ.
+You cannot ask `JwtGrantedAuthoritiesConverter` to retroactively update a signed JWT payload from the past.
 
-### Câu hỏi và đáp án
+### Questions and Answers
 
-**Câu 1. Tại sao scope `invoice:read` thành `SCOPE_invoice:read` thay vì `ROLE_invoice:read`?**
+**Q1. Why does scope `invoice:read` become `SCOPE_invoice:read` instead of `ROLE_invoice:read`?**
 
-Vì Spring Security OAuth2 Resource Server sử dụng **prefix authority `SCOPE_`** theo converter mặc định để biểu diễn OAuth scopes. Role namespace `ROLE_` phục vụ các role conventions riêng và không tự sinh từ scopes.
+Because Spring Security OAuth2 Resource Server uses the **`SCOPE_` authority prefix** in its default converter to represent OAuth scopes. The `ROLE_` namespace serves distinct role conventions and is not automatically generated from scopes.
 
-**Câu 2. Nếu code dùng `hasRole("invoice:read")` với JWT trên thì request có qua không?**
+**Q2. If code uses `hasRole("invoice:read")` with the JWT above, will the request succeed?**
 
-Không theo cấu hình mặc định; `hasRole` thường yêu cầu `ROLE_invoice:read`, còn converter cấp `SCOPE_invoice:read`. Dùng đúng `hasAuthority` hoặc cấu hình mapping explicit và kiểm thử.
+Not under default configuration; `hasRole` typically requires `ROLE_invoice:read`, whereas the converter yields `SCOPE_invoice:read`. Use exact `hasAuthority` or configure an explicit mapping and test it.
 
-**Câu 3. Nếu JWT có `scope=invoice:read invoice:export`, `hasAuthority("SCOPE_invoice:write")` có qua không?**
+**Q3. If a JWT has `scope=invoice:read invoice:export`, does `hasAuthority("SCOPE_invoice:write")` pass?**
 
-Không. Scope write là quyền riêng; đừng tự suy từ read/export.
+No. Write scope is a separate permission; never infer it from read/export.
 
-**Câu 4. Nếu token ký đúng nhưng `aud=payroll-api` và `scope=invoice:read`, có nên tạo authority rồi cho Invoice GET không?**
+**Q4. If a token is validly signed yet has `aud=payroll-api` and `scope=invoice:read`, should authorities be created to allow Invoice GET?**
 
-Không. RS phải **reject sai audience** ở bước xác thực/validation. Scope không thay resource isolation.
+No. The RS must **reject wrong audiences** at authentication/validation. Scopes do not replace resource isolation.
 
-**Câu 5. Tại sao An không được xem INV-99 dù có authority đọc?**
+**Q5. Why can't An view INV-99 despite having the read authority?**
 
-`SCOPE_invoice:read` chỉ cho phép loại thao tác đọc theo grant; INV-99 không thuộc user/tenant được ủy quyền. Business authorization phải kiểm object ownership/tenant.
+`SCOPE_invoice:read` only permits the read operation type under the grant; INV-99 does not belong to the authorized user/tenant. Business authorization must enforce object ownership/tenant.
 
-**Câu 6. Nếu user gửi JSON `{"scope":"invoice:admin"}` thì converter có map thành authority không?**
+**Q6. If a user sends JSON `{"scope":"invoice:admin"}`, will the converter map it into an authority?**
 
-Không. Converter đọc scopes **từ trusted authenticated token/AS introspection**, không từ request body do caller kiểm soát.
+No. Converters read scopes **from trusted authenticated tokens/AS introspection**, never from caller-controlled request bodies.
 
-**Câu 7. AS-B opaque introspection trả `active=true` có đủ để Invoice API nhận token không?**
+**Q7. Does AS-B opaque introspection returning `active=true` suffice for Invoice API to accept the token?**
 
-Chưa đủ. Invoice API phải có **trust registration cho AS-B**, kiểm audience, token purpose, time, scope và M2M actor policy. `active=true` chỉ có nghĩa AS-B coi token active trong contract của nó.
+No. Invoice API must have a **trust registration for AS-B**, check audience, token purpose, timestamps, scopes, and M2M actor policy. `active=true` only means AS-B considers the token active within its own contract.
 
-**Câu 8. BFF nhận session cookie từ browser, sau đó gửi JWT đến Invoice API. Có còn CSRF risk không?**
+**Q8. A BFF receives a session cookie from a browser and then sends a JWT to Invoice API. Is there still a CSRF risk?**
 
-Có ở **browser → BFF**. BFF cần CSRF defense cho unsafe cookie-authenticated requests. Invoice API vẫn validate bearer token và authorities tại boundary.
+Yes, on **browser → BFF**. The BFF needs CSRF defenses for unsafe cookie-authenticated requests. Invoice API still validates bearer tokens and authorities at its boundary.
 
-**Câu 9. Vì sao token JWT đã phát vẫn chứa authority export khi admin vừa rút quyền?**
+**Q9. Why does an already-issued JWT still carry the export authority right after an admin revokes the permission?**
 
-JWT là **claims snapshot**; converter map claims tại lúc request dựa vào token đang còn được RS chấp nhận. Cần revoke state/introspection/dynamic authorization để chặn sớm.
+A JWT is a **claims snapshot**; the converter maps claims at request time from whatever token the RS currently accepts. Revocation state/introspection/dynamic authorization is needed to block early.
 
-**Câu 10. Nếu attacker lấy được JWT của An nhưng không có private DPoP key thì sao?**
+**Q10. What if an attacker steals An's JWT without having the private DPoP key?**
 
-Nếu token thực sự **DPoP-bound** và RS thực thi đầy đủ proof/`cnf.jkt`, bản sao token đơn lẻ không đủ. Nhưng nếu API nhận token như **Bearer** thuần, chỉ scope authority không ngăn replay.
+If the token is genuinely **DPoP-bound** and the RS enforces full proof/`cnf.jkt` checks, a stolen token copy alone is insufficient. However, if the API accepts it as plain **Bearer**, scope authorities alone do not stop replay.
 
-**Câu 11. Nếu đổi `JwtGrantedAuthoritiesConverter` sang claim `scp` nhưng AS-A vẫn chỉ trả `scope`?**
+**Q11. What if `JwtGrantedAuthoritiesConverter` is switched to claim `scp` while AS-A still emits only `scope`?**
 
-Converter sẽ không nhận đúng scopes, dẫn đến thiếu `SCOPE_*` và 403. Kiểm claim schema và converter output; không cho `permitAll()` làm workaround.
+The converter will fail to extract scopes, resulting in missing `SCOPE_*` and 403s. Check claim schemas and converter output; never use `permitAll()` as a workaround.
 
-**Câu 12. Nếu AS-A và AS-B cùng phát `scope=read`, có nên map cả hai thành `SCOPE_read` không?**
+**Q12. If both AS-A and AS-B issue `scope=read`, should both map to `SCOPE_read`?**
 
-Không mặc định. Phải kiểm **issuer/resource/client/grant semantics**. Tên scope giống nhau không bảo đảm quyền giống nhau giữa hai security domains.
+Not by default. Check **issuer/resource/client/grant semantics**. Identical scope names do not guarantee identical privileges across two security domains.
 
-**Câu 13. Vì sao `jwt()` trong MockMvc test không chứng minh JWT signature validation đúng?**
+**Q13. Why doesn't `jwt()` in MockMvc tests prove JWT signature validation works?**
 
-Vì test helper có thể đặt authentication giả vào context và bypass `JwtDecoder`. Nó hữu ích cho authority authorization test, nhưng test cryptographic validation cần signed JWS và trusted test JWKS.
+Because the test helper injects a mock authentication into context and bypasses `JwtDecoder`. It is useful for authority authorization tests, whereas testing cryptographic validation requires signed JWS tokens and a trusted test JWKS.
 
-**Câu 14. Có thể bỏ object ACL nếu scope là `invoice:admin` không?**
+**Q14. Can object ACLs be skipped if the scope is `invoice:admin`?**
 
-Không tự động. `invoice:admin` chỉ là một scope string; việc có quyền vượt tenant/ownership phải được **business policy explicit** định nghĩa, có audit và giới hạn riêng.
+Not automatically. `invoice:admin` is just a scope string; any permission to cross tenants or ownership must be defined by an **explicit business policy**, with dedicated auditing and limits.
 
-**Câu 15. Nếu access token có scope read nhưng tenant_id do caller sửa trong header `X-Tenant-ID`, nên tin giá trị nào?**
+**Q15. If an access token has read scope yet the caller tampers with `tenant_id` in header `X-Tenant-ID`, which value should be trusted?**
 
-Không tin tenant header tự khai như authority. Tenant context phải được ràng buộc với verified identity/allowed memberships và kiểm với resource owner; path/header do caller chọn chỉ là **request selector**.
+Never trust a self-asserted tenant header as an authority. Tenant context must bind to verified identity/allowed memberships and be checked against resource owners; caller-selected paths/headers are merely **request selectors**.
 
-**Câu 16. Nếu introspection AS outage mà cache `active=true` đã hết hạn, API có nên vẫn tạo `SCOPE_invoice:read` để giữ availability?**
+**Q16. During an AS introspection outage when a cached `active=true` entry expires, should the API still emit `SCOPE_invoice:read` to preserve availability?**
 
-Không. Phải fail closed hoặc dùng một cơ chế cache/status **còn hiệu lực theo security policy**; không nâng stale principal thành authenticated chỉ vì upstream unavailable.
+No. Fail closed or rely on a cache/status mechanism **still valid under security policy**; never promote a stale principal to authenticated simply because upstream is unavailable.
 
-## 22. Checklist triển khai `GrantedAuthority` từ scope
+## 22. Checklist for Implementing `GrantedAuthority` from Scope
 
-1. **Xác định scope contract:** Tên `scope/scp`, kiểu string/list, delimiter và semantics được AS/RS đăng ký rõ?
-2. **AS quyết định grant:** Client request scope không phải quyền đương nhiên; AS kiểm registration, consent, grant và resource?
-3. **Phân biệt token classes:** Access token, ID token và refresh token không bị dùng lẫn tại Resource Server?
-4. **JWT verify trước mapping:** Chữ ký/key/algorithm thuộc trusted AS, không chỉ Base64 decode?
-5. **Issuer exact:** `iss` so với trusted issuer, multi-issuer registry không auto-trust arbitrary input?
-6. **Audience exact:** `aud` chứa đúng API/resource, không chấp nhận token dành cho Payroll tại Invoice?
-7. **Thời hạn:** `exp`, `nbf`, `iat`/max lifetime và clock skew được kiểm theo profile?
-8. **Token purpose:** `typ`/RFC 9068 access-token profile được áp khi contract yêu cầu?
-9. **Opaque AS trust:** HTTPS, RS credentials và introspection endpoint đã pin, không dùng token của caller làm introspection auth?
-10. **`active` strict:** Opaque `active=false`/missing/null/string không được map thành authorities?
-11. **Claims schema:** `scope` string hoặc `scp` collection theo AS contract; không bỏ qua kiểu dữ liệu lạ?
-12. **Prefix nhất quán:** `scope=invoice:read` -> `SCOPE_invoice:read` nếu default mapping được chọn?
-13. **`hasAuthority` đúng:** Route/method dùng exact `SCOPE_*`, không nhầm `hasRole`/`ROLE_*`?
-14. **Không so scope substring:** `invoice:read-all` không tương đương `invoice:read`?
-15. **Custom converter rõ:** `JwtGrantedAuthoritiesConverter` chọn authoritative claim/prefix, test sau nâng Spring version?
-16. **`JwtAuthenticationConverter` đúng:** Principal claim được xác định rõ, tránh đổi `sub` thành `client_id` gây nhầm user?
-17. **JWT validators không bị mất:** Khi override `setJwtValidator` vẫn có issuer, expiry, audience và các profile checks cần thiết?
-18. **Role mapping có allowlist:** Không auto-map `scope=ADMIN` hay custom user profile field thành `ROLE_ADMIN`?
-19. **Scope/role không tự kế thừa:** Hierarchy chỉ có hiệu lực nếu security policy explicit, không suy admin implies read từ OAuth?
-20. **Client credentials đúng actor:** Service identity không bị coi là người dùng cuối, route M2M và delegated route tách biệt?
-21. **Multi-issuer namespace:** Scope cùng tên từ AS khác không tự cùng quyền, issuer+resource+tenant policy rõ?
-22. **Domain identity bảo toàn:** Dùng issuer, subject, client, tenant và grant context đáng tin thay vì request body/header chưa verify?
-23. **Route security deny-by-default:** `SecurityFilterChain` matchers/ordering/catch-all bảo vệ mọi private API?
-24. **CSRF đúng transport:** Bearer-only routes khác cookie/BFF routes; không tắt CSRF cho cookie-authenticated flows?
-25. **Method security bật:** `@EnableMethodSecurity` và `@PreAuthorize` thực sự có hiệu lực trong production?
-26. **Proxy/self-invocation đã test:** Không có đường gọi business method bypass security annotation ngoài ý muốn?
-27. **Object-level authorization:** Có kiểm owner/tenant/ACL/transaction constraints dù scope đã pass?
-28. **Không dùng UI làm quyền:** Frontend ẩn nút không thay RS authorization; DB query được tenant-bound?
-29. **Revocation/expiry được đo:** JWT authority snapshot không sống ngoài `exp` và revoke SLO; opaque cache đúng hạn?
-30. **Opaque cache theo RS:** `active=true` không cache vượt `exp`/security SLO hoặc dùng chéo AS/RS client?
-31. **Sender constraint:** Khi dùng DPoP/mTLS, RS verify proof/chứng chỉ; không coi `SCOPE_*` là đủ chống replay?
-32. **Bảo vệ Bearer:** TLS, header transport, log redaction, secure storage; không lộ token trong query/metrics?
-33. **Phân biệt 401/403:** Token invalid/inactive → 401; thiếu scope/quyền → 403 theo RFC/policy?
-34. **Không fail open:** AS introspection/JWKS lỗi không tạo authenticated principal với scopes giả?
-35. **Unit test converter:** `scope`, `scp`, prefix, empty/malformed/duplicate/unknown scope được test?
-36. **Web authorization test:** GET/POST/DELETE đúng scope; `jwt()`/`opaqueToken()` mocks không bị nhầm với cryptographic validation?
-37. **Integration test thật:** JWT signed test AS + JWKS và opaque test AS active=false/timeout/scope/issuer/aud?
-38. **Đường lỗi không side effect:** Dữ liệu không bị ghi/thực thi downstream trước khi token và object quyền được kiểm?
-39. **Audit/observability có kiểm soát:** Log authority mapping failures/issuer alias/correlation ID, không raw token/PII không cần?
-40. **Review khi thay đổi AS/Spring:** Claim schema, authority prefix, scope semantics, issuer trust và role hierarchy được regression test?
+1. **Define scope contract:** Are `scope/scp` names, string/list types, delimiters, and semantics clearly registered between AS/RS?
+2. **AS decides the grant:** Client-requested scope is not an automatic entitlement; does the AS verify registration, consent, grant, and resource?
+3. **Separate token classes:** Are access tokens, ID tokens, and refresh tokens prevented from being confused at the Resource Server?
+4. **Verify JWT before mapping:** Are signatures/keys/algorithms from a trusted AS rather than Base64 decoding alone?
+5. **Exact issuer:** Does `iss` match a trusted issuer, with multi-issuer registries never auto-trusting arbitrary input?
+6. **Exact audience:** Does `aud` contain the right API/resource, rejecting Payroll tokens at Invoice?
+7. **Lifetimes:** Are `exp`, `nbf`, `iat`/max lifetimes, and clock skew checked per profile?
+8. **Token purpose:** Are `typ`/RFC 9068 access-token profiles enforced when required by contract?
+9. **Opaque AS trust:** Are HTTPS, RS credentials, and introspection endpoints pinned, never using caller tokens as introspection auth?
+10. **Strict `active`:** Are opaque `active=false`/missing/null/string values rejected from mapping authorities?
+11. **Claims schema:** Is `scope` string or `scp` collection matched to AS contract without ignoring malformed types?
+12. **Consistent prefix:** Does `scope=invoice:read` -> `SCOPE_invoice:read` when default mapping is chosen?
+13. **Accurate `hasAuthority`:** Do routes/methods use exact `SCOPE_*` without confusing `hasRole`/`ROLE_*`?
+14. **No substring scope matching:** Does `invoice:read-all` fail to match `invoice:read`?
+15. **Clear custom converters:** Does `JwtGrantedAuthoritiesConverter` pick authoritative claims/prefixes and pass regression tests after Spring upgrades?
+16. **Proper `JwtAuthenticationConverter`:** Is the principal claim clearly set, avoiding switching `sub` to `client_id` and breaking user ownership?
+17. **Retain JWT validators:** When overriding `setJwtValidator`, are issuer, expiry, audience, and profile checks preserved?
+18. **Allowlist role mappings:** Are `scope=ADMIN` or custom user profile fields blocked from auto-mapping to `ROLE_ADMIN`?
+19. **No implicit scope/role inheritance:** Are hierarchies active only under explicit security policy, never inferring "admin implies read" from OAuth?
+20. **Right actor for client credentials:** Are service identities prevented from posing as end users, with M2M and delegated routes separated?
+21. **Multi-issuer namespacing:** Are identically named scopes from different ASes kept distinct with explicit issuer+resource+tenant policies?
+22. **Preserve domain identity:** Do you rely on trusted issuer, subject, client, tenant, and grant context rather than unverified request bodies/headers?
+23. **Deny-by-default route security:** Do `SecurityFilterChain` matchers, ordering, and catch-alls guard every private API?
+24. **Transport-aligned CSRF:** Are Bearer-only routes kept distinct from cookie/BFF routes without disabling CSRF on cookie-authenticated flows?
+25. **Method security enabled:** Are `@EnableMethodSecurity` and `@PreAuthorize` genuinely active in production?
+26. **Proxies/self-invocation tested:** Are there zero business-method call paths accidentally bypassing security annotations?
+27. **Object-level authorization:** Are owner/tenant/ACL/transaction constraints enforced even after scope checks pass?
+28. **Do not rely on UI for permissions:** Frontend hidden buttons do not replace RS authorization; are DB queries tenant-bound?
+29. **Measure revocation/expiry:** Do JWT authority snapshots stay bounded by `exp` and revoke SLOs, with properly bounded opaque caches?
+30. **Per-RS opaque caching:** Is `active=true` kept from outliving `exp`/security SLOs or leaking across AS/RS clients?
+31. **Sender constraints:** When using DPoP/mTLS, does the RS verify proofs/certificates rather than treating `SCOPE_*` as replay protection?
+32. **Protect Bearer tokens:** Are TLS, header transport, log redaction, and secure storage enforced with zero tokens in queries/metrics?
+33. **Distinguish 401/403:** Invalid/inactive token → 401; missing scope/permission → 403 per RFC/policy?
+34. **Never fail open:** Do AS introspection/JWKS failures avoid creating authenticated principals with fake scopes?
+35. **Converter unit tests:** Are `scope`, `scp`, prefixes, empty/malformed/duplicate/unknown scopes tested?
+36. **Web authorization tests:** Do GET/POST/DELETE enforce right scopes, without mistaking `jwt()`/`opaqueToken()` mocks for cryptographic validation?
+37. **Real integration tests:** Do signed test-AS JWT + JWKS and opaque test-AS tests cover `active=false`/timeouts/scopes/issuer/aud?
+38. **Zero side effects on failure paths:** Is data prevented from being written or executed downstream before tokens and object rights are verified?
+39. **Controlled audit/observability:** Are authority mapping failures, issuer aliases, and correlation IDs logged without raw tokens or unnecessary PII?
+40. **Review on AS/Spring changes:** Are claim schemas, authority prefixes, scope semantics, issuer trust, and role hierarchies regression-tested?
 
-**Ghi nhớ:** Trong Spring Security OAuth2 Resource Server, **verified token scope thường được map thành `GrantedAuthority("SCOPE_" + scope)`**. `JwtGrantedAuthoritiesConverter` xử lý claim `scope`/`scp` của JWT, còn opaque-token pipeline dùng **trusted introspection** để lấy scopes và tạo authorities. `hasAuthority("SCOPE_invoice:read")` khác `hasRole("ADMIN")`, và không scope nào tự tạo quyền trên **mọi bản ghi/tenant**. Trước mapping phải xác minh **issuer, audience, chữ ký/token state, thời hạn và token purpose**; sau mapping phải kiểm **scope, principal/client semantics, object ACL, revoke và sender-binding khi cần**. Quyền thật sự chỉ tồn tại nếu **toàn bộ chuỗi tin cậy và authorization** đều đạt.
+**Key takeaway:** In Spring Security OAuth2 Resource Server, **verified token scopes typically map to `GrantedAuthority("SCOPE_" + scope)`**. `JwtGrantedAuthoritiesConverter` handles JWT `scope`/`scp` claims, whereas the opaque-token pipeline uses **trusted introspection** to obtain scopes and build authorities. `hasAuthority("SCOPE_invoice:read")` differs from `hasRole("ADMIN")`, and no scope automatically grants rights across **all records or tenants**. Before mapping, verify **issuer, audience, signature/token state, expiration, and token purpose**; after mapping, enforce **scopes, principal/client semantics, object ACLs, revocation, and sender binding as needed**. True authorization exists only when **the entire chain of trust and authorization** holds.
 
-### Chuẩn và tài liệu tham khảo
+### Standards and References
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** scope, authorization grant, client và AS/RS roles; client yêu cầu scope khác scope được cấp.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer token transport, `invalid_token`, `insufficient_scope`, lỗi `401/403` và token theft.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT access-token claims/type, audience/issuer, signature và scope.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** `active`/`scope`/`aud`/`iss`/`exp`, endpoint auth, state, optional claims và cache.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi token/grant, khác với mapping authority của JWT cũ.
-- **RFC 7519 — JSON Web Token (JWT):** `iss`/`aud`/`sub`/`iat`/`nbf`/`exp` và NumericDate.
-- **RFC 7515 — JSON Web Signature (JWS)** và **RFC 7517 — JSON Web Key (JWK):** chữ ký, trusted verification key, `kid` và JWKS.
-- **RFC 8725 — JSON Web Token Best Current Practices:** token purpose confusion, algorithm/key trust, substitution và JWT verification.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token theft/replay, scopes, resource binding, audience, refresh protection và sender constraints.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** ràng buộc access token với đúng Resource Server.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** `cnf.jkt`, proof `jti/iat/htm/htu/ath` và replay detection.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** `cnf.x5t#S256` và certificate-bound bearer protection.
-- **OpenID Connect Core 1.0:** ID token phục vụ Relying Party authentication, không thay OAuth API access token.
-- **Spring Security Reference — OAuth2 Resource Server JWT:** `JwtDecoder`, `NimbusJwtDecoder`, `JwtGrantedAuthoritiesConverter`, `JwtAuthenticationConverter`, default `SCOPE_` mapping và validators.
-- **Spring Security Reference — OAuth2 Resource Server Opaque Token:** `OpaqueTokenIntrospector`, principal authorities và customization.
-- **Spring Security Reference — Authorization & Method Security:** `GrantedAuthority`, `SimpleGrantedAuthority`, `hasAuthority`/`hasRole`, `@EnableMethodSecurity` và `@PreAuthorize`.
-- **Spring Security Reference — Testing Servlet Security:** `MockMvc`, `jwt()`/`opaqueToken()` request post-processors và phân biệt mocks với real token validation.
-- **OWASP Authorization Cheat Sheet và OWASP API Security Top 10:** BOLA/IDOR, least privilege, role/permission mapping và tenancy.
-- **OWASP OAuth 2.0 Cheat Sheet:** scopes, audience, bearer token protection, refresh/revocation và OAuth trust boundaries.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** scopes, authorization grants, clients, and AS/RS roles; client-requested scope vs. granted scope.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer token transport, `invalid_token`, `insufficient_scope`, `401/403` errors, and token theft.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT access-token claims/type, audience/issuer, signature, and scope.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** `active`/`scope`/`aud`/`iss`/`exp`, endpoint auth, state, optional claims, and caching.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** token/grant revocation, distinct from authority mapping on old JWTs.
+- **RFC 7519 — JSON Web Token (JWT):** `iss`/`aud`/`sub`/`iat`/`nbf`/`exp` and NumericDate.
+- **RFC 7515 — JSON Web Signature (JWS)** and **RFC 7517 — JSON Web Key (JWK):** signatures, trusted verification keys, `kid`, and JWKS.
+- **RFC 8725 — JSON Web Token Best Current Practices:** token purpose confusion, algorithm/key trust, substitution, and JWT verification.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token theft/replay, scopes, resource binding, audience, refresh protection, and sender constraints.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** binding access tokens to the exact Resource Server.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** `cnf.jkt`, proof `jti/iat/htm/htu/ath`, and replay detection.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** `cnf.x5t#S256` and certificate-bound bearer protection.
+- **OpenID Connect Core 1.0:** ID tokens serve Relying Party authentication and do not replace OAuth API access tokens.
+- **Spring Security Reference — OAuth2 Resource Server JWT:** `JwtDecoder`, `NimbusJwtDecoder`, `JwtGrantedAuthoritiesConverter`, `JwtAuthenticationConverter`, default `SCOPE_` mapping, and validators.
+- **Spring Security Reference — OAuth2 Resource Server Opaque Token:** `OpaqueTokenIntrospector`, principal authorities, and customization.
+- **Spring Security Reference — Authorization & Method Security:** `GrantedAuthority`, `SimpleGrantedAuthority`, `hasAuthority`/`hasRole`, `@EnableMethodSecurity`, and `@PreAuthorize`.
+- **Spring Security Reference — Testing Servlet Security:** `MockMvc`, `jwt()`/`opaqueToken()` request post-processors, and distinguishing mocks from real token validation.
+- **OWASP Authorization Cheat Sheet and OWASP API Security Top 10:** BOLA/IDOR, least privilege, role/permission mapping, and tenancy.
+- **OWASP OAuth 2.0 Cheat Sheet:** scopes, audience, bearer token protection, refresh/revocation, and OAuth trust boundaries.

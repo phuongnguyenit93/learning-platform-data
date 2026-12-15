@@ -1,248 +1,248 @@
-# Recovery khi mất thiết bị — Khôi phục tài khoản passwordless an toàn
+# Recovery on device loss — Secure passwordless account recovery
 
-Với phương thức **passwordless** như passkey, người dùng không cần nhập mật khẩu để chứng minh quyền kiểm soát tài khoản. Thay vào đó, thiết bị hoặc authenticator giữ private key và ký challenge; dịch vụ kiểm tra chữ ký bằng public key đã đăng ký. Cách này có thể chống phishing rất tốt, nhưng tạo ra một câu hỏi vận hành quan trọng: **người dùng sẽ lấy lại quyền truy cập thế nào khi mất điện thoại, máy tính hoặc khóa bảo mật?**
+With **passwordless** methods such as passkeys, users do not need to enter a password to prove account control. Instead, a device or authenticator holds a private key and signs a challenge; the service verifies the signature against the registered public key. This can provide very strong phishing resistance, yet it creates an essential operational question: **how do users regain access when they lose their phone, computer, or security key?**
 
-**Recovery khi mất thiết bị** là quy trình khôi phục quyền kiểm soát tài khoản và thiết lập lại authenticator sau khi thiết bị hoặc credential không còn khả dụng. Quy trình phải chứng minh người yêu cầu có quyền với tài khoản ở mức phù hợp, thu hồi những credential/phiên có nguy cơ bị chiếm và ghi nhận thay đổi. Nếu đường recovery chỉ cần một email dễ bị chiếm, nó có thể trở thành lối tắt vượt qua chính cơ chế passwordless chống phishing.
+**Recovery on device loss** is the process of restoring account control and re-establishing authenticators after a device or credential becomes unavailable. The process must prove the requester has authority over the account at an appropriate level, revoke potentially compromised credentials/sessions, and audit the changes. If a recovery path only requires an easily compromised email address, it becomes a shortcut bypassing the phishing-resistant passwordless mechanism itself.
 
-Bài học này thuộc chương **Passwordless** trong nền tảng authentication. Ta sẽ phân biệt khôi phục thiết bị với khôi phục tài khoản, thiết kế các phương án dự phòng trước khi sự cố xảy ra, xử lý từng trường hợp mất thiết bị, bảo vệ token recovery, thu hồi phiên và kiểm thử các đường tấn công.
+This lesson belongs to the **Passwordless** chapter in authentication fundamentals. We will distinguish device recovery from account recovery, design pre-incident backup options, handle specific device-loss scenarios, protect recovery tokens, revoke sessions, and test attack paths.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **passkey đồng bộ (syncable)**, passkey gắn với thiết bị (device-bound), security key và tài khoản nền tảng dùng để đồng bộ.
-2. Phân biệt **khôi phục thiết bị/authenticator**, **khôi phục tài khoản tại dịch vụ (Relying Party)** và **khôi phục tài khoản nền tảng/IdP**.
-3. Xây dựng kế hoạch dự phòng trước sự cố: nhiều authenticator, recovery code, thiết bị tin cậy và quy trình hỗ trợ.
-4. Thiết kế recovery flow theo bằng chứng còn lại và mức rủi ro; không tự hạ yêu cầu bảo đảm qua một kênh yếu.
-5. Bảo vệ recovery token, chống replay, enumeration, brute force, phishing và social engineering.
-6. Thu hồi credential đã mất, phiên, refresh token và quyền truy cập có nguy cơ bị lộ.
-7. Viết threat model, sơ đồ trạng thái và bộ kiểm thử cho các tình huống mất một thiết bị hoặc mất toàn bộ phương thức xác thực.
+1. Distinguish **syncable passkeys**, device-bound passkeys, security keys, and platform accounts used for syncing.
+2. Distinguish **device/authenticator recovery**, **account recovery at the service (Relying Party)**, and **platform/IdP account recovery**.
+3. Build pre-incident backup plans: multiple authenticators, recovery codes, trusted devices, and support workflows.
+4. Design recovery flows around remaining evidence and risk level without silently downgrading assurance over a weak channel.
+5. Protect recovery tokens and prevent replay, enumeration, brute force, phishing, and social engineering.
+6. Revoke lost credentials, sessions, refresh tokens, and potentially exposed access.
+7. Produce threat models, state diagrams, and test suites for losing one device or losing all authentication methods.
 
-## 2. Vì sao passwordless vẫn cần recovery?
+## 2. Why does passwordless still need recovery?
 
-Passkey thường dựa trên cặp khóa mật mã: private key được authenticator bảo vệ, public key được dịch vụ đăng ký. Khi đăng nhập, dịch vụ tạo challenge mới; authenticator ký dữ liệu xác thực và dịch vụ kiểm tra chữ ký, origin/RP ID cùng các điều kiện liên quan. Private key không cần gửi cho dịch vụ.
+Passkeys typically rely on cryptographic key pairs: the authenticator protects the private key, and the service registers the public key. At sign-in, the service issues a fresh challenge; the authenticator signs the authentication data and the service verifies the signature, origin/RP ID, and related conditions. The private key never needs to be sent to the service.
 
-Cơ chế này giải quyết nhiều rủi ro của mật khẩu, đặc biệt là việc bí mật bị nhập vào website giả. Tuy nhiên, nó không loại bỏ các tình huống:
+This solves many password risks, especially typing secrets into spoofed websites. However, it does not eliminate scenarios such as:
 
-- Người dùng làm mất hoặc bị trộm điện thoại có passkey.
-- Máy tính hỏng, bị xóa dữ liệu hoặc cài lại hệ điều hành.
-- Khóa bảo mật USB/NFC bị thất lạc.
-- Người dùng không còn truy cập tài khoản nền tảng dùng để đồng bộ passkey.
-- Thiết bị mới không thể khôi phục passkey đã đồng bộ.
-- Người dùng mất tất cả authenticator đã đăng ký.
-- Kẻ tấn công chiếm được thiết bị hoặc tài khoản nền tảng, rồi tìm cách thay đổi credential.
-- Nhân viên hỗ trợ bị thuyết phục bỏ qua quy trình xác minh.
+- A user loses or has a phone containing passkeys stolen.
+- A computer fails, is wiped, or has its OS reinstalled.
+- A USB/NFC security key is misplaced.
+- A user loses access to the platform account used to sync passkeys.
+- A new device cannot restore synced passkeys.
+- A user loses every registered authenticator.
+- An attacker compromises a device or platform account and attempts to alter credentials.
+- A support agent is persuaded to bypass verification rules.
 
-**Passwordless không đồng nghĩa với không có recovery.** Một hệ thống an toàn phải thiết kế đường dự phòng ngay khi ghi danh credential, và phải đánh giá đường dự phòng bằng cùng mô hình đe dọa như đường đăng nhập chính.
+**Passwordless does not mean recovery-less.** A secure system must design backup paths at credential enrollment time, and must evaluate backup paths under the same threat model as primary sign-in.
 
-## 3. Phân biệt ba phạm vi khôi phục
+## 3. Distinguishing three recovery scopes
 
-Một người dùng có thể dựa vào nhiều hệ thống khác nhau để đăng nhập. Khi xảy ra mất thiết bị, cần xác định dịch vụ nào có thể khôi phục phần nào.
+A user may rely on several systems to sign in. When a device is lost, identify which service can recover which layer.
 
-| Phạm vi | Hệ thống chịu trách nhiệm | Ví dụ | RP cần làm gì? |
+| Scope | Responsible system | Example | What must the RP do? |
 | --- | --- | --- | --- |
-| **Authenticator/device recovery** | Hệ điều hành, nền tảng đồng bộ passkey, nhà cung cấp security key hoặc người dùng | Khôi phục tài khoản Apple/Google/Microsoft theo quy trình của nhà cung cấp để lấy lại passkey đã đồng bộ; dùng khóa bảo mật dự phòng | Chỉ nhận assertion hợp lệ theo credential đã đăng ký; không giả định RP có thể khôi phục private key. |
-| **Account recovery tại RP** | Dịch vụ người dùng muốn truy cập | LearnHub xác minh chủ tài khoản, cho ghi danh passkey mới và thu hồi passkey cũ | Thiết kế bằng chứng, kiểm soát, thông báo, audit và thu hồi. |
-| **Identity Provider/platform account recovery** | IdP hoặc tài khoản nền tảng bên ngoài | Người dùng mất quyền truy cập tài khoản trường hoặc tài khoản đồng bộ passkey | Xác minh kết quả liên kết theo issuer/subject và policy; không tự coi recovery tại IdP là đã khôi phục mọi quyền nội bộ. |
+| **Authenticator/device recovery** | OS, passkey sync platform, security key vendor, or user | Recovering an Apple/Google/Microsoft account via vendor workflows to restore synced passkeys; using a backup security key | Accept only valid assertions for registered credentials; never assume the RP can recover private keys. |
+| **Account recovery at the RP** | The service the user wants to access | LearnHub verifies the account owner, allows enrolling a new passkey, and revokes the old passkey | Design evidence standards, controls, alerts, audits, and revocation. |
+| **Identity Provider/platform account recovery** | External IdP or platform account | User loses access to a university account or passkey sync account | Verify linking results via issuer/subject and policy; never assume IdP recovery restores all internal permissions automatically. |
 
-### 3.1. Passkey đồng bộ và passkey gắn với thiết bị
+### 3.1. Synced passkeys vs. device-bound passkeys
 
-| Đặc điểm | Passkey đồng bộ | Passkey device-bound |
+| Characteristic | Synced passkey | Device-bound passkey |
 | --- | --- | --- |
-| Nơi lưu private key | Được đồng bộ an toàn qua hệ sinh thái/nền tảng của nhà cung cấp | Gắn với authenticator hoặc thiết bị cụ thể theo cách triển khai |
-| Khi mất một thiết bị | Có thể khôi phục trên thiết bị khác nếu người dùng còn khôi phục được tài khoản nền tảng và đáp ứng bảo vệ của nhà cung cấp | Cần authenticator dự phòng hoặc quy trình recovery tại RP |
-| Phụ thuộc nhà cung cấp | Phụ thuộc cơ chế đồng bộ và recovery của nền tảng | Có thể ít phụ thuộc đồng bộ, nhưng vẫn cần quản lý vòng đời thiết bị/khóa |
-| Rủi ro cần xét | Chiếm quyền tài khoản nền tảng hoặc hệ sinh thái đồng bộ; thiết bị khác được đồng bộ có thể trở thành điểm truy cập | Mất thiết bị/khóa; khó khôi phục nếu không có credential khác |
-| Kiểm soát của RP | RP không trực tiếp quản lý bản sao private key đồng bộ | RP cũng không có private key; chỉ quản lý credential/public key đã đăng ký |
+| Where private key lives | Securely synced across the provider's ecosystem/platform | Bound to a specific authenticator or device by implementation |
+| When a device is lost | Recoverable on another device if the user can recover the platform account and meets provider protections | Requires a backup authenticator or an RP recovery flow |
+| Provider dependency | Depends on the platform's sync and recovery mechanisms | Less dependent on sync, yet still requires device/key lifecycle management |
+| Risks to consider | Compromise of platform account or sync ecosystem; other synced devices may become entry points | Device/key loss; hard to recover without another credential |
+| RP control | RP does not directly manage synced private key copies | RP also lacks private keys; manages only registered credentials/public keys |
 
-RP thường không thể tự biết mọi chi tiết bảo vệ và quy trình recovery nội bộ của nền tảng đồng bộ. **Không nên tuyên bố một passkey đồng bộ luôn an toàn hơn hoặc kém an toàn hơn passkey device-bound**; cần đánh giá chính sách nhà cung cấp, loại tài khoản, bảo vệ thiết bị và khả năng khôi phục.
+RPs generally cannot observe every internal protection detail or recovery workflow of a sync platform. **Never claim a synced passkey is universally safer or less safe than a device-bound passkey**; evaluate vendor policies, account types, device protection, and recoverability.
 
-Trong WebAuthn, các cờ backup eligibility/state có thể cung cấp thông tin liên quan đến khả năng sao lưu/đồng bộ của credential theo chuẩn. Chúng không phải bằng chứng đầy đủ rằng người dùng có thể khôi phục tài khoản nền tảng, cũng không thay thế chính sách recovery của RP.
+In WebAuthn, backup eligibility/state flags can indicate properties related to standard credential backup/sync capability. They are neither complete proof that the user can recover their platform account nor a substitute for the RP's recovery policy.
 
-### 3.2. Một thiết bị có thể chứa nhiều yếu tố nhưng vẫn là một điểm lỗi
+### 3.2. One device may hold multiple factors yet remain a single point of failure
 
-Người dùng có thể mở khóa passkey bằng PIN hoặc sinh trắc. Điều đó không có nghĩa họ có nhiều thiết bị dự phòng. Nếu mất thiết bị duy nhất, cả passkey và cơ chế mở khóa cục bộ có thể không còn dùng được.
+A user may unlock a passkey with a PIN or biometrics. That does not mean they have multiple backup devices. Losing their only device can render both the passkey and its local unlock unavailable.
 
-Vì vậy hãy phân biệt:
+Distinguish clearly among:
 
-- **Số yếu tố trong một lần xác thực**: cách authenticator chứng minh quyền kiểm soát khóa và xác minh người dùng.
-- **Số authenticator độc lập đã ghi danh**: số đường có thể dùng khi một thiết bị mất.
-- **Số kênh recovery độc lập**: số cách khôi phục có thể sử dụng khi các authenticator chính không còn.
+- **Factors within one authentication:** how the authenticator proves key control and verifies the user.
+- **Independent enrolled authenticators:** how many paths remain when one device is lost.
+- **Independent recovery channels:** how many recovery options exist when primary authenticators are gone.
 
-Một passkey đa yếu tố không tự tạo ra tính dự phòng nếu nó chỉ tồn tại trên một thiết bị.
+A multi-factor passkey does not automatically create redundancy if it exists on only one device.
 
-## 4. Chuẩn bị recovery trước khi mất thiết bị
+## 4. Preparing recovery before device loss
 
-Recovery tốt bắt đầu từ lúc người dùng còn đăng nhập bình thường. Đừng chờ đến khi người dùng mất thiết bị mới phát hiện họ không có phương thức dự phòng.
+Good recovery starts while the user can still sign in normally. Never wait until a user loses their device to discover they have no backup method.
 
-### 4.1. Ghi danh nhiều authenticator
+### 4.1. Enrolling multiple authenticators
 
-Khuyến khích người dùng có ít nhất hai đường xác thực độc lập khi rủi ro và trải nghiệm cho phép, ví dụ:
+Encourage users to maintain at least two independent authentication paths when risk and UX allow, for example:
 
-- Passkey trên điện thoại cá nhân.
-- Passkey trên máy tính hoặc một thiết bị khác được bảo vệ.
-- Security key vật lý dự phòng cất ở nơi an toàn.
-- Một phương thức dự phòng được tổ chức phê duyệt cho tài khoản có yêu cầu cao.
+- A passkey on a personal phone.
+- A passkey on a computer or another protected device.
+- A physical backup security key stored securely.
+- An organization-approved backup method for high-assurance accounts.
 
-Hai passkey trên cùng một thiết bị hoặc cùng một hệ sinh thái không nhất thiết là hai miền lỗi độc lập. Nếu tài khoản nền tảng bị khóa, nhiều passkey đồng bộ có thể cùng không truy cập được. Hãy ghi nhận **điều gì sẽ xảy ra nếu thiết bị, nhà cung cấp hoặc kênh recovery cùng mất**.
+Two passkeys on the same device or inside the same ecosystem are not necessarily two independent failure domains. If the platform account locks, multiple synced passkeys can become inaccessible together. Document **what happens if a device, provider, or recovery channel fails simultaneously**.
 
-### 4.2. Recovery code
+### 4.2. Recovery codes
 
-Recovery code là mã dự phòng được dịch vụ tạo trước và người dùng lưu giữ an toàn. Một thiết kế phù hợp nên:
+Recovery codes are pre-generated backup codes stored securely by the user. A sound design should:
 
-- Sinh bằng bộ tạo số ngẫu nhiên mật mã, có entropy đủ cao.
-- Gắn với đúng account, mục đích và phiên bản bộ mã.
-- Chỉ hiển thị một lần khi tạo hoặc tái tạo; hướng dẫn lưu ngoại tuyến hoặc trong password manager an toàn.
-- Không lưu mã rõ trong database; lưu verifier/hash phù hợp và so sánh an toàn khi sử dụng.
-- Mỗi mã chỉ được dùng một lần; khi xác nhận thành công phải tiêu thụ nguyên tử.
-- Có giới hạn thử, thời hạn hoặc quy tắc thay bộ mã theo chính sách.
-- Cảnh báo người dùng khi sử dụng mã và cho phép tạo bộ mới sau khi xác thực đủ mạnh.
-- Không để recovery code nằm trong cùng thiết bị hoặc tài khoản mà nó được dùng để khôi phục, nếu điều đó tạo một điểm lỗi chung.
+- Generate codes with a cryptographic RNG and high entropy.
+- Bind them to the right account, purpose, and code-set version.
+- Display them only once upon creation or regeneration; instruct offline storage or a secure password manager.
+- Never store plaintext codes in the database; store an appropriate verifier/hash and compare securely on use.
+- Allow each code to be used once, consuming it atomically upon confirmation.
+- Enforce attempt limits, lifetimes, or rotation rules per policy.
+- Alert the user when a code is used and enable generating a fresh set after sufficiently strong authentication.
+- Avoid storing recovery codes on the same device or account they are meant to recover if doing so creates a shared failure point.
 
-Recovery code là một credential nhạy cảm. Ai có mã có thể có khả năng khôi phục, vì vậy cần bảo vệ tương đương một phương thức xác thực quan trọng.
+Recovery codes are sensitive credentials. Anyone holding a code may gain recovery capability, so protect them like a high-value authentication factor.
 
-### 4.3. Thiết lập và kiểm tra kênh thông báo
+### 4.3. Configuring and verifying notification channels
 
-Đăng ký email/số điện thoại liên lạc có thể hữu ích để thông báo sự cố, nhưng **khả năng nhận email/SMS không tự động đủ làm bằng chứng duy nhất** để vượt qua chính sách passkey chống phishing. Xác minh kênh, bảo vệ thay đổi kênh và thông báo đến địa chỉ cũ trước khi áp dụng thay đổi nhạy cảm.
+Registering a contact email/phone helps deliver security alerts, yet **receiving email/SMS is not automatically sufficient as sole proof** to bypass phishing-resistant passkey policies. Verify channels, protect channel edits, and notify old addresses before sensitive changes take effect.
 
-### 4.4. Ghi nhận kế hoạch dự phòng
+### 4.4. Documenting backup plans
 
-Cho người dùng xem các authenticator đã ghi danh với thông tin dễ nhận biết: tên thiết bị, loại, ngày thêm, lần dùng gần nhất nếu phù hợp. Tránh hiển thị dữ liệu nhạy cảm không cần thiết. Cung cấp hướng dẫn cách thu hồi thiết bị bị mất và cách lấy lại quyền truy cập.
+Let users inspect enrolled authenticators with recognizable details: device label, type, date added, and last used time where appropriate. Avoid exposing unnecessary sensitive metadata. Provide clear instructions for reporting lost devices and regaining access.
 
-Ví dụ checklist trước sự cố:
+Example pre-incident checklist:
 
-- [ ] Có ít nhất một authenticator thứ hai được ghi danh.
-- [ ] Đã tạo và lưu recovery code ở nơi độc lập.
-- [ ] Email/số điện thoại thông báo đã được xác minh và bảo vệ.
-- [ ] Người dùng biết cách báo mất thiết bị và xem danh sách credential.
-- [ ] Tài khoản quản trị có quy trình recovery riêng và audit.
-- [ ] Nhóm hỗ trợ biết cách xác minh yêu cầu mà không hỏi mật khẩu, OTP hoặc recovery code qua chat.
+- [ ] At least one secondary authenticator is enrolled.
+- [ ] Recovery codes have been generated and saved independently.
+- [ ] Notification email/phone is verified and protected.
+- [ ] Users know how to report a lost device and view active credentials.
+- [ ] Administrative accounts have dedicated recovery workflows and audits.
+- [ ] Support staff know how to verify requests without asking for passwords, OTPs, or recovery codes in chat.
 
-## 5. Phân loại tình huống mất thiết bị
+## 5. Classifying device-loss scenarios
 
-Không phải mọi trường hợp mất thiết bị đều giống nhau. Mức rủi ro phụ thuộc thiết bị có bị trộm hay chỉ hỏng, có khóa màn hình không, người khác có thể mở khóa không và phiên ứng dụng còn hoạt động không.
+Not every device-loss case is identical. Risk depends on whether the device was stolen or merely broken, whether screen lock is enabled, whether someone else can unlock it, and whether app sessions remain active.
 
-| Tình huống | Rủi ro chính | Hướng xử lý |
+| Scenario | Primary risk | Recommended handling |
 | --- | --- | --- |
-| Thiết bị hỏng, người dùng còn authenticator khác | Mất khả năng dùng một credential | Xác thực bằng credential còn lại; đăng ký thiết bị mới; xóa credential cũ khi chắc chắn không dùng được. |
-| Thiết bị thất lạc nhưng có khóa màn hình và chưa rõ ai giữ | Credential/phiên có thể bị lạm dụng | Báo mất, đánh giá rủi ro, thu hồi phiên và credential nếu cần; không chờ đến khi có bằng chứng sử dụng trái phép. |
-| Thiết bị bị trộm khi đang mở khóa hoặc có phiên hoạt động | Nguy cơ truy cập tức thời | Ưu tiên khóa/thu hồi từ xa nếu có, thu hồi phiên/token và credential liên quan, thông báo, điều tra. |
-| Mất một security key nhưng còn passkey khác | Mất một authenticator | Dùng authenticator còn lại để xác thực lại, ghi danh khóa mới và thu hồi khóa mất. |
-| Mất thiết bị nhưng còn passkey đồng bộ trên thiết bị khác | Có thể tiếp tục đăng nhập qua thiết bị còn lại | Đánh giá cả tài khoản nền tảng đồng bộ; thu hồi thiết bị bị mất và phiên liên quan. |
-| Mất quyền truy cập tài khoản nền tảng đồng bộ | Không khôi phục được passkey đồng bộ | Làm recovery với nhà cung cấp nền tảng; RP vẫn áp policy của mình trước khi chấp nhận thay đổi credential hoặc phiên. |
-| Mất toàn bộ authenticator và recovery code | Không còn bằng chứng tự phục vụ đã ghi danh | Dùng quy trình recovery tăng cường/identity proofing phù hợp; không bỏ qua MFA bằng email đơn thuần. |
+| Device broken, user still has another authenticator | Loss of one credential | Authenticate with remaining credential; enroll new device; remove old credential once confirmed unusable. |
+| Device misplaced with screen lock, holder unknown | Potential credential/session abuse | Report loss, assess risk, revoke sessions and credential if needed; don't wait for proof of misuse. |
+| Device stolen while unlocked or with active sessions | Immediate unauthorized access risk | Prioritize remote lock/wipe if available, revoke related sessions/tokens and credentials, notify, investigate. |
+| Lost one security key while another passkey remains | Loss of one authenticator | Re-authenticate with remaining authenticator, enroll new key, revoke lost key. |
+| Lost device, synced passkey still on another device | Access continues via remaining device | Evaluate sync platform account as well; revoke lost device and related sessions. |
+| Lost access to passkey sync platform account | Cannot restore synced passkeys | Recover via platform vendor; RP still applies its own policy before accepting credential or session changes. |
+| Lost all authenticators and recovery codes | No self-service enrolled proof remains | Use heightened recovery/identity proofing; never bypass MFA via plain email alone. |
 
-**Điểm phân biệt quan trọng:** “Tôi không còn điện thoại” chưa đủ để biết thiết bị đã bị đánh cắp, còn mở phiên hay chỉ bị hỏng. Quy trình tiếp nhận cần hỏi thông tin tối thiểu để phân loại rủi ro, nhưng không được yêu cầu người dùng tiết lộ bí mật xác thực.
+**Key distinction:** "I no longer have my phone" does not reveal whether it was stolen, has an open session, or simply died. Intake flows must gather minimal risk-triage details without asking users to disclose authentication secrets.
 
-## 6. Quy trình recovery tại Relying Party
+## 6. Recovery workflow at the Relying Party
 
-Giả sử dịch vụ **StudyHub** sử dụng passkey. Người dùng An mất điện thoại đã đăng ký. StudyHub cần quyết định liệu An còn authenticator khác, recovery code, passkey đồng bộ hay cần quy trình hỗ trợ.
+Suppose **StudyHub** uses passkeys. User An loses a registered phone. StudyHub must determine whether An still has another authenticator, a recovery code, a synced passkey, or needs assisted recovery.
 
-### 6.1. Các nguyên tắc bắt buộc
+### 6.1. Mandatory principles
 
-1. **Định danh đúng tài khoản:** yêu cầu recovery phải gắn với account ID nội bộ đã xác định bằng quy trình đáng tin cậy.
-2. **Đánh giá bằng chứng còn lại:** ưu tiên authenticator dự phòng đã ghi danh; nếu không có, áp recovery policy theo mức rủi ro.
-3. **Giao dịch có thời hạn:** yêu cầu recovery, challenge và token phải khó đoán, hết hạn và chống replay.
-4. **Không tự hạ assurance:** nếu tài khoản yêu cầu xác thực chống phishing, một email dễ bị chiếm không tự đáp ứng điều kiện.
-5. **Ghi danh credential mới có kiểm soát:** yêu cầu chứng minh quyền đủ mạnh trước khi thêm passkey; thông báo thay đổi.
-6. **Thu hồi có chủ đích:** loại bỏ credential bị mất và phiên/token có nguy cơ; không xóa mọi credential dự phòng còn an toàn mà không có lý do.
-7. **Audit và thông báo:** lưu sự kiện cần thiết, thông báo qua kênh đã đăng ký và theo dõi hoạt động sau recovery.
+1. **Identify the right account:** recovery requests must bind to an internal account ID resolved reliably.
+2. **Evaluate remaining evidence:** prefer pre-enrolled backup authenticators; if absent, enforce risk-calibrated recovery policy.
+3. **Time-bound transactions:** recovery requests, challenges, and tokens must be unpredictable, expiring, and replay-resistant.
+4. **Never downgrade assurance silently:** if an account requires phishing-resistant authentication, an easily compromised email does not satisfy that bar.
+5. **Controlled enrollment of new credentials:** require strong proof before adding a passkey; send change alerts.
+6. **Targeted revocation:** remove lost credentials and risky sessions/tokens; avoid needlessly wiping safe backup credentials.
+7. **Audit and notify:** log key events, alert registered channels, and monitor post-recovery activity.
 
-### 6.2. Cây quyết định
+### 6.2. Decision tree
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng báo mất thiết bị"] --> B["Xác định account và phân loại sự cố"]
-    B --> C{"Còn authenticator đã ghi danh?"}
-    C -->|Có| D["Xác thực bằng authenticator còn lại"]
-    D --> E["Ghi danh thiết bị/passkey mới"]
-    E --> F["Thu hồi credential và phiên có nguy cơ"]
-    C -->|Không| G{"Có recovery code hợp lệ?"}
-    G -->|Có| H["Xác minh và tiêu thụ recovery code một lần"]
+    A["User reports lost device"] --> B["Identify account and classify incident"]
+    B --> C{"Another enrolled authenticator available?"}
+    C -->|Yes| D["Authenticate with remaining authenticator"]
+    D --> E["Enroll new device/passkey"]
+    E --> F["Revoke at-risk credential and sessions"]
+    C -->|No| G{"Valid recovery code available?"}
+    G -->|Yes| H["Verify and atomically consume recovery code"]
     H --> E
-    G -->|Không| I{"Có thể khôi phục passkey đồng bộ?"}
-    I -->|Có| J["Khôi phục tài khoản nền tảng theo quy trình nhà cung cấp"]
-    J --> K["Đăng nhập lại và đánh giá policy tại RP"]
+    G -->|No| I{"Can restore synced passkey?"}
+    I -->|Yes| J["Recover platform account via vendor workflow"]
+    J --> K["Sign in again and evaluate RP policy"]
     K --> E
-    I -->|Không| L["Quy trình recovery tăng cường / hỗ trợ"]
-    L --> M["Xác minh bằng chứng phù hợp và thời gian chờ nếu cần"]
-    M --> N["Cho phép ghi danh lại theo policy"]
+    I -->|No| L["Heightened / assisted recovery workflow"]
+    L --> M["Verify appropriate evidence and wait period if needed"]
+    M --> N["Allow re-enrollment per policy"]
     N --> F
 ~~~
 
-Đây là cây quyết định khái niệm. Thứ tự phương án có thể thay đổi theo loại tài khoản và bằng chứng còn lại. Với tài khoản quản trị hoặc tài khoản tài chính, có thể cần phê duyệt bổ sung, thời gian chờ và kiểm soát hai người.
+This is a conceptual decision tree. Option ordering can vary by account type and remaining evidence. Administrative or financial accounts may require extra approvals, waiting periods, and two-person controls.
 
-### 6.3. Luồng tổng thể
+### 6.3. End-to-end flow
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant RP as StudyHub RP
     participant V as Authenticator / recovery verifier
-    participant DB as Credential và session store
-    participant N as Kênh thông báo
-    U->>RP: Báo mất thiết bị, yêu cầu recovery
-    RP->>RP: Xác định account, rate limit, tạo recovery transaction
-    RP-->>U: Hướng dẫn phương thức dự phòng được phép
-    U->>V: Cung cấp bằng chứng còn lại
-    V-->>RP: Kết quả xác minh
-    RP->>RP: Kiểm tra policy, freshness, ràng buộc transaction
-    RP-->>U: Yêu cầu đăng ký passkey mới
-    U->>RP: Hoàn tất WebAuthn registration
-    RP->>RP: Xác minh challenge, origin, RP ID và attestation theo policy
-    RP->>DB: Lưu public key/credential mới
-    RP->>DB: Thu hồi credential mất và phiên có nguy cơ
-    RP->>N: Gửi thông báo recovery và thay đổi credential
-    RP-->>U: Hoàn tất hoặc thông báo bước tiếp theo
+    participant DB as Credential and session store
+    participant N as Notification channel
+    U->>RP: Report lost device, request recovery
+    RP->>RP: Identify account, rate-limit, create recovery transaction
+    RP-->>U: Guide to permitted backup method
+    U->>V: Provide remaining proof
+    V-->>RP: Verification result
+    RP->>RP: Check policy, freshness, transaction binding
+    RP-->>U: Prompt to register new passkey
+    U->>RP: Complete WebAuthn registration
+    RP->>RP: Verify challenge, origin, RP ID, and attestation per policy
+    RP->>DB: Store new public key/credential
+    RP->>DB: Revoke lost credential and at-risk sessions
+    RP->>N: Send recovery and credential change alerts
+    RP-->>U: Complete or explain next steps
 ~~~
 
-RP không nhận private key của passkey mới. Nó xác minh phản hồi đăng ký WebAuthn và lưu public key/credential ID cùng metadata cần thiết.
+The RP does not receive the new passkey's private key. It verifies the WebAuthn registration response and stores the public key/credential ID along with necessary metadata.
 
-## 7. Các phương án recovery và mức bảo đảm
+## 7. Recovery options and assurance levels
 
-Không có một phương thức recovery phù hợp cho mọi tài khoản. Hãy đánh giá **bằng chứng thực tế**, khả năng bị chiếm quyền và hậu quả nếu chấp nhận nhầm người.
+No single recovery method suits every account. Evaluate **actual evidence**, takeover likelihood, and the impact of falsely accepting an impostor.
 
-| Phương án | Điểm mạnh | Giới hạn/rủi ro | Dùng khi |
+| Option | Strengths | Limits/risks | When to use |
 | --- | --- | --- | --- |
-| Authenticator thứ hai đã ghi danh | Bằng chứng đã được liên kết trước với tài khoản; có thể giữ mức bảo đảm cao | Có thể cùng bị mất hoặc thuộc cùng miền lỗi | Lựa chọn ưu tiên khi còn thiết bị/khóa dự phòng. |
-| Passkey đồng bộ trên thiết bị khác | Khôi phục trải nghiệm nhanh nếu hệ sinh thái còn truy cập | Phụ thuộc recovery của tài khoản nền tảng và thiết bị đồng bộ | Người dùng còn thiết bị tin cậy, tài khoản nền tảng an toàn. |
-| Recovery code một lần | Không cần thiết bị cũ; đã được cấp trước | Có thể bị chụp ảnh, lưu chung thiết bị hoặc lộ qua phishing | Phương thức dự phòng khi được bảo vệ và lưu độc lập. |
-| Security key dự phòng | Khóa vật lý độc lập, có thể chống phishing | Có thể thất lạc; cần ghi danh và quản lý trước | Tài khoản quan trọng hoặc người dùng có nhu cầu assurance cao. |
-| Recovery qua IdP/tài khoản nền tảng | Nhà cung cấp có thể có quy trình xác minh và thiết bị dự phòng | RP không kiểm soát toàn bộ quy trình; recovery IdP không tự chứng minh quyền trong ứng dụng | Passkey đồng bộ hoặc federated identity. |
-| Hỗ trợ thủ công/identity proofing | Có thể xử lý trường hợp mất mọi credential | Dễ bị social engineering, giả mạo giấy tờ hoặc thông đồng; tốn thời gian | Trường hợp không còn bằng chứng tự phục vụ và có quy trình được kiểm soát. |
-| Email/SMS link đơn lẻ | Dễ sử dụng, phổ biến | Hộp thư/SIM có thể bị chiếm; không tương đương passkey chống phishing | Chỉ cho tác vụ rủi ro thấp nếu threat model và policy cho phép; không làm lối tắt cho tài khoản assurance cao. |
+| Second enrolled authenticator | Pre-bound proof linked to the account; can preserve high assurance | Can be lost together or share a failure domain | First choice when a backup device/key remains available. |
+| Synced passkey on another device | Fast recovery if ecosystem access remains | Depends on platform account recovery and synced devices | User has another trusted device and secure platform account. |
+| Single-use recovery code | Needs no old device; issued beforehand | Can be screenshotted, stored on the same device, or phished | Backup option when protected and stored independently. |
+| Backup security key | Independent physical hardware; phishing-resistant | Can be misplaced; requires prior enrollment and safekeeping | Critical accounts or high-assurance users. |
+| Recovery via IdP/platform account | Provider may offer verification workflows and backup devices | RP does not control the full workflow; IdP recovery doesn't prove in-app rights | Synced passkeys or federated identities. |
+| Manual support / identity proofing | Handles loss of all credentials | Vulnerable to social engineering, forged documents, or collusion; slow | When no self-service proof remains and controlled processes exist. |
+| Standalone email/SMS link | Accessible and familiar | Mailboxes/SIMs can be hijacked; not equivalent to phishing-resistant passkeys | Low-risk tasks if threat model and policy permit; never a shortcut for high-assurance accounts. |
 
-### 7.1. Recovery không được mạnh hơn một cách giả tạo
+### 7.1. Recovery cannot be artificially stronger than its weakest link
 
-Một recovery code có thể được thiết kế như bí mật ngẫu nhiên có entropy cao, dùng một lần. Tuy nhiên, nếu mã được lưu trong ảnh chụp trên chính điện thoại bị mất, nó không còn là kênh độc lập. Tương tự, email có thể được bảo vệ bằng passkey nhưng nếu quy trình reset email chỉ cần SMS yếu, toàn bộ chuỗi vẫn có điểm yếu.
+A recovery code may be designed as a high-entropy, single-use random secret. Yet if stored in a screenshot on the very phone that was lost, it is no longer independent. Likewise, an email account may be protected by a passkey, yet if resetting that email only takes weak SMS, the entire chain stays weak.
 
-Đánh giá **đường khôi phục thực tế từ đầu đến cuối**:
+Evaluate the **real end-to-end recovery path**:
 
-- Ai có thể truy cập kênh recovery?
-- Kênh đó được ghi danh và xác minh thế nào?
-- Token/mã có thể bị đánh cắp hoặc replay không?
-- Người dùng có nhận biết khi recovery bắt đầu/hoàn tất không?
-- Sau recovery, attacker có thể đổi thêm yếu tố hoặc khóa chủ tài khoản không?
-- Mức assurance của tài khoản có bị hạ vĩnh viễn hay chỉ tạm thời?
+- Who can access the recovery channel?
+- How was that channel enrolled and verified?
+- Can tokens/codes be stolen or replayed?
+- Does the user get notified when recovery starts and finishes?
+- Post-recovery, can an attacker add extra factors or lock out the owner?
+- Does the account's assurance drop permanently or only temporarily?
 
-### 7.2. Thời gian chờ và hạn chế sau recovery
+### 7.2. Waiting periods and post-recovery restrictions
 
-Với tài khoản rủi ro cao, có thể áp dụng thời gian chờ sau khi mất mọi authenticator hoặc dùng hỗ trợ thủ công. Trong khoảng đó, hạn chế hành động có tác động lớn như chuyển tài sản, thêm quản trị viên, đổi thông tin khôi phục hoặc xuất dữ liệu. Thông báo tới kênh cũ và cung cấp cách báo cáo nếu không phải chủ tài khoản.
+For high-risk accounts, apply a waiting period after losing all authenticators or using manual support. During that window, restrict high-impact actions such as transferring funds, adding admins, changing recovery contacts, or exporting data. Notify prior channels and provide a way to dispute unauthorized changes.
 
-Thời gian chờ không thay thế bằng chứng danh tính. Nó chỉ tạo cơ hội phát hiện và ngăn chặn trước khi một thay đổi nhạy cảm có hiệu lực. Phải có chính sách ngoại lệ được kiểm soát cho trường hợp khẩn cấp.
+Waiting periods do not replace identity proof. They only create a window to detect and block sensitive changes before they take effect. Controlled exception policies should exist for emergencies.
 
-## 8. Recovery code và token: thiết kế chi tiết
+## 8. Recovery codes and tokens: detailed design
 
-Một recovery flow thường có hai loại dữ liệu:
+A recovery flow typically involves two types of artifacts:
 
-- **Recovery code dài hạn**: được tạo trước và người dùng giữ để sử dụng khi mất authenticator.
-- **Recovery transaction/token ngắn hạn**: được server tạo khi bắt đầu một quy trình recovery, gắn với account, mục đích, thời hạn và trạng thái.
+- **Long-lived recovery codes:** generated in advance and retained by the user for authenticator loss.
+- **Short-lived recovery transactions/tokens:** server-created when starting a recovery flow, bound to account, purpose, expiry, and state.
 
-Không nên nhầm recovery code với session cookie hoặc access token. Mỗi loại có mục đích, audience, thời hạn và cơ chế thu hồi riêng.
+Do not confuse recovery codes with session cookies or access tokens. Each has its own purpose, audience, lifetime, and revocation rules.
 
-### 8.1. Sinh và lưu recovery code
+### 8.1. Generating and storing recovery codes
 
-Ví dụ cấu trúc khái niệm phía server:
+Conceptual server-side structure:
 
 ~~~text
 RecoveryCodeRecord:
@@ -254,16 +254,16 @@ RecoveryCodeRecord:
   revoked_at
 ~~~
 
-- Dùng CSPRNG để tạo mã có entropy cao; không dùng số tăng dần, ngày sinh hoặc mã ngắn dễ đoán.
-- Lưu verifier/hash với salt/thuật toán phù hợp; nếu mã có entropy thấp, KDF có thể làm tăng chi phí đoán nhưng **không thay thế việc tăng entropy và rate limit**.
-- Chỉ hiển thị mã một lần; không có chức năng “xem lại mã cũ”.
-- Khi người dùng tạo bộ mã mới, vô hiệu bộ cũ theo chính sách và ghi audit.
-- Tiêu thụ mã theo thao tác nguyên tử để hai request đồng thời không thể dùng cùng mã.
-- Giới hạn số lần thử trên account, transaction và các tín hiệu nguồn; không khóa tài khoản vĩnh viễn theo cách attacker có thể lạm dụng.
+- Use a CSPRNG for high-entropy codes; never use sequential numbers, birth dates, or short guessable strings.
+- Store salted verifiers/hashes with an appropriate algorithm; if codes have low entropy, a KDF raises guessing cost but **never replaces proper entropy and rate limiting**.
+- Display codes once; offer no "view old codes" feature.
+- When generating a new set, invalidate the old set per policy and write an audit log.
+- Consume codes atomically so two concurrent requests cannot spend the same code.
+- Rate-limit attempts across account, transaction, and source signals; avoid permanent lockouts easily abused by attackers.
 
-### 8.2. Recovery transaction
+### 8.2. Recovery transactions
 
-Mỗi lần recovery nên có transaction riêng:
+Every recovery attempt should have its own transaction:
 
 ~~~text
 RecoveryTransaction:
@@ -280,9 +280,9 @@ RecoveryTransaction:
   consumed_at
 ~~~
 
-Các trường trên là mô hình logic, không phải schema bắt buộc. Transaction cần được lưu server-side, ràng buộc với account và mục đích. Không tin account ID hoặc trạng thái do client tự gửi.
+These fields represent a logical model, not a mandatory schema. Transactions must live server-side, bound to the account and purpose. Never trust client-supplied account IDs or status fields.
 
-### 8.3. Luồng sử dụng recovery code
+### 8.3. Recovery code redemption flow
 
 ~~~text
 POST /recovery/start
@@ -309,177 +309,178 @@ POST /recovery/register-passkey
   notify registered channels
 ~~~
 
-Sau khi recovery code được sử dụng, không nên cho phép nó tự động tạo vô hạn session hoặc thực hiện mọi hành động quản trị. Phạm vi cho phép cần rõ: khôi phục authenticator, thay đổi credential hay cấp lại phiên. Với tài khoản có assurance cao, có thể cần thêm bước xác minh hoặc giới hạn hành động sau recovery.
+Once a recovery code is redeemed, never allow it to mint unlimited sessions or run arbitrary admin tasks. Scope permitted actions clearly: restore authenticators, swap credentials, or re-issue a session. High-assurance accounts may need additional checks or post-recovery restrictions.
 
-## 9. Thu hồi thiết bị và credential đã mất
+## 9. Revoking lost devices and credentials
 
-Khi người dùng mất thiết bị, có hai vấn đề khác nhau:
+When a user loses a device, two separate problems arise:
 
-1. **Ngăn credential cũ tiếp tục đăng nhập:** RP đánh dấu credential ID bị mất là revoked/disabled, không chấp nhận assertion từ credential đó nữa.
-2. **Ngăn phiên đã được cấp tiếp tục truy cập:** thu hồi session, refresh token và các grant liên quan theo chính sách.
+1. **Stop old credentials from signing in:** the RP marks the lost credential ID revoked/disabled and rejects future assertions from it.
+2. **Stop already-issued sessions from accessing data:** revoke sessions, refresh tokens, and related grants per policy.
 
-Xóa credential khỏi danh sách phía RP không xóa private key khỏi thiết bị bị mất. Nó làm cho RP từ chối credential đó khi đăng nhập tiếp. Nếu thiết bị được khôi phục, người dùng có thể phải đăng ký lại sau khi xác minh đủ mạnh.
+Deleting a credential at the RP does not erase the private key from the lost device. It instructs the RP to reject that credential on future logins. If the device is found later, the user may need to re-enroll after strong verification.
 
-### 9.1. Xác định chính xác credential cần thu hồi
+### 9.1. Pinpointing the exact credential to revoke
 
-Một tài khoản có thể có nhiều passkey. Khi người dùng báo mất điện thoại, cần định danh credential tương ứng bằng metadata đã ghi nhận: credential ID, tên thiết bị do người dùng đặt, thời gian thêm và lịch sử sử dụng. Không thu hồi nhầm toàn bộ passkey nếu còn thiết bị dự phòng an toàn.
+An account may hold multiple passkeys. When a user reports losing a phone, identify the right credential via stored metadata: credential ID, user-given device name, time added, and usage history. Avoid accidentally revoking every passkey when safe backup devices remain.
 
-Nếu không thể xác định chính xác credential bị mất, đánh giá theo mức rủi ro và có thể thu hồi toàn bộ credential thuộc phạm vi nghi ngờ, sau đó hỗ trợ ghi danh lại.
+If the lost credential cannot be isolated, evaluate risk, revoke the entire suspected scope, and guide re-enrollment.
 
-### 9.2. Phiên và token
+### 9.2. Sessions and tokens
 
-- Thu hồi session trên các thiết bị có nguy cơ.
-- Vô hiệu refresh token hoặc token family liên quan; xử lý refresh token reuse nếu hệ thống có rotation.
-- Xem xét access token tự chứa còn hiệu lực: cần TTL phù hợp, introspection/revocation hoặc kiểm tra trạng thái phiên theo kiến trúc.
-- Xóa cookie phía client là cần thiết cho thiết bị còn trong tay người dùng nhưng **không đủ** để thu hồi phiên trên thiết bị đã mất.
-- Nếu có SSO/federation, phân biệt phiên RP với phiên IdP; phối hợp logout/deprovisioning theo khả năng giao thức và chính sách.
-- Yêu cầu xác thực lại cho hành động nhạy cảm sau recovery.
+- Revoke sessions on at-risk devices.
+- Invalidate related refresh tokens or token families; handle refresh token reuse if rotation is active.
+- Account for still-valid self-contained access tokens: enforce suitable TTLs, introspection/revocation, or session-state checks per architecture.
+- Clearing client-side cookies is necessary for devices in the user's hands, **but insufficient** to revoke sessions on a lost device.
+- With SSO/federation, separate RP sessions from IdP sessions; coordinate logout/deprovisioning per protocol support and policy.
+- Require re-authentication for sensitive post-recovery actions.
 
-### 9.3. Thông báo và điều tra
+### 9.3. Notifications and investigation
 
-Thông báo qua các kênh đã đăng ký về: yêu cầu recovery bắt đầu, credential mới được thêm, credential cũ bị thu hồi, phiên bị đăng xuất và các hành động hạn chế được áp dụng. Cung cấp cách báo cáo nếu người dùng không khởi tạo sự kiện.
+Alert registered channels about: recovery initiation, new credentials added, old credentials revoked, sessions logged out, and temporary restrictions applied. Provide a reporting path if the user did not initiate the event.
 
-Audit log nên lưu account ID nội bộ, credential ID đã che/mã hóa theo chính sách, thời gian, loại sự kiện, kết quả, transaction ID và nguồn ở mức cần thiết. Không lưu private key, recovery code rõ, token, OTP hoặc dữ liệu sinh trắc.
+Audit logs should capture internal account ID, masked/hashed credential ID per policy, timestamp, event type, outcome, transaction ID, and necessary source context. Never log private keys, plaintext recovery codes, tokens, OTPs, or biometric data.
 
-## 10. Chống tấn công vào quy trình recovery
+## 10. Defending recovery workflows against attacks
 
-| Tấn công | Cách xảy ra | Phòng vệ |
+| Attack | How it happens | Defense |
 | --- | --- | --- |
-| **Account enumeration** | Kẻ tấn công dò xem email/tài khoản có tồn tại qua phản hồi recovery | Thông báo chung, giới hạn request, tránh khác biệt thời gian dễ khai thác. |
-| **Recovery code brute force** | Thử nhiều mã trên tài khoản | Entropy cao, rate limit, KDF/verifier phù hợp, cảnh báo và tiêu thụ một lần. |
-| **Phishing recovery** | Trang giả lấy recovery code hoặc dụ người dùng phê duyệt reset | Hướng dẫn không chia sẻ mã; ràng buộc transaction; thông báo rõ mục đích; dùng kênh an toàn. |
-| **SIM swap/email takeover** | Chiếm kênh liên lạc rồi yêu cầu reset | Không coi SMS/email đơn lẻ là bằng chứng đủ cho tài khoản assurance cao; bảo vệ thay đổi kênh. |
-| **Help desk social engineering** | Giả danh nhân viên/người dùng để nhờ bỏ MFA | Xác minh độc lập, quy trình hai người cho thao tác đặc quyền, audit và đào tạo. |
-| **Replay** | Dùng lại code, link hoặc transaction đã hoàn tất | TTL, nonce, trạng thái một lần, atomic consume và ràng buộc account/action. |
-| **Session fixation/hijack** | Dùng phiên cũ hoặc phiên của attacker sau recovery | Tạo phiên mới, xoay session ID, thu hồi phiên nghi ngờ, bảo vệ cookie. |
-| **Credential substitution** | Dùng transaction recovery của account A để ghi danh credential vào account B | Gắn transaction, challenge và account ID server-side; kiểm tra subject tại mọi bước. |
-| **Recovery downgrade** | Bỏ qua passkey/MFA bằng một đường dự phòng yếu | Policy assurance áp dụng cả recovery; hạn chế hành động sau recovery nếu bằng chứng thấp hơn. |
-| **Race condition** | Gửi song song hai yêu cầu tiêu thụ cùng mã hoặc thay credential | Transaction/lock/CAS; chỉ một request được hoàn tất. |
-| **Denial of service** | Gửi nhiều yêu cầu recovery hoặc khóa tài khoản nạn nhân | Rate limit đa chiều, phản hồi chung, không khóa cứng dễ bị lạm dụng. |
-| **Lost-device abuse** | Attacker báo mất thiết bị để buộc thu hồi credential của chủ tài khoản | Xác minh yêu cầu trước khi thay đổi trạng thái; cảnh báo và quy trình khiếu nại. |
+| **Account enumeration** | Attacker probes whether emails/accounts exist via recovery responses | Generic messages, rate limits, avoid exploitable timing differences. |
+| **Recovery code brute force** | Guessing many codes against an account | High entropy, rate limits, proper KDF/verifiers, alerts, and single-use consumption. |
+| **Phishing recovery** | Spoofed site captures recovery codes or tricks user into approving reset | Warn against sharing codes; bind transactions; state purpose clearly; use secure channels. |
+| **SIM swap/email takeover** | Attacker seizes contact channel and requests reset | Never treat SMS/email alone as sufficient for high-assurance accounts; protect channel changes. |
+| **Help desk social engineering** | Impersonating staff/users to get MFA removed | Independent verification, two-person approval for privileged actions, audits, and training. |
+| **Replay** | Reusing codes, links, or completed transactions | TTL, nonce, single-use state, atomic consumption, and account/action binding. |
+| **Session fixation/hijack** | Reusing old or attacker-controlled sessions post-recovery | Issue fresh sessions, rotate session IDs, revoke suspect sessions, protect cookies. |
+| **Credential substitution** | Using account A's recovery transaction to enroll a credential on account B | Bind transaction, challenge, and account ID server-side; verify subject at every step. |
+| **Recovery downgrade** | Bypassing passkeys/MFA via a weak backup path | Enforce assurance policy on recovery too; restrict post-recovery actions if proof is weaker. |
+| **Race condition** | Two concurrent requests spend the same code or swap credentials | Transactions/locks/CAS; only one request may complete. |
+| **Denial of service** | Flooding recovery requests or locking out victim accounts | Multi-dimensional rate limits, generic responses, avoid abusable hard lockouts. |
+| **Lost-device abuse** | Attacker reports a device lost to force revocation of the owner's credential | Verify requester before state changes; alerts and dispute workflows. |
 
-**Không biến báo mất thiết bị thành lệnh thu hồi vô điều kiện.** Người dùng có thể báo nhầm hoặc attacker có thể cố tình phá khả năng đăng nhập của chủ tài khoản. Thu hồi khẩn cấp vẫn cần thiết khi nguy cơ cao, nhưng phải có cơ chế xác minh, thông báo và phục hồi an toàn.
+**Do not turn a lost-device report into unconditional revocation.** Users can misreport or attackers can try to deny access to the real owner. Urgent revocation is still essential when risk is high, yet it requires verification, alerts, and safe recovery mechanisms.
 
-## 11. Khôi phục tài khoản khi không còn authenticator
+## 11. Account recovery when no authenticators remain
 
-Đây là tình huống khó nhất: người dùng mất mọi passkey, security key và recovery code. Hệ thống không còn bằng chứng đã ghi danh trước để xác minh tự phục vụ. Cần một quy trình **recovery tăng cường** tương xứng với giá trị tài khoản.
+This is the hardest scenario: the user lost every passkey, security key, and recovery code. The system has no pre-enrolled self-service proof left. A **heightened recovery** workflow commensurate with account value is required.
 
-### 11.1. Bằng chứng thay thế
+### 11.1. Alternative evidence
 
-Tùy sản phẩm, có thể dùng:
+Depending on the product, you may use:
 
-- Identity proofing ban đầu đã được thực hiện và còn giá trị, cùng bước đối chiếu lại theo quy trình.
-- Thiết bị hoặc kênh dự phòng đã xác minh từ trước.
-- Quy trình xác nhận qua tổ chức quản lý tài khoản (ví dụ quản trị viên trường/doanh nghiệp) với phân quyền, bằng chứng và audit.
-- Kiểm tra thủ công bởi nhân viên được ủy quyền, dùng nhiều nguồn độc lập và có kiểm soát chống thông đồng.
-- Thời gian chờ và thông báo tới các kênh cũ để chủ tài khoản có cơ hội phản đối.
+- Valid initial identity proofing records plus structured re-verification.
+- Previously verified backup devices or channels.
+- Organizational verification (e.g., school or enterprise administrators) with proper permissions, evidence, and audits.
+- Manual review by authorized staff drawing on multiple independent sources with anti-collusion controls.
+- Waiting periods and alerts to prior channels so the owner can contest unauthorized requests.
 
-Không nên dùng câu hỏi bí mật, thông tin công khai trên mạng xã hội hoặc chỉ một cuộc gọi tới help desk làm bằng chứng duy nhất cho tài khoản có rủi ro cao. Giấy tờ tùy thân cũng cần quy trình xác minh, bảo vệ dữ liệu và đánh giá khả năng giả mạo; không phải bằng chứng tuyệt đối.
+Never rely on security questions, public social-media details, or a single help desk phone call as sole proof for high-risk accounts. Identity documents also require verification workflows, data protection, and forgery checks; they are not infallible proof.
 
-### 11.2. Tách vai trò hỗ trợ khỏi quyền phê duyệt
+### 11.2. Separating intake support from approval authority
 
-Với tài khoản quản trị, người tiếp nhận yêu cầu không nên có khả năng tự mình xác minh và hoàn tất recovery đặc quyền. Có thể yêu cầu người thứ hai phê duyệt, lưu lý do, chứng cứ, thời điểm và kết quả. Phân tách nhiệm vụ giảm nguy cơ một nhân viên bị social engineering hoặc thông đồng.
+For administrative accounts, the agent taking a request should not be able to both verify and complete privileged recovery unilaterally. Require a second approver, recording rationale, evidence, timestamps, and outcome. Separation of duties reduces the risk of social engineering or insider collusion.
 
-### 11.3. Hạn chế sau recovery
+### 11.3. Post-recovery restrictions
 
-Nếu quy trình recovery có assurance thấp hơn đăng nhập bình thường, không nên lập tức cấp toàn bộ quyền nhạy cảm. Có thể:
-- Cho phép đăng ký lại authenticator nhưng tạm hạn chế thay đổi thông tin tài chính/quyền quản trị.
-- Thu hồi session/token cũ và yêu cầu đăng nhập lại.
-- Thông báo tới kênh cũ, đặt thời gian chờ cho thay đổi đặc biệt nhạy cảm.
-- Yêu cầu xác minh mạnh hơn trước khi thực hiện tác vụ có hậu quả cao.
-- Đánh giá lại các credential và liên kết IdP hiện có.
+If recovery carries lower assurance than normal sign-in, do not immediately unlock all sensitive privileges. You can:
 
-Hạn chế phải được công bố rõ, có thời hạn và đường khiếu nại; không biến recovery thành trạng thái khóa tài khoản vô thời hạn.
+- Allow re-enrolling an authenticator while temporarily blocking financial or admin privilege changes.
+- Revoke old sessions/tokens and require fresh login.
+- Notify prior channels and apply a delay for especially sensitive edits.
+- Require stronger verification before high-consequence actions.
+- Audit existing credentials and IdP links.
 
-## 12. Tích hợp IdP và tài khoản nền tảng
+Restrictions must be clearly communicated, time-bounded, and appealable; never leave accounts permanently stranded in recovery lockdown.
 
-Với đăng nhập federated, có thể người dùng mất quyền truy cập IdP thay vì mất thiết bị trực tiếp. RP cần phân biệt:
+## 12. Integrating IdPs and platform accounts
 
-- **Khôi phục passkey ở IdP:** do nhà cung cấp danh tính xử lý.
-- **Khôi phục liên kết danh tính tại RP:** xác định đúng `issuer + subject` đã liên kết.
-- **Khôi phục quyền trong ứng dụng:** kiểm tra account nội bộ, role, trạng thái khóa và policy riêng.
-- **Khôi phục phiên:** thu hồi hoặc cấp lại phiên RP theo bằng chứng đã xác minh.
+In federated sign-in, users may lose IdP access rather than losing a device directly. The RP must distinguish:
 
-Không tự ghép tài khoản mới với tài khoản cũ chỉ vì email giống nhau. Nếu IdP thay đổi subject hoặc issuer, phải có quy trình migration/liên kết rõ ràng. Nếu IdP đã recovery tài khoản, RP vẫn cần quyết định có chấp nhận kết quả đó cho hành động nhạy cảm hay yêu cầu step-up bổ sung.
+- **Passkey recovery at the IdP:** handled by the identity provider.
+- **Identity link recovery at the RP:** matching the exact bound `issuer + subject`.
+- **In-app permission recovery:** verifying internal account, roles, lock state, and RP policy.
+- **Session recovery:** revoking or re-issuing RP sessions based on verified evidence.
 
-## 13. Bài thực hành: thiết kế recovery cho StudyHub
+Never automatically merge a new account with an old account solely because emails match. If an IdP changes `subject` or `issuer`, require a clear migration/linking workflow. Even when the IdP recovers an account, the RP must decide whether to trust that recovery for sensitive actions or require extra step-up.
 
-**Bối cảnh:** StudyHub hỗ trợ passkey trên điện thoại và máy tính; một số người dùng có security key dự phòng; người dùng có thể tạo recovery code. Giảng viên quản lý điểm, quản trị viên có thể cấp quyền. Tài khoản được liên kết với CampusID cho một số nhóm người dùng.
+## 13. Practice exercise: designing recovery for StudyHub
 
-### 13.1. Thiết kế chính sách cho từng tình huống
+**Context:** StudyHub supports passkeys on phones and computers; some users hold backup security keys; users can generate recovery codes. Instructors manage grades, and administrators grant permissions. Accounts link to CampusID for certain user groups.
 
-| Tình huống | Bằng chứng còn lại | Quyết định cần thiết |
+### 13.1. Scenario policy design
+
+| Scenario | Remaining evidence | Required decision |
 | --- | --- | --- |
-| Mất điện thoại, còn passkey trên laptop | Authenticator đã ghi danh | Xác thực lại, thêm passkey mới, thu hồi credential điện thoại và phiên có nguy cơ. |
-| Mất khóa bảo mật chính, còn khóa dự phòng | Authenticator độc lập | Dùng khóa dự phòng, ghi danh khóa mới và thu hồi khóa mất. |
-| Mất điện thoại nhưng passkey đồng bộ còn trên tablet | Passkey có thể khôi phục qua hệ sinh thái | Xác minh thiết bị/tài khoản nền tảng, đánh giá rủi ro và xử lý thiết bị mất. |
-| Mất toàn bộ thiết bị, còn recovery code | Mã dự phòng đã tạo trước | Xác minh và tiêu thụ mã một lần, đăng ký passkey mới, thông báo và thu hồi credential cũ. |
-| Mất toàn bộ thiết bị và recovery code | Không còn authenticator dự phòng | Recovery tăng cường, identity proofing hoặc xác nhận tổ chức, thời gian chờ và hạn chế sau recovery. |
-| Thiết bị bị trộm đang mở phiên admin | Có nguy cơ phiên và credential bị chiếm | Thu hồi phiên/token khẩn cấp, khóa credential, kiểm tra hoạt động và recovery có kiểm soát. |
-| Mất quyền truy cập tài khoản nền tảng đồng bộ | RP credential chưa chắc mất nhưng không dùng được | Recovery tại nhà cung cấp nền tảng; RP kiểm tra lại subject, policy và phiên. |
+| Lost phone, passkey still on laptop | Enrolled authenticator | Re-authenticate, add new passkey, revoke phone credential and risky sessions. |
+| Lost primary security key, backup key available | Independent authenticator | Use backup key, enroll new key, revoke lost key. |
+| Lost phone, synced passkey on tablet | Ecosystem-recoverable passkey | Verify device/platform account, assess risk, handle lost device. |
+| Lost all devices, recovery code available | Pre-generated backup code | Verify and consume single-use code, enroll new passkey, notify, revoke old credentials. |
+| Lost all devices and recovery codes | No backup authenticators remain | Heightened recovery, identity proofing or org verification, cooldown, and post-recovery restrictions. |
+| Stolen device with active admin session | Session and credential exposure risk | Emergency session/token revocation, lock credentials, audit activity, controlled recovery. |
+| Lost access to passkey sync platform account | RP credential not necessarily lost, yet unusable | Recover at platform vendor; RP re-checks subject, policy, and sessions. |
 
-### 13.2. Bộ ca kiểm thử chấp nhận
+### 13.2. Acceptance test suite
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected outcome |
 | --- | --- |
-| Dùng authenticator dự phòng hợp lệ | Recovery hoàn tất theo policy và ghi danh credential mới. |
-| Recovery code sai hoặc đã dùng | Từ chối; không thay đổi credential hoặc cấp phiên mới. |
-| Dùng lại recovery transaction đã hoàn tất | Từ chối do trạng thái một lần. |
-| Dùng transaction của account A để ghi danh vào account B | Từ chối. |
-| Hai request đồng thời dùng cùng recovery code | Chỉ một request thành công. |
-| Email tồn tại/không tồn tại | Phản hồi không tiết lộ thông tin tài khoản. |
-| Người dùng báo mất thiết bị nhưng không vượt xác minh | Không tự động thu hồi/đổi credential theo yêu cầu chưa xác minh, trừ cơ chế khóa khẩn cấp đã được policy định nghĩa. |
-| Credential đã mất bị dùng lại sau khi thu hồi | RP từ chối assertion. |
-| Session cũ trên thiết bị mất | Bị thu hồi hoặc hết hiệu lực theo chính sách; không chỉ xóa cookie ở thiết bị còn lại. |
-| Refresh token family đã bị thu hồi | Không thể cấp access token mới. |
-| Passkey mới đăng ký với challenge/origin/RP ID sai | WebAuthn registration bị từ chối. |
-| Recovery qua email đơn lẻ cho tài khoản admin | Không đạt policy assurance cao; không cấp quyền quản trị. |
-| IdP recovery nhưng subject không khớp liên kết cũ | Không tự chuyển mapping hoặc đăng nhập vào account cũ. |
-| Recovery thành công | Có thông báo, audit event và trạng thái credential/phiên chính xác. |
-| Recovery outage hoặc timeout giữa chừng | Transaction không bị tiêu thụ sai; người dùng có thể tiếp tục hoặc khởi tạo lại an toàn theo trạng thái. |
+| Valid backup authenticator used | Recovery succeeds per policy and enrolls new credential. |
+| Wrong or already-used recovery code | Rejected; no credential changes or fresh sessions. |
+| Reusing a completed recovery transaction | Rejected due to single-use state. |
+| Using account A's transaction to enroll on account B | Rejected. |
+| Two concurrent requests spending the same recovery code | Only one succeeds. |
+| Existing vs. non-existing email | Response reveals no account information. |
+| User reports lost device without passing verification | Does not automatically revoke/swap credentials on unverified requests, except policy-defined emergency locks. |
+| Lost credential replayed after revocation | RP rejects assertion. |
+| Old session on lost device | Revoked or invalidated per policy; never just clear cookies on remaining device. |
+| Revoked refresh token family | Cannot mint new access tokens. |
+| New passkey registered with wrong challenge/origin/RP ID | WebAuthn registration rejected. |
+| Standalone email recovery for admin account | Fails high-assurance policy; grants no admin rights. |
+| IdP recovery where subject mismatches prior link | Does not auto-remap or sign into old account. |
+| Successful recovery | Emits alert, audit event, and accurate credential/session state. |
+| Outage or timeout mid-recovery | Transaction is not improperly consumed; user can resume or restart safely per state. |
 
-### 13.3. Câu hỏi tự đánh giá
+### 13.3. Self-assessment questions
 
-1. Vì sao một passkey có thể đa yếu tố nhưng vẫn là một điểm lỗi nếu chỉ có trên một thiết bị?
-2. Passkey đồng bộ khác passkey device-bound ở khía cạnh recovery nào?
-3. Vì sao RP không thể khôi phục private key chỉ bằng cách gửi email?
-4. Recovery code cần những thuộc tính gì để chống đoán và replay?
-5. Khi nào nên thu hồi credential bị mất và khi nào cần thu hồi toàn bộ session?
-6. Vì sao email/SMS không tự động đủ cho recovery của tài khoản assurance cao?
-7. Recovery tại IdP có tự động khôi phục quyền trong RP không?
-8. Làm thế nào ngăn help desk bị social engineering để bỏ qua passkey?
-9. Nếu hai request cùng sử dụng một recovery code, backend phải bảo đảm điều gì?
-10. Sau recovery, những hành động nào cần bị giới hạn hoặc yêu cầu step-up?
+1. Why can a passkey be multi-factor yet still be a single point of failure if kept on only one device?
+2. How do synced passkeys differ from device-bound passkeys regarding recovery?
+3. Why cannot the RP restore a private key simply by sending an email?
+4. What properties must recovery codes have to resist guessing and replay?
+5. When should you revoke just the lost credential versus revoking all sessions?
+6. Why are email/SMS not automatically sufficient for high-assurance account recovery?
+7. Does recovery at an IdP automatically restore in-app RP permissions?
+8. How do you prevent help desks from being social-engineered into stripping passkeys?
+9. If two requests submit the same recovery code simultaneously, what must the backend guarantee?
+10. After recovery, which actions should be restricted or require step-up?
 
-**Tiêu chí hoàn thành:** Người học có thể vẽ cây quyết định recovery, nêu bằng chứng được chấp nhận cho từng nhánh, xác định credential/session cần thu hồi, mô tả thông báo/audit và chứng minh bằng ca kiểm thử rằng recovery không trở thành lối tắt chiếm tài khoản.
+**Completion criteria:** Learners can draw a recovery decision tree, specify accepted evidence per branch, identify credentials/sessions to revoke, describe notifications/audits, and demonstrate via test cases that recovery never becomes a shortcut for account takeover.
 
-## 14. Vận hành và chỉ số theo dõi
+## 14. Operations and monitoring metrics
 
-Theo dõi recovery để phát hiện lạm dụng nhưng không thu thập dữ liệu nhạy cảm vượt nhu cầu.
+Monitor recovery to detect abuse without collecting excessive sensitive data.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số yêu cầu báo mất thiết bị theo loại tài khoản và loại authenticator.
-- Tỷ lệ recovery thành công/thất bại theo phương thức bằng chứng.
-- Tỷ lệ sử dụng recovery code và số mã còn lại nếu chính sách cho phép theo dõi an toàn.
-- Số lần thêm/xóa passkey, security key và thay đổi kênh recovery.
-- Số phiên/token bị thu hồi sau báo mất thiết bị.
-- Thời gian từ lúc báo mất tới lúc khóa credential hoặc hoàn tất recovery.
-- Tỷ lệ khiếu nại do recovery nhầm hoặc bị lạm dụng.
-- Sự kiện help desk can thiệp, phê duyệt hai người và bất thường theo nhân viên/đơn vị.
-- Tỷ lệ người dùng có authenticator dự phòng và cập nhật recovery code.
+- Lost-device reports by account type and authenticator type.
+- Recovery success/failure rates by evidence method.
+- Recovery code usage rates and remaining code counts where policy permits safe tracking.
+- Counts of passkey/security-key additions/removals and recovery channel changes.
+- Sessions/tokens revoked following lost-device reports.
+- Time from loss report to credential lock or recovery completion.
+- Dispute rates for erroneous or abused recoveries.
+- Help-desk intervention events, dual approvals, and anomalies by agent/team.
+- Share of users with backup authenticators and up-to-date recovery codes.
 
-Log nên có account ID nội bộ, transaction ID, loại credential (không ghi private key), thời gian, kết quả và lý do policy ở mức cần thiết. Không log recovery code rõ, token, OTP, dữ liệu sinh trắc, giấy tờ tùy thân hoặc bí mật hỗ trợ.
+Logs should include internal account ID, transaction ID, credential type (never private keys), timestamp, outcome, and policy reason codes as needed. Never log plaintext recovery codes, tokens, OTPs, biometric data, ID documents, or support secrets.
 
-Khi phát hiện recovery bất thường, có thể tạm dừng thay đổi nhạy cảm, yêu cầu xác thực lại, thu hồi phiên đáng ngờ và thông báo cho người dùng. Cần có playbook xử lý sự cố rõ ràng để đội vận hành không tùy tiện bỏ qua kiểm soát.
+When anomalous recovery is detected, pause sensitive edits, require re-authentication, revoke suspect sessions, and alert the user. Maintain a clear incident playbook so operations teams never bypass controls ad hoc.
 
-## 15. Tài liệu nên đọc tiếp
+## 15. Further reading
 
-- **W3C Web Authentication (WebAuthn)**: credential, challenge, user verification, backup eligibility/state và quy trình đăng ký/xác thực.
-- **FIDO Alliance — Passkeys**: mô hình passkey đồng bộ, thiết bị, authenticator và trải nghiệm người dùng.
-- **NIST SP 800-63B**: authenticator lifecycle, recovery và mức bảo đảm; kiểm tra phiên bản hiện hành và phạm vi áp dụng.
-- **OWASP Forgot Password Cheat Sheet**: token recovery, giới hạn thử, thông báo và bảo vệ reset.
-- **OWASP Authentication và Session Management Cheat Sheets**: quản lý credential, phiên, thu hồi và xác thực lại.
-- **OWASP ASVS**: chuyển các yêu cầu recovery, session và authentication thành tiêu chí kiểm chứng.
+- **W3C Web Authentication (WebAuthn):** credentials, challenges, user verification, backup eligibility/state, and registration/authentication flows.
+- **FIDO Alliance — Passkeys:** synced passkey models, devices, authenticators, and UX.
+- **NIST SP 800-63B:** authenticator lifecycle, recovery, and assurance levels; check the current revision and applicability.
+- **OWASP Forgot Password Cheat Sheet:** recovery tokens, attempt limits, alerts, and reset protections.
+- **OWASP Authentication and Session Management Cheat Sheets:** credential management, sessions, revocation, and re-authentication.
+- **OWASP ASVS:** translating recovery, session, and authentication requirements into verification criteria.
 
-Khi triển khai thực tế, hãy đánh giá nhà cung cấp nền tảng, loại passkey, thiết bị, giá trị tài khoản, quy trình hỗ trợ và yêu cầu pháp lý. Một hệ thống passwordless đáng tin cậy cần bảo vệ cả **đường đăng nhập mạnh nhất và đường recovery yếu nhất**, đồng thời giúp người dùng khôi phục quyền truy cập mà không trao cơ hội chiếm tài khoản cho kẻ tấn công.
+In production, evaluate platform vendors, passkey types, devices, account value, support processes, and legal requirements. A trustworthy passwordless system protects both **the strongest login path and the weakest recovery path**, helping users regain access without handing account takeover opportunities to attackers.

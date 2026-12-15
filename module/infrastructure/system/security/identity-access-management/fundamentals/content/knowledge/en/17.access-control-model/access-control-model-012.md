@@ -1,308 +1,308 @@
-# Network-level access — Kiểm soát quyền truy cập ở lớp mạng
+# Network-level access — Controlling access at the network layer
 
-## 1. Network-level access giải quyết điều gì?
+## 1. What problem does network-level access solve?
 
-Một hệ thống quản lý hóa đơn có API công khai, cơ sở dữ liệu riêng và giao diện quản trị. Khách hàng cần gọi API qua Internet; API cần kết nối cơ sở dữ liệu; nhân viên vận hành đôi lúc cần mở phiên quản trị. Ba nhu cầu này tạo ra ba loại đường đi khác nhau. Nếu tất cả máy đều kết nối được tới mọi cổng của nhau, quyền đăng nhập ứng dụng có được thiết kế cẩn thận đến đâu thì hệ thống vẫn để lộ nhiều đường tiếp cận không cần thiết.
+An invoicing system has a public API, a private database, and an administrative interface. Customers need to call the API over the Internet; the API needs to connect to the database; operators occasionally need to open administrative sessions. These three needs create three distinct communication paths. If every machine can connect to every port on every other machine, careful application login permissions still leave unnecessary exposure.
 
-**Network-level access** là việc kiểm soát khả năng thiết lập hoặc duy trì liên lạc với một đích mạng theo chính sách. Đích có thể là máy chủ, cổng dịch vụ, nhóm workload, phân đoạn mạng hoặc tài nguyên được đưa qua một cổng truy cập. Chính sách thường xét địa chỉ nguồn, địa chỉ đích, giao thức, cổng, chiều lưu lượng và trạng thái kết nối. Một số giải pháp còn liên kết quyết định với danh tính người dùng, thiết bị hoặc workload đã được xác minh.
+**Network-level access** controls the ability to establish or maintain communication with a network destination according to policy. Destinations can be hosts, service ports, workload groups, network segments, or resources exposed through an access gateway. Policies typically evaluate source address, destination address, protocol, port, traffic direction, and connection state. Some solutions also bind decisions to verified user, device, or workload identities.
 
-Trong nền tảng IAM, lớp mạng giúp giới hạn **ai hoặc thành phần nào có cơ hội tiếp cận một điểm cung cấp dịch vụ**. Sau đó, cơ chế xác thực và phân quyền của dịch vụ quyết định chủ thể được thực hiện hành động nào trên tài nguyên cụ thể.
+In an IAM platform, the network layer limits **who or which component has an opportunity to reach a service endpoint**. Afterward, service-level authentication and authorization decide which actions a subject may perform on specific resources.
 
-Ví dụ:
+Examples:
 
-- Máy của khách hàng có thể kết nối HTTPS tới API, nhưng không có đường kết nối trực tiếp tới PostgreSQL.
-- API được kết nối cổng cơ sở dữ liệu, nhưng tài khoản cơ sở dữ liệu của API chỉ có những quyền dữ liệu cần thiết.
-- Nhân viên đã đăng nhập VPN vẫn cần quyền quản trị và điều kiện truy cập phù hợp để mở phiên tới máy chủ sản xuất.
-- Workload gửi thông báo có thể gọi dịch vụ email được phê duyệt, nhưng không cần mở kết nối tùy ý tới mọi mạng nội bộ.
+- Customer devices may connect over HTTPS to the API, but have no direct path to PostgreSQL.
+- The API may connect to the database port, while the API’s database account holds only needed data privileges.
+- An employee signed into a VPN still needs administrative rights and compliant access conditions to open a session to production hosts.
+- A notification workload may call an approved email service without needing arbitrary outbound connectivity across all internal networks.
 
-Trong bài này, thuật ngữ chỉ kiểm soát truy cập mạng nói chung. Nó không dùng riêng để chỉ tính năng có tên Network Level Authentication của Remote Desktop.
+In this article, the term refers to network access control in general. It does not refer specifically to the Remote Desktop feature named Network Level Authentication.
 
-## 2. Khả năng kết nối và quyền sử dụng tài nguyên là hai quyết định khác nhau
+## 2. Network reachability and resource authorization are separate decisions
 
-Hãy tách một yêu cầu đọc hóa đơn thành các câu hỏi:
+Split an invoice-read request into distinct questions:
 
-| Lớp kiểm soát | Câu hỏi cần trả lời | Ví dụ điều kiện |
-| --- | --- | --- |
-| Đường đi mạng | Lưu lượng có đường đến dịch vụ không? | Có route tới địa chỉ API |
-| Chính sách mạng | Nguồn này có được thiết lập kết nối tới đích và cổng này không? | Gateway được gọi API ở TCP 8443 |
-| Bảo vệ kênh | Hai đầu có thiết lập được kênh theo yêu cầu không? | Xác minh chứng thư máy chủ |
-| Xác thực | Yêu cầu đại diện cho chủ thể nào? | Token được xác minh, phiên còn hiệu lực |
-| Phân quyền ứng dụng | Chủ thể có được làm việc này trên đối tượng này không? | Có quyền đọc hóa đơn của đúng tenant |
-| Phân quyền dữ liệu | Tài khoản truy cập dữ liệu được phép thao tác gì? | Tài khoản API không được quản trị cơ sở dữ liệu |
+| Control layer | Question to answer | Example condition |
+|---|---|---|
+| Network routing | Does traffic have a path to the service? | Route exists to the API address |
+| Network policy | May this source connect to this destination and port? | Gateway allowed to call API on TCP 8443 |
+| Channel protection | Can both ends establish a compliant channel? | Server certificate verification |
+| Authentication | Which subject does the request represent? | Token verified, session active |
+| Application authorization | May the subject perform this action on this object? | Holds read permission for invoice in matching tenant |
+| Data authorization | What may the data-access account execute? | API DB account cannot run database administration |
 
-Có route không có nghĩa là firewall cho phép. Firewall cho phép không có nghĩa là dịch vụ đang lắng nghe. Hoàn thành bắt tay TCP không có nghĩa là xác thực TLS thành công. Một phản hồi HTTP thành công từ trang kiểm tra sức khỏe cũng không chứng minh người gọi được đọc dữ liệu nghiệp vụ.
+Having a route does not mean the firewall allows it. A firewall permitting traffic does not mean the service is listening. Completing a TCP handshake does not mean TLS verification succeeded. A `200 OK` from a health check does not prove the caller may read business data.
 
-Với một thao tác được thiết kế phải đi qua mọi lớp trên, có thể mô tả điều kiện thành công như sau:
+For an operation designed to traverse every layer above, success can be modeled as:
 
 ```text
-Thao tác thành công
-  = có đường đi và dịch vụ hoạt động
-    AND chính sách mạng cho phép
-    AND đáp ứng yêu cầu bảo vệ kênh
-    AND xác thực hợp lệ
-    AND phân quyền đúng hành động, đúng tài nguyên
+Operation succeeds
+  = network path exists and service is running
+    AND network policy permits
+    AND channel protection requirements met
+    AND authentication valid
+    AND authorization matches action and resource
 ```
 
-Đây là mô hình phân tích cho đường truy cập đang xét, không phải quy tắc kết hợp áp dụng nguyên xi cho mọi sản phẩm. Chẳng hạn, một dịch vụ công khai có thể cho phép truy cập ẩn danh vào trang giới thiệu, còn dữ liệu hóa đơn yêu cầu danh tính đã xác thực.
+This is an analytical model for the path under review, not a rigid rule for every product. For instance, a public service may permit anonymous access to marketing pages while invoice data requires an authenticated identity.
 
-Hai tình huống phải được phân biệt khi vận hành:
+Operations must distinguish two failure classes:
 
-1. Người dùng có đúng quyền ứng dụng nhưng không kết nối được do mạng chặn. Cần kiểm tra đường đi và chính sách mạng, không cấp thêm vai trò nghiệp vụ.
-2. Người dùng kết nối được nhưng không có quyền đọc đối tượng. Cần kiểm tra quyết định phân quyền, không mở rộng firewall để giải quyết lỗi.
+1. The user holds valid application rights yet cannot connect due to network blocks. Inspect routing and network policy—do not grant extra business roles.
+2. The user connects successfully yet lacks permission to read the object. Inspect authorization decisions—do not punch firewall holes to fix the error.
 
-## 3. Thành phần của một chính sách mạng
+## 3. Components of a network policy
 
-Một chính sách có ích cần diễn đạt được nhu cầu giao tiếp cụ thể thay vì chỉ ghi “cho phép hệ thống nội bộ”.
+A useful policy expresses concrete communication requirements rather than merely stating “allow internal systems”.
 
-| Thành phần | Nội dung | Ví dụ trong hệ thống hóa đơn |
-| --- | --- | --- |
-| Nguồn | Thành phần khởi tạo kết nối | Nhóm workload `invoice-api` |
-| Đích | Dịch vụ hoặc nhóm endpoint được bảo vệ | Nhóm máy `invoice-db` |
-| Giao thức | Loại lưu lượng được phép | TCP |
-| Cổng đích | Dịch vụ cần sử dụng | 5432 |
-| Chiều | Xét từ điểm thực thi nào | Egress của API, ingress của DB |
-| Điều kiện bổ sung | Điều kiện mà công cụ thực sự hỗ trợ | Nhóm thiết bị quản lý, danh tính workload |
-| Vòng đời | Vì sao tồn tại và khi nào phải xem xét lại | Chủ sở hữu, lý do, thời hạn ngoại lệ |
+| Component | Meaning | Example in invoicing system |
+|---|---|---|
+| Source | Initiator of connection | `invoice-api` workload group |
+| Destination | Protected service or endpoint group | `invoice-db` host group |
+| Protocol | Permitted traffic protocol | TCP |
+| Destination port | Service port required | 5432 |
+| Direction | Relative to which enforcement point | Egress from API, ingress to DB |
+| Additional conditions | Conditions actually enforced by the tool | Managed device group, workload identity |
+| Lifecycle | Why it exists and when to review | Owner, justification, exception expiration |
 
-Cùng một kết nối từ API tới DB là **egress** khi nhìn từ API và **ingress** khi nhìn từ DB. Hai phía có thể chịu các tập chính sách khác nhau. Cho phép ingress ở DB chưa đủ nếu egress của API bị chặn.
+The same connection from API to DB is **egress** from the API’s perspective and **ingress** from the DB’s perspective. Both ends may enforce different policy sets. Permitting ingress at the DB is insufficient if API egress is blocked.
 
-Một máy khách cũng có cổng nguồn, thường do hệ điều hành chọn cho kết nối. Không nên nhầm cổng nguồn này với cổng dịch vụ. Khi viết quy tắc cho bộ lọc không theo dõi trạng thái, cần tính cả lưu lượng trả về và cơ chế của giao thức, thay vì chỉ mở một chiều theo suy đoán.
+Clients also use ephemeral source ports chosen by the operating system. Do not confuse ephemeral source ports with service destination ports. When writing rules for stateless filters, account for return traffic and protocol mechanics rather than opening only one direction blindly.
 
-Các trường như người phê duyệt, ngày hết hạn hoặc mã yêu cầu có thể chỉ là metadata quản trị. Ghi `expiresAt` vào một bản mô tả không tự làm firewall thu hồi quyền. Muốn hết hạn có hiệu lực phải có công cụ hỗ trợ hoặc một tiến trình thực sự gỡ quyền và xác minh kết quả.
+Metadata fields like approver, expiration date, or ticket ID may be purely administrative notes. Writing `expiresAt` into a description does not automatically make a firewall revoke access. Enforcing expiration requires tooling support or an automated workflow that removes the rule and verifies removal.
 
-### 3.1. Nguồn chính sách phải đến từ đâu?
+### 3.1. Where must policy inputs come from?
 
-Địa chỉ và nhãn chỉ hữu ích khi hệ thống biết chúng được gắn với thực thể nào. Với một policy cho phép nhóm `invoice-api`, cần trả lời thêm:
+Addresses and labels help only when the system governs what entities receive them. For a policy permitting the `invoice-api` group, ask:
 
-- Ai có thể đưa máy hoặc workload vào nhóm này?
-- Ai có thể thay nhãn dùng để chọn nguồn?
-- Khi workload bị xóa và tạo lại, liên kết nào được cập nhật?
-- Người có quyền sửa policy có thể tự cấp đường truy cập cho mình không?
+- Who can place hosts or workloads into that group?
+- Who can modify labels matched by selectors?
+- When workloads terminate and respawn, which bindings update?
+- Can someone with policy-edit rights grant themselves access paths?
 
-Nếu mọi nhóm phát triển đều tự gắn được nhãn tương đương “được truy cập DB sản xuất”, chính sách dựa trên nhãn đã trao quyền gián tiếp cho người sửa nhãn. Trong IAM, quyền thay thuộc tính đầu vào của quyết định cũng là một loại quyền cần quản lý.
+If every developer team can assign a label equivalent to “production DB client”, label-based policy grants indirect access to whoever edits labels. In IAM, permission to mutate decision inputs is itself a privilege to govern.
 
-## 4. Địa chỉ IP là tín hiệu mạng, không phải bằng chứng đầy đủ về danh tính
+## 4. IP addresses are network signals, not complete identity proof
 
-Một firewall thấy kết nối từ `10.40.8.21`. Thông tin này mô tả địa chỉ nguồn tại điểm quan sát, nhưng chưa chứng minh đó là người dùng Lan, ứng dụng kế toán hay một tiến trình được phê duyệt.
+A firewall observes a connection from `10.40.8.21`. That describes the source address at the observation point; it does not prove the caller is user Lan, the accounting app, or an approved process.
 
-Có nhiều nguyên nhân làm địa chỉ và chủ thể không trùng nhau:
+Addresses and subjects diverge for many reasons:
 
-- Nhiều thiết bị dùng chung một địa chỉ sau NAT.
-- Proxy hoặc load balancer trở thành nguồn mà backend nhìn thấy.
-- Địa chỉ của workload thay đổi khi khởi động lại.
-- Máy đã được phép kết nối có thể bị chiếm quyền.
-- Hai môi trường riêng có thể sử dụng các dải địa chỉ riêng trùng nhau.
+- Multiple devices share one address behind NAT.
+- Proxies or load balancers become the source IP seen by backends.
+- Workload IPs change on restart.
+- An allowed machine can be compromised.
+- Separate private environments can reuse overlapping private IP ranges.
 
-Ví dụ, cho phép địa chỉ egress của văn phòng giúp giới hạn nguồn truy cập vào một cổng quản trị. Quy tắc đó không phân biệt nhân viên vận hành với một máy khách khác dùng cùng đường ra. Dịch vụ quản trị vẫn phải xác thực từng người và kiểm tra quyền.
+For example, allowlisting an office egress IP limits sources reaching an admin portal. That rule does not distinguish an operator from another client sharing the same office gateway. The admin service still must authenticate each person and check permissions.
 
-### 4.1. CIDR phải được đọc đúng phạm vi
+### 4.1. CIDR ranges must be read accurately
 
-CIDR mô tả một tập địa chỉ. Một dải rộng bao phủ nhiều nguồn hơn một địa chỉ đơn lẻ. Khi đánh giá rule, cần tính cả các mạng được kết nối qua peering, VPN, đường truyền riêng và các điểm trung chuyển.
+CIDR notation denotes an address block. Wide ranges cover far more sources than a single host address. When evaluating rules, consider peered networks, VPNs, private links, and transit hubs.
 
-`0.0.0.0/0` bao phủ mọi địa chỉ IPv4; `::/0` bao phủ mọi địa chỉ IPv6. Chúng không tự tạo route hay làm dịch vụ hoạt động, nhưng một rule cho phép các dải đó không còn giới hạn nguồn theo địa chỉ trong họ IP tương ứng.
+`0.0.0.0/0` covers all IPv4 addresses; `::/0` covers all IPv6 addresses. They do not create routes or start services, yet rules permitting those blocks stop restricting sources by IP within that IP family.
 
-Một hệ thống dùng cả IPv4 và IPv6 cần kiểm tra cả hai đường truy cập. Chỉ siết IPv4 trong khi dịch vụ vẫn nhận IPv6 có thể khiến mục tiêu giới hạn nguồn chưa được thực hiện.
+Dual-stack systems using IPv4 and IPv6 must verify both paths. Tightening IPv4 while leaving IPv6 open fails to enforce source restrictions.
 
-### 4.2. Header chuyển tiếp không tự tạo ra danh tính đáng tin
+### 4.2. Forwarded headers do not create trustworthy identity
 
-Giả sử backend nhận:
+Suppose a backend receives:
 
 ```http
 X-Forwarded-For: 10.40.8.21
 X-User-Id: administrator
 ```
 
-Nội dung của hai header không đủ để kết luận yêu cầu đến từ mạng quản trị hay người quản trị. Nếu client bên ngoài tự gửi được các giá trị này và backend tin ngay, kiểm soát đã dựa vào lời khai của bên gọi.
+Header contents alone do not prove the request came from the admin network or an administrator. If external clients can supply these values and the backend trusts them verbatim, security rests on caller assertions.
 
-Khi dùng proxy có xác thực, cần xác lập ranh giới tin cậy: backend chỉ nhận đường truy cập được phê duyệt, proxy xử lý header do client cung cấp theo cấu hình rõ ràng, và thông tin danh tính được truyền bằng cơ chế có thể xác minh. Dữ liệu chuyển tiếp phục vụ truy vết cũng cần được phân biệt với dữ liệu đủ tin cậy để ra quyết định bảo mật.
+When using authenticating proxies, establish trust boundaries: the backend accepts connections only from approved proxy paths, proxies sanitize client-supplied headers per explicit config, and identity propagates through verifiable mechanisms. Distinguish forwarding metadata kept for tracing from trustworthy security inputs.
 
-## 5. Các vị trí thực thi và đặc tính cần kiểm tra
+## 5. Enforcement locations and properties to check
 
-Kiểm soát có thể nằm ở firewall giữa các mạng, firewall trên máy, cơ chế gắn với tài nguyên cloud hoặc lớp mạng của nền tảng container. Mỗi vị trí quan sát được thông tin khác nhau. Cần biết chính sách được thực thi ở đâu trên đường đi, nhất là khi có proxy hoặc chuyển đổi địa chỉ.
+Controls can live at perimeter/inter-network firewalls, host firewalls, cloud resource policies, or container platform networking layers. Each location observes different context. Know where along the path policies enforce, especially across proxies or NAT.
 
-NIST mô tả firewall là thiết bị hoặc phần mềm kiểm soát luồng lưu lượng giữa các mạng hay máy có tư thế bảo mật khác nhau. Tài liệu cũng đặt việc xây dựng, thử nghiệm và quản lý policy trong vòng đời vận hành firewall. [NIST SP 800-41 Rev. 1](https://csrc.nist.gov/pubs/sp/800/41/r1/final)
+NIST describes firewalls as devices or software controlling traffic flows between networks or hosts of differing security posture, placing policy authoring, testing, and management inside an operational lifecycle. [NIST SP 800-41 Rev. 1](https://csrc.nist.gov/pubs/sp/800/41/r1/final)
 
-### 5.1. Theo dõi trạng thái và lưu lượng trả về
+### 5.1. State tracking and return traffic
 
-Bộ lọc có trạng thái có thể nhận diện lưu lượng thuộc kết nối được phép. Bộ lọc không có trạng thái xét từng hướng theo rule tương ứng. Vì vậy, không nên sao chép cùng một bộ rule giữa hai cơ chế rồi mặc định hành vi giống nhau.
+Stateful filters recognize return packets belonging to permitted connections. Stateless filters evaluate every direction against explicit rules. Never copy one rule set blindly between stateful and stateless systems assuming identical behavior.
 
-Ví dụ cụ thể trên AWS: security group có trạng thái; lưu lượng trả lời của kết nối được cho phép được xử lý theo cơ chế này. [AWS — Security groups](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html)
+Specifically on AWS: security groups are stateful; return traffic for permitted connections is handled automatically. [AWS — Security groups](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html)
 
-Trong khi đó, network ACL của AWS kiểm soát lưu lượng ở mức subnet và không theo dõi trạng thái; cần cho phép chiều phản hồi bằng rule phù hợp. Đây là đặc tính của dịch vụ cụ thể, không phải định nghĩa chung cho mọi thứ có tên ACL. [AWS — Network ACLs](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html)
+By contrast, AWS network ACLs filter subnet traffic statelessly; return traffic requires matching rules. That is a property of that specific service, not a universal definition for everything named “ACL”. [AWS — Network ACLs](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html)
 
-### 5.2. Cách kết hợp rule quyết định quyền thực tế
+### 5.2. Rule combination semantics decide effective access
 
-Đừng suy luận rằng thêm một policy “chặt” sẽ làm tổng thể chặt hơn.
+Never assume adding a “strict” policy automatically tightens overall access.
 
-Với AWS security group, rule cho phép từ nhiều group gắn vào cùng tài nguyên được tổng hợp. Security group không có rule deny tường minh. Một group còn cho phép nguồn rộng có thể khiến việc thêm một group hẹp không đạt ý định giới hạn nguồn. [AWS — Security group rules](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html)
+In AWS security groups, allow rules from multiple groups attached to a resource are aggregated (unioned). Security groups lack explicit deny rules. An existing group permitting broad sources prevents adding a narrower group from restricting sources as intended. [AWS — Security group rules](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html)
 
-Bài học để áp dụng khi chọn công cụ:
+Questions to check when choosing tools:
 
-| Câu hỏi cần kiểm tra | Lý do |
-| --- | --- |
-| Rule có thứ tự ưu tiên không? | Kết quả có thể phụ thuộc vị trí rule |
-| Có deny tường minh không? | Một số mô hình chỉ liệt kê các luồng được phép |
-| Nhiều policy kết hợp theo hợp hay giao? | Thêm policy có thể mở thêm quyền |
-| Mặc định của ingress và egress là gì? | Siết một chiều không tự siết chiều còn lại |
-| Policy áp dụng vào tài nguyên nào? | Rule đúng nhưng gắn sai đích vẫn không bảo vệ đúng hệ thống |
-| Đường đi có thực sự qua điểm thực thi không? | Một endpoint phụ có thể tạo đường tránh |
-| Policy mới tác động thế nào tới phiên cũ? | Kết nối đang tồn tại có thể có hành vi riêng |
+| Question to check | Why |
+|---|---|
+| Are rules ordered by priority? | Outcomes may depend on rule position |
+| Do explicit denies exist? | Some models list only permitted flows |
+| Do multiple policies union or intersect? | Attaching another policy may widen access |
+| What are ingress and egress defaults? | Restricting one direction does not restrict the other |
+| Which resources does the policy bind to? | A valid rule attached to the wrong target leaves gaps |
+| Does traffic actually traverse the enforcement point? | Secondary endpoints can create bypasses |
+| How do policy changes affect active sessions? | Existing connections may follow distinct rules |
 
-Cần đọc semantics của đúng sản phẩm, đúng loại policy. Tên giống nhau như “network policy”, “security policy” hoặc “ACL” không bảo đảm cùng thuật toán quyết định.
+Read semantics for the exact product and policy type. Shared terms like “network policy”, “security policy”, or “ACL” do not guarantee shared evaluation algorithms.
 
-## 6. Phân đoạn mạng và nguyên tắc ít quyền nhất
+## 6. Network segmentation and least privilege
 
-Phân đoạn mạng chia hệ thống thành các vùng có nhu cầu và mức nhạy cảm khác nhau. Mục tiêu là giảm số đường giao tiếp không cần thiết, đặc biệt là đường đi từ một thành phần đã bị xâm nhập sang thành phần khác.
+Segmentation divides systems into zones with distinct sensitivity and communication needs. The goal is minimizing unnecessary connectivity, especially lateral paths from a compromised component to other components.
 
-Một thiết kế cho hệ thống hóa đơn có thể sử dụng bốn vùng:
+An invoicing system design might use four zones:
 
-1. Vùng tiếp nhận lưu lượng: gateway hoặc reverse proxy nhận yêu cầu từ bên ngoài.
-2. Vùng ứng dụng: API xử lý nghiệp vụ.
-3. Vùng dữ liệu: cơ sở dữ liệu và các kho dữ liệu nhạy cảm.
-4. Vùng quản trị: đường truy cập vận hành được kiểm soát riêng.
+1. Ingress zone: gateways or reverse proxies accepting external requests.
+2. Application zone: business APIs.
+3. Data zone: databases and sensitive datastores.
+4. Management zone: separately controlled operational access paths.
 
 ```mermaid
 flowchart LR
-    U["Khách hàng"] -->|"HTTPS"| G["Gateway"]
-    G -->|"Cổng API được phép"| A["Invoice API"]
-    A -->|"Cổng DB được phép"| D["Invoice DB"]
-    O["Nhân viên vận hành"] -->|"Xác thực và xét quyền"| P["Cổng quản trị"]
-    P -->|"Phiên tới đích đã phê duyệt"| M["Endpoint quản trị"]
+    U["Customer"] -->|"HTTPS"| G["Gateway"]
+    G -->|"Allowed API port"| A["Invoice API"]
+    A -->|"Allowed DB port"| D["Invoice DB"]
+    O["Operator"] -->|"AuthN and AuthZ"| P["Admin gateway"]
+    P -->|"Approved target session"| M["Admin endpoint"]
 ```
 
-Các mũi tên biểu diễn những luồng chủ động được thiết kế cho ví dụ. Sơ đồ chưa thể hiện DNS, đồng bộ thời gian, giám sát, sao lưu hoặc các phụ thuộc khác; những luồng thực sự cần cũng phải được xác định trước khi triển khai.
+Arrows depict intentional designed flows for the example. The diagram omits DNS, time sync, monitoring, backups, and other dependencies; required supporting flows must also be identified before deployment.
 
-Ít quyền nhất ở lớp mạng có nghĩa là mỗi thành phần chỉ được tiếp cận các đích và dịch vụ phù hợp với chức năng:
+Least privilege at the network layer means each component reaches only the destinations and services required for its function:
 
-- Gateway có đường tới API, không cần đường trực tiếp tới DB.
-- API cần DB và một số phụ thuộc, không cần truy cập endpoint quản trị của mọi máy.
-- Hệ thống kiểm thử không mặc nhiên được kết nối dữ liệu sản xuất.
-- Bộ phận hỗ trợ không được tiếp cận toàn bộ hạ tầng chỉ vì cùng một công ty.
+- Gateways reach APIs, never directly to DBs.
+- APIs reach DBs and needed dependencies, never admin endpoints on arbitrary hosts.
+- Test systems do not implicitly connect to production data.
+- Support teams do not reach all infrastructure merely by belonging to the same company.
 
-### 6.1. North-south và east-west
+### 6.1. North-south vs. east-west
 
-Lưu lượng đi vào hoặc đi ra khỏi một môi trường thường được gọi là north-south. Lưu lượng giữa các thành phần bên trong thường được gọi là east-west.
+Traffic entering or leaving an environment is commonly called north-south. Traffic between internal components is commonly called east-west.
 
-Một hệ thống có firewall biên chặt nhưng mạng bên trong phẳng vẫn cho phép phạm vi di chuyển lớn nếu một workload bị chiếm quyền. Chia nhỏ vùng ứng dụng và quản lý luồng giữa các workload giúp thu hẹp phạm vi đó.
+Strong perimeter firewalls paired with a flat internal network still allow wide lateral movement if one workload is compromised. Dividing application tiers and governing workload-to-workload flows narrows that blast radius.
 
-**Microsegmentation** đi tới các đơn vị nhỏ hơn như nhóm workload hoặc dịch vụ. Nó có thể hữu ích khi IP thay đổi thường xuyên, nhưng chất lượng kiểm soát còn phụ thuộc việc xác định workload, quyền sửa thuộc tính và khả năng thực thi policy.
+**Microsegmentation** targets finer units like workload groups or individual services. It helps when IPs churn frequently, though effectiveness still depends on workload identity, who edits labels, and policy enforcement quality.
 
-### 6.2. Egress cũng là quyền truy cập
+### 6.2. Egress is access too
 
-Kiểm soát đầu vào giảm nguồn có thể chạm tới dịch vụ. Kiểm soát đầu ra giảm đích mà dịch vụ có thể chạm tới.
+Ingress controls limit which sources can touch a service. Egress controls limit which destinations a service can initiate contact with.
 
-Trong ví dụ, API có thể cần gọi nhà cung cấp thanh toán; nhu cầu này không đồng nghĩa API cần kết nối mọi địa chỉ trên Internet hoặc mọi cổng trong mạng công ty. Nếu API bị khai thác, một chính sách egress phù hợp có thể hạn chế một số đường truy cập tiếp theo.
+In the example, the API may need to call a payment provider; that does not mean the API needs outbound access to every Internet IP or every internal port. If the API is exploited, well-scoped egress restricts some follow-on access paths.
 
-Tuy nhiên, cổng 443 không đồng nghĩa mọi lưu lượng qua đó đều hợp lệ. Một policy chỉ nhìn IP và cổng không hiểu toàn bộ ý nghĩa của yêu cầu HTTPS. Khi mục tiêu yêu cầu giới hạn tới dịch vụ hay hoạt động cụ thể, cần xem xét thêm cơ chế ở gateway hoặc ứng dụng và chính sách tương ứng.
+However, port 443 does not mean all HTTPS traffic over it is legitimate. An IP-and-port policy cannot inspect HTTPS application semantics. When requirements demand restricting to specific services or operations, examine gateway or application-layer controls and policies as well.
 
-## 7. VPN, truy cập theo danh tính và Zero Trust
+## 7. VPNs, identity-aware access, and Zero Trust
 
-VPN tạo một đường kết nối tới mạng hoặc các route được cấu hình. Tùy giải pháp, việc thiết lập VPN có thể gắn với danh tính và điều kiện thiết bị. Nhưng sau khi vào VPN, phạm vi thực tế vẫn phụ thuộc route, policy mạng và quyền tại dịch vụ đích.
+A VPN establishes connectivity to a network or configured routes. Depending on product, VPN establishment may bind to identity and device posture. Once connected, effective reachability still depends on routes, network policies, and authorization at target services.
 
-Một thiết kế quá rộng có thể cấp cho mọi người dùng VPN khả năng tiếp cận cả mạng sản xuất. Thiết kế sát nhu cầu hơn có thể chỉ cho nhóm vận hành tiếp cận một cổng quản trị, rồi cổng này tiếp tục xét quyền theo từng đích.
+Overly broad designs grant every VPN user reachability across entire production networks. Tighter designs route operators only to an admin gateway, which then authorizes sessions per specific target.
 
-Ví dụ truy cập xử lý sự cố:
+Example incident-response access flow:
 
 ```text
-Người vận hành đăng nhập
-  -> xác minh danh tính và điều kiện phiên
-  -> kiểm tra quyền truy cập máy đích
-  -> mở đường hoặc phiên đúng phạm vi
-  -> ghi nhận hoạt động theo chính sách
-  -> hết hạn, thu hồi và kiểm tra phiên còn tồn tại
+Operator signs in
+  -> verify identity and session conditions
+  -> check access permissions for target host
+  -> open scoped path or session
+  -> log activity per policy
+  -> expire, revoke, and check live sessions
 ```
 
-Tại mỗi bước phải biết thành phần nào có trách nhiệm thực thi. Một dấu “MFA thành công” lúc đăng nhập không tự chứng minh người dùng được quản trị mọi tài nguyên.
+At every step, know which component enforces what. An “MFA succeeded” marker at login does not prove the user may administer every resource.
 
-NIST SP 800-207 nhấn mạnh không cấp niềm tin mặc định chỉ dựa vào vị trí mạng hoặc quyền sở hữu thiết bị. Điều này giúp giải thích vì sao “đang ở mạng nội bộ” chưa đủ để thay cho xác thực và phân quyền. [NIST SP 800-207](https://csrc.nist.gov/pubs/sp/800/207/final)
+NIST SP 800-207 emphasizes never granting implicit trust based solely on network location or device ownership. This explains why “being on the corporate network” cannot replace authentication and authorization. [NIST SP 800-207](https://csrc.nist.gov/pubs/sp/800/207/final)
 
-Trong ví dụ hóa đơn, có thể giữ phân đoạn mạng và bổ sung truy cập theo danh tính:
+In the invoicing example, you can preserve segmentation while adding identity-aware access:
 
-- Nhân viên được xét quyền tới một ứng dụng hoặc máy đích cụ thể.
-- Thiết bị được đánh giá theo các điều kiện mà hệ thống thực sự thu thập và xác minh.
-- Quyền tạm thời có thời hạn và người chịu trách nhiệm.
-- Đường truy cập rộng được thay bằng những đường vừa đủ cho nhiệm vụ.
+- Staff are authorized per specific application or target host.
+- Devices are evaluated using posture signals the system actually collects and verifies.
+- Temporary privileges carry expirations and accountable owners.
+- Broad network paths are replaced by task-scoped paths.
 
-Chỉ đặt tên một gateway là “Zero Trust” không chứng minh các điều kiện này đã được thực hiện. Cần quan sát quyết định thực tế và kiểm tra các đường có thể đi vòng qua gateway.
+Labeling a gateway “Zero Trust” does not prove these controls are in effect. Observe actual enforcement decisions and verify no paths bypass the gateway.
 
-## 8. Danh tính workload và mTLS bổ sung gì?
+## 8. What do workload identity and mTLS add?
 
-Chính sách theo địa chỉ trả lời được một phần câu hỏi về nguồn mạng. Danh tính workload giúp biểu diễn chủ thể như `invoice-api` hoặc `report-service` bằng bằng chứng có thể xác minh thay vì chỉ dựa trên nơi workload đang chạy.
+Address-based rules answer part of the network-source question. Workload identity represents principals like `invoice-api` or `report-service` via verifiable credentials rather than relying purely on where workloads run.
 
-Trong mô hình dùng chứng thư, mTLS có thể xác thực hai đầu của kết nối. Nhưng chứng thư hợp lệ chưa tự quyết định bên gọi được dùng mọi API. Dịch vụ hoặc proxy vẫn cần ánh xạ danh tính đã xác minh vào policy. TLS cũng không tự cung cấp phân quyền theo đối tượng nghiệp vụ. [IETF — TLS 1.3, RFC 8446](https://datatracker.ietf.org/doc/html/rfc8446)
+In certificate-based setups, mTLS authenticates both ends of a connection. Yet valid certificates do not automatically grant the caller every API. Services or proxies still must map verified identities to policies. TLS also does not provide business-object authorization. [IETF — TLS 1.3, RFC 8446](https://datatracker.ietf.org/doc/html/rfc8446)
 
-Một ví dụ về phân quyền dịch vụ:
+Service authorization example:
 
 ```text
-Danh tính dịch vụ đã xác minh: report-service
-Dịch vụ đích: invoice-api
-Hoạt động đề nghị: đọc dữ liệu phục vụ báo cáo
-Quyền dịch vụ: chỉ được gọi giao diện báo cáo đã phê duyệt
+Verified service identity: report-service
+Target service: invoice-api
+Proposed operation: read data for reporting
+Service permission: allowed only on approved reporting interface
 
-Danh tính người dùng cuối: phải có cơ chế riêng nếu nghiệp vụ cần
-Tenant và phạm vi dữ liệu: tiếp tục kiểm tra tại ứng dụng
+End-user identity: requires separate mechanism if business rules demand it
+Tenant and data scope: still enforced in the application
 ```
 
-Nếu `report-service` gọi API thay mặt một nhân viên, bên nhận cần phân biệt danh tính dịch vụ gọi trực tiếp và danh tính người dùng được đại diện. Đưa thông tin người dùng vào một header bất kỳ không đủ thiết lập sự ủy quyền.
+When `report-service` calls an API on behalf of an employee, the receiver must distinguish direct calling-service identity from represented end-user identity. Passing user IDs in unverified headers does not establish delegation.
 
-NIST SP 800-207A đề cập việc kết hợp danh tính ứng dụng, dịch vụ và người dùng với các tham số mạng để thực thi quyền truy cập chi tiết trong môi trường cloud-native. [NIST SP 800-207A](https://csrc.nist.gov/pubs/sp/800/207/a/final)
+NIST SP 800-207A addresses combining application, service, and user identities with network parameters for fine-grained access in cloud-native environments. [NIST SP 800-207A](https://csrc.nist.gov/pubs/sp/800/207/a/final)
 
-Trong thiết kế thực tế, cần xem cả vòng đời danh tính workload: ai cấp thông tin xác thực, dịch vụ nào được nhận, chúng được luân chuyển ra sao và việc thu hồi có hiệu lực thế nào. Một chính sách theo danh tính vẫn có thể sai nếu quyền nhận danh tính đó quá rộng.
+In real deployments, govern the workload identity lifecycle too: who mints credentials, which services receive them, rotation mechanics, and how revocation takes effect. Identity-based policies still fail if permission to obtain that identity is too broad.
 
-## 9. Ví dụ thiết kế: hệ thống hóa đơn nhiều tenant
+## 9. Design example: multi-tenant invoicing system
 
-Giả sử hệ thống phục vụ nhiều doanh nghiệp. Mỗi doanh nghiệp là một tenant; khách hàng không được đọc hóa đơn của tenant khác. Hệ thống có gateway, API, DB và dịch vụ báo cáo.
+Suppose the system serves multiple organizations. Each organization is a tenant; customers must never read another tenant’s invoices. The system comprises a gateway, API, DB, and reporting service.
 
-Bảng sau mô tả ý định truy cập của ví dụ, không phải cấu hình có thể nạp trực tiếp vào mọi firewall:
+The table below states design intent for the example, not drop-in rules for every firewall:
 
-| Nguồn | Đích | Luồng cần thiết | Kiểm soát tại đích |
-| --- | --- | --- | --- |
-| Khách hàng | Gateway | HTTPS công khai | Đăng nhập và kiểm soát truy cập theo chức năng |
-| Gateway | Invoice API | Cổng phục vụ API | Xác minh yêu cầu và bảo vệ đường từ gateway |
-| Invoice API | Invoice DB | TCP 5432 | Tài khoản DB với quyền dữ liệu cần thiết |
-| Report service | Invoice API | Giao diện báo cáo | Quyền dịch vụ và phạm vi báo cáo |
-| Nhân viên vận hành | Cổng quản trị | Đường quản trị đã phê duyệt | Xác thực, điều kiện phiên, quyền tới đích |
-| Cổng quản trị | Endpoint quản trị | Phiên có thời hạn | Quyền hệ điều hành hoặc dịch vụ tương ứng |
-| Khách hàng | Invoice DB | Không có nhu cầu trực tiếp | Không cấp đường này |
-| Workload thử nghiệm | Invoice DB sản xuất | Không có nhu cầu mặc định | Chỉ xét ngoại lệ được phê duyệt riêng |
+| Source | Destination | Required flow | Controls at destination |
+|---|---|---|---|
+| Customer | Gateway | Public HTTPS | Login and function-level access control |
+| Gateway | Invoice API | API service port | Request validation and gateway-channel protection |
+| Invoice API | Invoice DB | TCP 5432 | DB account with required data privileges |
+| Report service | Invoice API | Reporting interface | Service permission and report scope |
+| Operator | Admin gateway | Approved admin path | AuthN, session checks, target access rights |
+| Admin gateway | Admin endpoint | Time-limited session | OS or service-level privileges |
+| Customer | Invoice DB | No direct need | Deny path |
+| Test workload | Production Invoice DB | No default need | Only separately approved exceptions |
 
-Không nên rút gọn bảng thành “mạng ứng dụng được truy cập mạng dữ liệu”, vì điều đó có thể cấp quyền cho cả những workload không liên quan.
+Never collapse this table into “app network can reach data network”, which grants connectivity to unrelated workloads too.
 
-### 9.1. Một yêu cầu hợp lệ
+### 9.1. A valid request
 
-Người dùng thuộc tenant A đọc hóa đơn A-105:
+A tenant A user reads invoice `A-105`:
 
-1. Thiết bị kết nối gateway qua đường công khai được cho phép.
-2. Gateway chuyển yêu cầu tới API qua luồng backend được thiết kế.
-3. API xác minh danh tính hoặc nhận danh tính qua cơ chế tin cậy đã thiết lập.
-4. API kiểm tra hành động đọc và quan hệ với tenant của hóa đơn.
-5. API dùng tài khoản DB được cấp để lấy dữ liệu theo phạm vi hợp lệ.
-6. Các lớp ghi nhận kết quả phù hợp với nhiệm vụ của chúng.
+1. Device connects to the gateway via permitted public path.
+2. Gateway forwards the request to the API over the designed backend path.
+3. API verifies identity or receives it through established trust boundaries.
+4. API checks read permission and invoice tenant alignment.
+5. API uses its granted DB account to fetch scoped data.
+6. Each layer logs outcomes aligned with its role.
 
-Network-level access góp phần ở các đường giao tiếp; quyết định tenant nằm ở lớp biết ý nghĩa dữ liệu.
+Network-level access contributes along communication paths; tenant decisions live where data semantics exist.
 
-### 9.2. Một yêu cầu sai tenant
+### 9.2. A cross-tenant request
 
-Người dùng tenant A đổi mã yêu cầu thành hóa đơn B-208. Các kết nối vẫn đi trên cùng đường mạng và tới cùng cổng API.
+A tenant A user changes the ID in the request to invoice `B-208`. Connections travel the exact same network path and API port.
 
-Firewall thông thường không biết hóa đơn B-208 thuộc tenant B. API phải từ chối theo quy tắc nghiệp vụ. Dù có phân đoạn mạng đúng, một lỗi phân quyền đối tượng vẫn có thể làm lộ dữ liệu.
+Ordinary firewalls cannot tell `B-208` belongs to tenant B. The API must deny it under business rules. Even with flawless network segmentation, object-authorization bugs still leak data.
 
-### 9.3. Một workload bị chiếm quyền
+### 9.3. A compromised workload
 
-Giả sử workload gửi email bị khai thác. Nếu chỉ `invoice-api` được tiếp cận DB, workload gửi email không có đường DB như một quyền mặc định.
+Suppose the email-sending workload is exploited. When only `invoice-api` may reach the DB, the email workload holds no default DB path.
 
-Đây là lợi ích thu hẹp đường tiếp cận. Nó không bảo đảm toàn bộ sự cố bị chặn: kẻ tấn công có thể tìm đường qua API mà workload đó vẫn được gọi hoặc lạm dụng thông tin xác thực bị lộ. Cần tiếp tục quản lý quyền dịch vụ, bí mật và hành động ở ứng dụng.
+That is the benefit of narrowing network paths. It does not stop every incident: attackers may still probe APIs that workload can call or abuse leaked credentials. Service permissions, secrets, and application actions still require governance.
 
-## 10. Minh họa Kubernetes NetworkPolicy
+## 10. Kubernetes `NetworkPolicy` illustration
 
-Ví dụ này dành cho một môi trường học có hai namespace:
+This example targets a learning environment with two namespaces:
 
-- `billing-app`: chứa Pod mang nhãn `app: invoice-api`.
-- `billing-data`: chứa Pod mang nhãn `app: invoice-db`.
+- `billing-app`: contains Pods labeled `app: invoice-api`.
+- `billing-data`: contains Pods labeled `app: invoice-db`.
 
-Mục tiêu là giới hạn ingress của DB tới nguồn API; đồng thời giới hạn egress của API trong phần minh họa tới DB. Kubernetes yêu cầu giải pháp mạng hỗ trợ thực thi NetworkPolicy; chỉ tạo object policy không chứng minh lưu lượng đã được lọc. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+The goal is restricting DB ingress to the API source while restricting API egress in this illustration to the DB. Kubernetes requires a network plugin supporting `NetworkPolicy` enforcement; creating policy objects alone does not prove traffic is filtered. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
 
-### 10.1. Cho DB nhận kết nối từ đúng nguồn
+### 10.1. Allow DB connections strictly from the right source
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -329,9 +329,9 @@ spec:
           port: 5432
 ```
 
-Hai selector trong cùng một phần tử `from` diễn tả điều kiện đồng thời: Pod đúng nhãn nằm trong namespace được chọn. Tách chúng thành hai phần tử sẽ thay đổi tập nguồn được cho phép. [Kubernetes — NetworkPolicy API](https://kubernetes.io/docs/reference/kubernetes-api/networking/network-policy-v1/)
+Two selectors inside one `from` item express logical AND: Pods with matching labels inside the matching namespace. Splitting them into two list items changes the permitted source set to OR. [Kubernetes — NetworkPolicy API](https://kubernetes.io/docs/reference/kubernetes-api/networking/network-policy-v1/)
 
-### 10.2. Giới hạn egress API trong đường mẫu
+### 10.2. Restrict API egress along the sample path
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -358,197 +358,197 @@ spec:
           port: 5432
 ```
 
-Đây là hai mảnh policy phục vụ học tập. Chúng chưa mô tả DNS hay các phụ thuộc khác của API. Việc dùng tên dịch vụ cần đường tới resolver thực tế; không nên triển khai mẫu rồi kết luận ứng dụng hỏng vì thiếu quyền DB. Luồng DNS, giám sát hoặc phụ thuộc ngoài phải được bổ sung theo môi trường thử nghiệm.
+These are two learning policy snippets. They omit DNS and other API dependencies. Using service names requires paths to real DNS resolvers; never deploy samples verbatim and assume the app broke due to missing DB rights. DNS, telemetry, and external dependency flows must be added per test environment.
 
-Các policy cho phép của NetworkPolicy có tính cộng. Một policy khác có thể mở thêm luồng; cần xét egress nguồn và ingress đích, cùng những giới hạn nền tảng như lưu lượng liên quan node. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+Allowed flows across `NetworkPolicy` objects are additive. Another policy can open extra flows; inspect both source egress and destination ingress alongside platform limits such as node-level traffic. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
 
-Không dùng hai đoạn YAML để kết luận rằng tenant đã được cách ly ở dữ liệu. Các Pod cũng phải có nhãn đúng, người sửa workload phải được quản lý và tài khoản DB vẫn cần quyền phù hợp. Đây là một kiểm soát kết nối trong một thiết kế lớn hơn.
+Never use these two YAML snippets to claim tenants are isolated at the data layer. Pods must carry accurate labels, workload-editing rights must be governed, and DB accounts still need appropriate privileges. This is one connectivity control inside a broader design.
 
-## 11. Quyền quản trị chính sách mạng cũng thuộc IAM
+## 11. Administering network policies belongs to IAM too
 
-Có hai mặt phẳng cần phân biệt:
+Separate two planes:
 
-- **Data plane**: các kết nối đang đi qua hệ thống.
-- **Control plane**: thao tác tạo, sửa hoặc gỡ chính sách chi phối các kết nối.
+- **Data plane**: connections traversing the system.
+- **Control plane**: operations creating, editing, or removing policies governing those connections.
 
-Một nhân viên không có quyền đọc dữ liệu có thể vẫn tạo ra rủi ro nếu được mở firewall tùy ý, gắn workload của mình vào nhóm được tin cậy hoặc tạo một endpoint công khai tới mạng dữ liệu.
+An employee lacking data-read rights can still create exposure if allowed to open firewall rules freely, place their workload into a trusted group, or expose an internal data network publicly.
 
-Ví dụ về chuỗi cấp quyền gián tiếp:
+Example indirect privilege escalation chain:
 
 ```text
-Có quyền sửa nhóm nguồn được phép
-  -> thêm máy của mình vào nhóm
-  -> máy có đường tới DB
-  -> nếu có thêm thông tin xác thực phù hợp, tiếp cận được dữ liệu
+Holds permission to edit allowed source group
+  -> adds own machine to the group
+  -> machine gains path to DB
+  -> with suitable credentials, accesses data
 ```
 
-Đường mạng chưa phải toàn bộ quyền dữ liệu, nhưng quyền thay đổi đường mạng đã làm thay đổi một điều kiện quan trọng của truy cập.
+Network reachability is not full data permission, yet authority to alter network paths modifies a critical prerequisite for access.
 
-Một cách tổ chức cho ví dụ hóa đơn:
+One organization for the invoicing example:
 
-| Vai trò | Phạm vi cần thiết | Giới hạn cần thiết |
-| --- | --- | --- |
-| Nhóm ứng dụng | Đề nghị luồng phục vụ nghiệp vụ | Không tự mở mọi đích sản xuất |
-| Nhóm nền tảng | Thực thi cấu hình được duyệt | Có ghi nhận thay đổi và phạm vi module |
-| Người trực vận hành | Nhận quyền quản trị tạm thời | Đúng máy, đúng nhiệm vụ, có hạn |
-| Người xem kiểm toán | Đọc cấu hình và lịch sử | Không đồng thời có quyền sửa chỉ vì cần quan sát |
-| Tài khoản triển khai | Áp dụng policy trong phạm vi được giao | Không dùng một danh tính có quyền mọi môi trường |
+| Role | Needed scope | Needed limits |
+|---|---|---|
+| Application team | Propose flows needed by features | Cannot self-open arbitrary production destinations |
+| Platform team | Apply approved configs | Audit trail and module scope |
+| On-call operator | Temporary admin privileges | Exact host, exact task, time-bounded |
+| Audit viewer | Read configs and history | Cannot also edit merely because observation is needed |
+| Deployment account | Apply policies within assigned scope | Never one credential holding rights across all environments |
 
-Việc tách quyền cần phù hợp quy mô tổ chức. Điều cốt yếu là không bỏ qua quyền sửa policy khi đánh giá đặc quyền và đường tăng quyền.
+Privilege separation must fit organizational scale. The core invariant is including policy-modification rights when evaluating privileges and escalation paths.
 
-## 12. Vòng đời một quyền truy cập mạng
+## 12. Lifecycle of a network access permission
 
-Một rule tồn tại nhiều năm có thể không còn phù hợp với kiến trúc hiện tại. Cần quản lý nó theo vòng đời giống các loại quyền khác.
+A rule standing for years may no longer fit current architecture. Manage it through a lifecycle like any other permission.
 
-### 12.1. Đề nghị và cấp
+### 12.1. Request and grant
 
-Bên yêu cầu mô tả nguồn, đích, giao thức, cổng, lý do nghiệp vụ và thời hạn nếu là ngoại lệ. Chủ sở hữu tài nguyên đích xác nhận nhu cầu; bên có thẩm quyền triển khai kiểm tra phạm vi và ảnh hưởng.
+Requesters specify source, destination, protocol, port, business justification, and expiration for exceptions. Destination owners confirm necessity; authorized deployers evaluate scope and impact.
 
-“Ứng dụng không chạy” là một triệu chứng, chưa phải đặc tả quyền. Cần xác định ứng dụng đang thiếu luồng nào trước khi mở rộng chính sách.
+“The app doesn’t work” is a symptom, not a permission specification. Identify which exact flow is missing before widening policies.
 
-### 12.2. Sử dụng và quan sát
+### 12.2. Usage and observation
 
-Đối chiếu kết nối thực tế với ý định được duyệt. Rule có thể không được dùng vì phụ thuộc đã bị thay thế; cũng có thể tưởng không được dùng do log thiếu hoặc điểm quan sát không đúng.
+Compare live connections against approved intent. Unused rules may reflect retired dependencies, or missing logs/misplaced observation points.
 
-Thông tin sử dụng giúp xem xét lại quyền, nhưng không nên xóa rule chỉ vì một cửa sổ ngắn không có lưu lượng. Có luồng hợp lệ chạy theo tháng, khi khôi phục dữ liệu hoặc khi chuyển vùng.
+Usage telemetry informs access reviews, yet never delete rules based solely on a brief quiet window. Valid flows may run monthly, during backups, or during failover.
 
-### 12.3. Thay đổi và thu hồi
+### 12.3. Modification and revocation
 
-Khi chuyển dịch vụ, đóng môi trường hoặc nhân sự hết nhiệm vụ, cần gỡ đường truy cập tương ứng. Không chỉ gỡ một mục trong tài liệu nếu cấu hình thực thi vẫn còn.
+When migrating services, decommissioning environments, or rotating staff off duties, remove corresponding paths. Do not delete only a documentation row while enforcement configs remain live.
 
-Đặc biệt, thay rule có thể tác động khác nhau tới kết nối mới và kết nối đang tồn tại. Muốn thu hồi khẩn cấp phải xác minh cơ chế quản lý phiên, trạng thái kết nối và các bản sao policy tại điểm thực thi.
+Notably, rule updates can affect new connections and established connections differently. Urgent revocation requires verifying session handling, connection-tracking state, and policy replicas at enforcement points.
 
-Trong ví dụ vận hành có quyền tạm thời 30 phút, thời hạn hiệu quả phải trả lời được cả hai câu hỏi:
+In an operational example granting 30-minute temporary access, effective expiration must answer both questions:
 
-1. Sau thời hạn có mở được phiên mới không?
-2. Phiên đã mở trước đó được xử lý theo chính sách nào?
+1. Can new sessions open after expiration?
+2. How are already-open sessions handled per policy?
 
-Câu trả lời cần dựa vào hành vi công cụ được triển khai; không mặc định rằng hết hạn quyền luôn đóng ngay mọi kết nối cũ.
+Base answers on actual tool behavior; never assume permission expiration automatically terminates every active connection.
 
-## 13. Kiểm tra bằng cả đường được phép và đường bị cấm
+## 13. Test both allowed and blocked paths
 
-Một phép thử API kết nối thành công tới DB chỉ xác nhận một luồng dương. Nó chưa chứng minh các workload khác bị chặn.
+A test showing the API connects to the DB proves only one positive path. It does not prove other workloads are blocked.
 
-Với ví dụ hóa đơn, có thể lập ma trận kiểm tra:
+For the invoicing example, build a verification matrix:
 
-| Phép thử | Kết quả mong đợi theo thiết kế | Bằng chứng cần quan sát |
-| --- | --- | --- |
-| API gọi DB đúng cổng | Thiết lập được kết nối khi DB khỏe | Kết quả kết nối và log liên quan |
-| Workload email gọi DB | Không thiết lập được đường DB | Kết quả phía nguồn, quyết định tại điểm lọc nếu có |
-| API gọi một cổng DB không được cấp | Không được phép theo policy | Đúng cổng, đúng đích, không chỉ kết quả ping |
-| Khách hàng gọi API không đăng nhập | Kết nối mạng có thể được, thao tác bảo vệ bị từ chối | Kết quả xác thực ở ứng dụng |
-| Người dùng tenant A đọc hóa đơn tenant B | Bị từ chối theo quyền đối tượng | Quyết định phân quyền gắn với tài nguyên |
-| Tài khoản quản trị hết hạn mở phiên mới | Bị từ chối | Trạng thái quyền và log cổng quản trị |
-| Client dùng đường IPv6 | Đạt cùng mục tiêu giới hạn nguồn đã thiết kế | Route, endpoint và policy của IPv6 |
-| Client gọi thẳng backend thay vì gateway | Không vượt qua ranh giới tin cậy | Kết quả đường trực tiếp và cấu hình backend |
+| Test | Expected design outcome | Evidence to observe |
+|---|---|---|
+| API calls DB on right port | Connects when DB is healthy | Connection result and relevant logs |
+| Email workload calls DB | Fails to establish DB path | Source result, filter decision if logged |
+| API calls unpermitted DB port | Disallowed per policy | Exact port and target, not just ping results |
+| Customer calls API unauthenticated | Network connects, protected operation denied | Application auth outcome |
+| Tenant A user reads tenant B invoice | Denied by object permissions | Resource-bound authorization decision |
+| Expired admin account opens new session | Denied | Permission state and admin gateway logs |
+| Client uses IPv6 path | Achieves identical source-restriction intent | IPv6 routes, endpoints, and policies |
+| Client calls backend directly bypassing gateway | Cannot cross trust boundary | Direct-path outcome and backend config |
 
-Cần biết dịch vụ đích có thực sự hoạt động khi chạy phép thử bị chặn. Nếu DB đang tắt, kết nối thất bại từ mọi nguồn không chứng minh policy phân biệt đúng nguồn.
+Verify target services are genuinely up when testing blocked paths. If the DB is down, failures from every source prove nothing about policy discrimination.
 
-Một bộ kiểm tra tốt có cặp đối chứng: cùng một đích khỏe, cùng giao thức và cổng, nhưng một nguồn được cấp quyền và một nguồn không được cấp. Với phép thử thu hồi, nên kiểm tra riêng kết nối mới và phiên đang tồn tại theo mục tiêu đã định.
+Strong test suites use paired controls: identical healthy target, protocol, and port, comparing one authorized source against one unauthorized source. For revocation tests, test new connections and established sessions separately against stated goals.
 
-Policy mẫu hoặc ma trận kỳ vọng là thiết kế kiểm thử. Chỉ ghi nhận kết quả triển khai khi có môi trường và bằng chứng thực tế; việc đọc cấu hình đơn thuần chưa chứng minh đường dữ liệu đã tuân theo.
+Sample policies and expectation matrices are test designs. Record verified compliance only when executed in a live environment with observed evidence; reading config files alone does not prove the data plane obeys them.
 
-## 14. Chẩn đoán lỗi theo lớp
+## 14. Layered troubleshooting
 
-Một timeout không chỉ có một nguyên nhân. Nó có thể đến từ route, firewall, dịch vụ không phản hồi hoặc vấn đề khác trên đường đi. Một thông báo từ chối tức thời cũng không đủ xác định mọi chi tiết về điểm chặn.
+A timeout has more than one possible cause: routing, firewalls, non-listening services, or path issues. An immediate rejection also lacks full context on where the block occurred.
 
-| Quan sát | Hướng kiểm tra | Kết luận chưa được phép suy ra |
-| --- | --- | --- |
-| Không phân giải được tên | Resolver, cấu hình DNS, đường tới DNS | “Thiếu vai trò IAM” |
-| Có địa chỉ nhưng không kết nối TCP được | Route, policy, listener, trạng thái đích | “Chắc chắn firewall chặn” |
-| TCP được nhưng TLS lỗi | Danh tính đích, chuỗi tin cậy, cấu hình kênh | “Đã có quyền nghiệp vụ” |
-| Ứng dụng báo lỗi xác thực | Token, phiên, cơ chế xác minh | “Cần mở thêm cổng” |
-| Ứng dụng từ chối hành động | Vai trò, thuộc tính, tenant, quyền đối tượng | “Mạng đang lỗi” |
-| Chỉ một số nguồn truy cập được | Khác biệt nguồn, NAT, proxy và policy | “Mọi nguồn bị chặn đều không có danh tính hợp lệ” |
-| Kết nối mới bị chặn, kết nối cũ còn hoạt động | Trạng thái phiên và cơ chế thu hồi | “Rule mới chưa từng được áp dụng” |
+| Observation | Investigation direction | Unsupported conclusion |
+|---|---|---|
+| Name fails to resolve | Resolver, DNS config, path to DNS | “Missing IAM role” |
+| Has IP yet TCP fails | Route, policy, listener, target health | “Definitely firewall block” |
+| TCP connects yet TLS fails | Target identity, trust chain, channel config | “Already holds business permission” |
+| App reports authentication error | Token, session, verification logic | “Need to open more firewall ports” |
+| App rejects action | Roles, attributes, tenant, object rights | “Network is broken” |
+| Only some sources connect | Source differences, NAT, proxies, policies | “All blocked sources lack valid identity” |
+| New connections fail while old ones keep working | Session state and revocation mechanism | “New rule was never applied” |
 
-Mã HTTP do thành phần xử lý HTTP tạo ra; bộ lọc gói thông thường không cần tạo phản hồi HTTP 401 hoặc 403. Một gateway có thể trả mã HTTP khi từ chối, còn firewall có thể bỏ gói hoặc từ chối ở lớp giao vận. Cần xác định thành phần thực sự phát sinh phản hồi.
+HTTP status codes originate from HTTP components; ordinary packet filters do not generate HTTP `401` or `403`. A gateway may emit HTTP status codes on denial, whereas a firewall drops packets or resets transport connections. Identify which component actually produced the response.
 
-### 14.1. Ghép bằng chứng mạng với bằng chứng danh tính
+### 14.1. Correlating network evidence with identity evidence
 
-Một bản ghi kết nối hữu ích có thể chứa thời điểm, nguồn, đích, giao thức, cổng, điểm quan sát và kết quả cho phép hoặc chặn. Một bản ghi IAM có thể chứa chủ thể, phiên, tài nguyên, hành động, quyết định và phiên bản policy.
+A useful connection record captures timestamp, source, destination, protocol, port, observation point, and allow/block decision. An IAM record captures subject, session, resource, action, decision, and policy version.
 
-Để điều tra được, cần có cách nối hai nhóm dữ liệu:
+Correlating both datasets requires:
 
-- Ánh xạ IP về workload tại đúng thời điểm, không chỉ theo trạng thái hiện tại.
-- Xác định proxy hoặc NAT đã thay đổi địa chỉ như thế nào.
-- Dùng mã tương quan do hệ thống quản lý khi đi qua các lớp.
-- Đồng bộ thời gian và kiểm soát quyền đọc log.
-- Tránh đưa token, mật khẩu hoặc bí mật nguyên vẹn vào log.
+- Mapping IPs back to workloads at the exact timestamp, not solely current state.
+- Identifying how proxies or NAT translated addresses.
+- Propagating system-managed correlation IDs across layers.
+- Synchronizing clocks and controlling log read access.
+- Keeping raw tokens, passwords, and secrets out of logs.
 
-Flow log cho biết kết nối mạng chưa chắc cho biết ai là người dùng cuối. Log đăng nhập thành công cũng chưa chứng minh người đó đã hoàn thành một thao tác trên DB.
+Flow logs proving a network connection rarely identify the end user. Successful login logs do not prove a user executed a database operation either.
 
-## 15. Những đường truy cập dễ bị bỏ sót
+## 15. Access paths commonly missed
 
-### 15.1. Endpoint nội bộ vẫn có thể bị lạm dụng
+### 15.1. Internal endpoints can still be abused
 
-Một dịch vụ chỉ có địa chỉ riêng có thể vẫn bị gọi từ các hệ thống khác đã có đường tới nó. Máy nhân viên, workload bị chiếm quyền hoặc một proxy được cấu hình quá rộng đều có thể trở thành nguồn trung gian.
+Services bound solely to private addresses remain reachable by other systems with paths to them. Employee laptops, compromised workloads, or overly permissive proxies can act as intermediaries.
 
-“Không công khai trên Internet” là thông tin về một loại đường đi. Nó không thay thế việc xác định tất cả nguồn thực sự có khả năng tiếp cận.
+“Not exposed on the public Internet” describes one path category. It does not replace identifying every source that can actually reach the endpoint.
 
-### 15.2. SSRF có thể mượn quyền mạng của ứng dụng
+### 15.2. SSRF can borrow the application’s network reachability
 
-Nếu API có tính năng tải nội dung theo URL do người dùng cung cấp và việc xử lý đầu vào có lỗi, bên tấn công có thể khiến API thực hiện yêu cầu tới một đích khác. Đích nhìn thấy nguồn là API, vốn có quyền mạng khác người dùng bên ngoài.
+If an API fetches user-supplied URLs and input handling is flawed, an attacker can coerce the API into requesting unintended targets. Those targets see the API as the source, carrying network permissions unavailable to external users.
 
-Vì thế, cần quản lý cả đích mà ứng dụng được gọi và logic xử lý URL. Egress giúp giảm một số đường, nhưng một đích vẫn nằm trong tập cho phép có thể tiếp tục bị lạm dụng. Những endpoint đặc biệt của nền tảng, như metadata hoặc dịch vụ trên node, cần kiểm tra bằng cơ chế bảo vệ thực tế của nền tảng; không mặc định mọi firewall đều lọc chúng.
+Therefore, govern both allowed outbound destinations and URL-handling logic. Egress rules reduce some paths, yet targets remaining on allowlists can still be abused. Platform-special endpoints such as instance metadata or node services must be checked via actual platform protections; never assume all firewalls block them automatically.
 
-### 15.3. Đường quản trị và đường ứng dụng có nhu cầu khác nhau
+### 15.3. Admin paths and application paths have different requirements
 
-Dịch vụ phải phục vụ khách hàng không có nghĩa endpoint quản trị của nó cũng cần công khai. Một cổng quản trị để chung với lưu lượng ứng dụng có thể yêu cầu policy ở lớp ứng dụng nếu mạng chỉ nhìn thấy cùng địa chỉ và cổng.
+Serving customers does not require exposing administrative endpoints publicly. Mounting admin endpoints alongside application traffic may force application-tier policies when the network sees identical IPs and ports.
 
-Ngược lại, tách cổng hoặc địa chỉ chỉ tạo điều kiện cho chính sách mạng chi tiết hơn. Endpoint quản trị vẫn cần xác thực và phân quyền mạnh.
+Separating ports or addresses enables stricter network policies. Admin endpoints still require strong authentication and authorization.
 
-### 15.4. Health check không đại diện cho quyền nghiệp vụ
+### 15.4. Health checks do not represent business permissions
 
-Một load balancer có thể gọi được endpoint kiểm tra sức khỏe. Điều đó chứng minh một đường phục vụ kiểm tra, không chứng minh mọi API được mở đúng hoặc người dùng cuối đã được xét quyền.
+A load balancer reaching a health-check endpoint proves a liveness path works, not that every API is properly exposed or end users are authorized.
 
-Khi thiết kế ngoại lệ cho giám sát, chỉ cấp đường đủ phục vụ chức năng. Không mở toàn bộ endpoint quản trị vì công cụ giám sát cần kiểm tra một trạng thái.
+When granting exceptions for monitoring, open strictly what supports monitoring. Never expose all admin endpoints merely because a monitor checks one status endpoint.
 
-## 16. Sai lầm thường gặp và cách sửa tư duy
+## 16. Common mistakes and mental corrections
 
-| Sai lầm | Hậu quả | Cách đặt lại câu hỏi |
-| --- | --- | --- |
-| Tin mọi nguồn trong mạng nội bộ | Một điểm xâm nhập có thể có nhiều đường tiếp cận | Mỗi nguồn thực sự cần tới đích nào? |
-| Dùng IP như định danh người dùng duy nhất | Nhầm NAT, proxy hoặc máy dùng chung với một người | Bằng chứng danh tính được xác minh ở đâu? |
-| Cấp mọi cổng để xử lý một lỗi kết nối | Tạo quyền vượt nhu cầu | Dịch vụ đang cần đúng giao thức và cổng nào? |
-| Chỉ giới hạn ingress | Bỏ sót đường đầu ra không cần thiết | Workload có thể chủ động tới những đích nào? |
-| Thêm policy hẹp nhưng giữ policy mở rộng | Quyền thực tế vẫn rộng | Tất cả policy được kết hợp như thế nào? |
-| Chỉ xem YAML hoặc cấu hình | Không biết điểm thực thi có hiệu lực không | Có phép thử đối chứng trên đường dữ liệu chưa? |
-| Dùng mạng để xử lý mọi quyền tenant | Không kiểm tra được quyền đối tượng cụ thể | Lớp nào biết chủ sở hữu tài nguyên? |
-| Thu hồi tài khoản nhưng bỏ quên phiên truy cập | Quyền đã cấp có thể còn hiệu lực qua phiên cũ | Những phiên và thông tin xác thực nào cần thu hồi? |
+| Mistake | Consequence | Question to reframe |
+|---|---|---|
+| Trusting all internal-network sources | Single compromise unlocks wide reachability | Which targets does each source truly need? |
+| Using IP as sole user identifier | Confuses NAT, proxies, or shared hosts with individuals | Where is identity evidence actually verified? |
+| Opening all ports to fix a connectivity error | Creates excess reachability | Which exact protocol and port does the service need? |
+| Restricting ingress only | Leaves unnecessary outbound paths open | Which destinations can this workload initiate connections to? |
+| Adding narrow policies while keeping broad ones | Effective access stays wide | How do all attached policies combine? |
+| Reviewing YAML or configs alone | Unverified whether enforcement actually runs | Have paired control tests run on the data plane? |
+| Using networking for all tenant permissions | Fails per-object checks | Which layer knows resource ownership? |
+| Revoking accounts while forgetting live sessions | Granted access persists via existing sessions | Which sessions and credentials must be revoked? |
 
-Các sai lầm này thường xuất hiện khi một nhóm dùng một tín hiệu dễ quan sát để đại diện cho toàn bộ quyết định truy cập. Thiết kế tốt giữ rõ trách nhiệm của từng lớp và quản lý những điểm liên kết giữa chúng.
+These mistakes surface when teams treat one easily observed signal as the whole access decision. Sound designs keep each layer’s responsibilities clear and govern how they connect.
 
-## 17. Bài tập phân tích
+## 17. Analysis exercises
 
-### Tình huống 1: VPN hoạt động nhưng DB vẫn không vào được
+### Scenario 1: VPN connects yet DB remains unreachable
 
-Một kỹ sư đăng nhập VPN thành công rồi báo không thể kết nối DB sản xuất. Nhóm hỗ trợ đề nghị cấp vai trò quản trị DB để xử lý.
+An engineer signs into the VPN successfully and reports being unable to connect to the production DB. Support suggests granting DB admin roles to fix it.
 
-**Phân tích:** Chưa có bằng chứng lỗi nằm ở quyền DB. Cần xác định VPN cấp route nào, nguồn mà DB nhìn thấy, policy giữa hai đầu và DB có lắng nghe không. Nếu kết nối đã tới dịch vụ và DB từ chối xác thực hoặc phân quyền, mới xét tiếp quyền tại DB. Không dùng vai trò quản trị như một biện pháp thử tổng quát.
+**Analysis:** No evidence shows DB authorization failed. Check which routes the VPN assigns, which source IP the DB observes, network policies between both ends, and whether the DB is listening. Only if connections reach the service and the DB rejects authentication or privileges should DB permissions be examined. Never use admin roles as a generic debugging tool.
 
-### Tình huống 2: Mọi dịch vụ cùng mang nhãn được tin cậy
+### Scenario 2: Any service with the trusted label connects
 
-Policy DB chỉ cho Pod nhãn `role: trusted-client` kết nối. Nhưng mọi lập trình viên đều có thể tự tạo Pod mang nhãn này trong phạm vi được policy chọn.
+DB policy allows Pods labeled `role: trusted-client`. Yet any developer can create Pods carrying that label inside the policy-selected scope.
 
-**Phân tích:** Quyền tạo hoặc sửa workload đang cho phép tự đưa mình vào nhóm nguồn được cấp quyền. Cần xem lại quyền điều khiển nhãn, namespace và cách cấp danh tính workload; việc policy có selector không tự bảo đảm nguồn đáng tin.
+**Analysis:** Workload-creation or editing rights let callers place themselves into the granted source group. Review label controls, namespace governance, and workload identity issuance; selectors in policies do not guarantee trustworthy sources.
 
-### Tình huống 3: Chặn mạng vẫn chưa cách ly tenant
+### Scenario 3: Network isolation still fails tenant isolation
 
-Chỉ API được kết nối DB. Một khách hàng đăng nhập hợp lệ rồi đọc được hóa đơn của doanh nghiệp khác bằng cách đổi mã hóa đơn trong URL.
+Only the API can connect to the DB. A validly logged-in customer still reads another company’s invoice by changing the invoice ID in the URL.
 
-**Phân tích:** Luồng mạng đã tới đúng thành phần được phép, nhưng phân quyền đối tượng sai. API phải ràng buộc chủ thể với tenant và đối tượng. Không thể suy ra quyền đọc hóa đơn chỉ từ việc kết nối đi qua gateway và API được cấp đường DB.
+**Analysis:** Network traffic traversed only permitted components, yet object authorization failed. The API must bind subjects to tenants and objects. You cannot infer invoice-reading rights merely because traffic crossed the gateway and the API holds DB access.
 
-### Tình huống 4: Gỡ quyền tạm nhưng phiên vẫn còn
+### Scenario 4: Temporary privilege removed yet session remains open
 
-Nhân viên có quyền xử lý sự cố trong 30 phút. Hết giờ, hệ thống chặn phiên mới nhưng phiên đã mở vẫn hoạt động.
+Staff received 30-minute incident-response access. After expiration, new sessions are blocked while already-open sessions continue working.
 
-**Phân tích:** Cần đối chiếu với mục tiêu thu hồi đã định. Nếu yêu cầu phải dừng toàn bộ truy cập khi hết hạn, hệ thống cần thêm cơ chế xử lý phiên đang tồn tại và kiểm tra hiệu lực. Chỉ gỡ quyền mở phiên mới chưa đáp ứng mục tiêu đó.
+**Analysis:** Compare against stated revocation goals. If expiration must halt all active access, add session-termination and continuous-validation mechanisms. Removing permission to open new sessions alone does not meet that goal.
 
-## 18. Những điều người học cần làm được
+## 18. Capabilities learners should master
 
-Sau bài này, người học cần diễn đạt được một nhu cầu kết nối bằng nguồn, đích, giao thức, cổng, chiều và vòng đời; đồng thời xác định ai có quyền thay đổi chính sách đó.
+After this lesson, learners should be able to specify connectivity requirements by source, destination, protocol, port, direction, and lifecycle—and identify who may modify those policies.
 
-Khi nhìn một đường truy cập, hãy trả lời riêng ba câu hỏi: đường mạng có được phép không, danh tính đã được xác minh bằng gì, và chủ thể có quyền thực hiện hành động trên tài nguyên nào. Với mỗi câu trả lời, cần chỉ ra điểm thực thi và bằng chứng quan sát phù hợp.
+When examining any access path, answer three questions separately: is the network path permitted, how is identity verified, and which actions on which resources is the subject authorized to perform? For each answer, pinpoint the enforcement point and observable evidence.
 
-Trong hệ thống IAM, network-level access giúp giảm đường tiếp cận và phạm vi ảnh hưởng của sự cố. Giá trị của nó rõ nhất khi được phối hợp với danh tính người dùng, danh tính workload, quyền ứng dụng, đặc quyền quản trị và cơ chế thu hồi có thể kiểm chứng.
+In an IAM system, network-level access shrinks reachable paths and incident blast radius. Its value is clearest when combined with user identity, workload identity, application authorization, administrative privileges, and verifiable revocation mechanisms.

@@ -1,62 +1,62 @@
-# Kiểm thử bảo vệ method bằng token trong Spring Security
+# Testing method protection with tokens in Spring Security
 
-## 1. Vì sao kiểm thử endpoint thành công vẫn chưa đủ?
+## 1. Why is testing successful endpoints still insufficient?
 
-Trong Spring Security, bảo vệ ở tầng HTTP (`SecurityFilterChain`) kiểm soát request đi vào ứng dụng, còn **method security** kiểm soát quyền trước hoặc sau khi gọi một phương thức Java. Với OAuth 2.0 Resource Server, client gửi **access token**, hệ thống xác minh token, lấy các claim (`sub`, `scope`/`scp`, `aud`, …), chuyển chúng thành các `GrantedAuthority` rồi áp dụng các biểu thức như `@PreAuthorize` và `@PostAuthorize`.
+In Spring Security, HTTP-layer protection (`SecurityFilterChain`) controls incoming requests to the application, whereas **method security** enforces permissions before or after invoking a Java method. With an OAuth 2.0 Resource Server, the client sends an **access token**, the system verifies the token, extracts claims (`sub`, `scope`/`scp`, `aud`, …), converts them into `GrantedAuthority` instances, and then evaluates expressions such as `@PreAuthorize` and `@PostAuthorize`.
 
-Ví dụ, một access token có scope `orders.write` có thể cho phép truy cập route POST. Nhưng nghiệp vụ phê duyệt đơn hàng còn đòi hỏi role `ORDER_APPROVER` và quyền trên chính đơn hàng đó. Nếu chỉ kiểm tra kết quả HTTP mà không chủ động kiểm tra trường hợp thiếu quyền, một thay đổi sau này có thể vô tình cho phép gọi trực tiếp service mà không có lớp bảo vệ phù hợp.
+For example, an access token with the `orders.write` scope may permit access to a POST route. However, the order-approval business logic also requires the `ORDER_APPROVER` role and permission on that specific order. If you only test the HTTP happy path without actively testing missing-permission cases, a future change could accidentally expose a direct service call without adequate protection.
 
-Bài học này tập trung vào cách **kiểm thử bảo vệ method bằng token**, nằm trong module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`: hiểu chuỗi tin cậy của JWT/opaque token, access token/refresh token, scope, audience, thời gian hiệu lực, thu hồi và những giới hạn của kỹ thuật mock khi kiểm thử phân quyền.
+This lesson focuses on **testing method protection with tokens**, within the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module: understanding the trust chain of JWT/opaque tokens, access/refresh tokens, scopes, audiences, validity windows, revocation, and the limitations of mocking techniques when testing authorization.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết test cho `@PreAuthorize`, `@PostAuthorize` và biểu thức kiểm tra `hasAuthority`/`hasRole`.
-- Dùng `spring-security-test` với `MockMvc` và `jwt()` để mô phỏng người dùng được xác thực bằng access token JWT.
-- Kiểm thử ánh xạ claim thành `GrantedAuthority`, bảo đảm claim/role lạ không được mở rộng quyền.
-- Phân biệt kiểm thử method với kiểm thử quy trình **thẩm định chữ ký, issuer, audience, thời gian hiệu lực** của một Bearer token thật.
-- Thiết kế các ca âm tính: thiếu token (401), token không hợp lệ (401), token hợp lệ nhưng thiếu quyền (403), sai chủ sở hữu và sai tenant.
-- Biết cách mở rộng kiểm thử cho opaque token qua introspection và rủi ro token bị đánh cắp hoặc phát lại.
+- Write tests for `@PreAuthorize`, `@PostAuthorize`, and `hasAuthority`/`hasRole` expressions.
+- Use `spring-security-test` with `MockMvc` and `jwt()` to simulate a user authenticated with a JWT access token.
+- Test claim-to-`GrantedAuthority` mapping, ensuring unexpected claims/roles do not escalate privileges.
+- Distinguish method testing from testing the **verification of signature, issuer, audience, and validity window** of a real Bearer token.
+- Design negative test cases: missing token (401), invalid token (401), valid token lacking permissions (403), wrong owner, and wrong tenant.
+- Extend testing to opaque tokens via introspection and understand stolen or replayed token risks.
 
-## 2. Hai lớp bảo vệ cần kiểm thử
+## 2. Two layers of protection to test
 
 ```mermaid
 flowchart TD
     A["HTTP request /api/orders/{id}"] --> B["BearerTokenAuthenticationFilter"]
-    B --> C{"Token được xác minh?"}
-    C -->|"Không: thiếu/sai/hết hạn"| D["401 Unauthorized"]
-    C -->|"Có"| E["JwtAuthenticationToken hoặc BearerTokenAuthentication"]
-    E --> F["Authorities từ claims / introspection"]
+    B --> C{"Token verified?"}
+    C -->|"No: missing/invalid/expired"| D["401 Unauthorized"]
+    C -->|"Yes"| E["JwtAuthenticationToken or BearerTokenAuthentication"]
+    E --> F["Authorities from claims / introspection"]
     F --> G["HTTP authorization: authenticated()"]
-    G --> H["Controller gọi Spring bean Service"]
+    G --> H["Controller calls Spring Service bean"]
     H --> I{"@PreAuthorize"}
-    I -->|"Thiếu quyền"| J["403 Forbidden"]
-    I -->|"Đủ quyền"| K["Thực thi phương thức"]
-    K --> L{"@PostAuthorize (nếu có)"}
-    L -->|"Không đạt"| J
-    L -->|"Đạt"| M["Trả kết quả"]
+    I -->|"Missing permission"| J["403 Forbidden"]
+    I -->|"Sufficient permission"| K["Execute method"]
+    K --> L{"@PostAuthorize (if any)"}
+    L -->|"Fails"| J
+    L -->|"Passes"| M["Return result"]
 ```
 
-Sơ đồ thể hiện luồng cơ bản; trên thực tế `@PreAuthorize` và `@PostAuthorize` hoạt động thông qua interceptor/proxy của Spring AOP. **Phải gọi service qua bean do Spring quản lý** thì các interceptor mới được áp dụng. Tạo thủ công bằng `new OrderService()` rồi gọi method sẽ không chứng minh được method security hoạt động.
+The diagram shows the basic flow; in practice, `@PreAuthorize` and `@PostAuthorize` operate via Spring AOP interceptors/proxies. **The service must be invoked through a Spring-managed bean** for interceptors to apply. Manually instantiating `new OrderService()` and calling its method will not verify that method security works.
 
-| Lớp kiểm thử | Mục tiêu | Công cụ hay dùng | Có tự kiểm tra chữ ký JWT? |
+| Testing layer | Target | Common tools | Automatically verifies JWT signature? |
 | --- | --- | --- | --- |
-| Method-level | Biểu thức `@PreAuthorize`, `@PostAuthorize`, đối tượng được phép truy cập | Spring bean + `@WithMockUser` hoặc `SecurityContext` | Không |
-| HTTP + mock JWT | Controller gọi service có proxy; scope/role và mã phản hồi 401/403 | `MockMvc` + `jwt()` | Không |
-| HTTP + Bearer JWT thật | Bearer header, `JwtDecoder`, ký số, `iss`, `aud`, `exp`, authority converter, method security | `MockMvc` + JWT được ký bởi test key | Có, nếu decoder thật được cấu hình đúng |
-| HTTP + opaque token thật | `OpaqueTokenIntrospector`, `active`, scope, phân quyền method | HTTP request + introspection test server | Không có chữ ký JWT để kiểm tra; dựa vào introspection |
+| Method-level | `@PreAuthorize`, `@PostAuthorize` expressions, permitted objects | Spring bean + `@WithMockUser` or `SecurityContext` | No |
+| HTTP + mock JWT | Controller invokes proxied service; scopes/roles and 401/403 status codes | `MockMvc` + `jwt()` | No |
+| HTTP + real Bearer JWT | Bearer header, `JwtDecoder`, digital signature, `iss`, `aud`, `exp`, authority converter, method security | `MockMvc` + JWT signed by test key | Yes, if a real decoder is properly configured |
+| HTTP + real opaque token | `OpaqueTokenIntrospector`, `active`, scopes, method authorization | HTTP request + introspection test server | No JWT signature to verify; relies on introspection |
 
-> `jwt()` trong `spring-security-test` tạo `Authentication` phục vụ kiểm thử. Nó **không** gửi token qua luồng xác minh JWT của resource server. Vì vậy test dùng `jwt()` có thể đạt 200 ngay cả khi claim `exp` nằm trong quá khứ, `iss` sai hoặc token thực tế không có chữ ký hợp lệ.
+> `jwt()` in `spring-security-test` creates an `Authentication` for testing. It does **not** pass the token through the resource server's JWT verification pipeline. Consequently, a test using `jwt()` can return 200 even if the `exp` claim is in the past, `iss` is wrong, or the token has no valid signature.
 
-## 3. Tình huống xuyên suốt: đọc và phê duyệt đơn hàng
+## 3. End-to-end scenario: reading and approving orders
 
-Giả sử API `orders-api` có hai thao tác:
+Suppose the `orders-api` has two operations:
 
-| Nghiệp vụ | Điều kiện method security |
+| Business operation | Method security condition |
 | --- | --- |
-| `GET /api/orders/{id}` | Access token có `SCOPE_orders.read` **và** `sub` là chủ sở hữu đơn |
-| `POST /api/orders/{id}/approve` | Có cả `SCOPE_orders.write` **và** `ROLE_ORDER_APPROVER` |
+| `GET /api/orders/{id}` | Access token has `SCOPE_orders.read` **and** `sub` is the order owner |
+| `POST /api/orders/{id}/approve` | Has both `SCOPE_orders.write` **and** `ROLE_ORDER_APPROVER` |
 
-JWT hợp lệ được IdP phát hành có thể chứa:
+A valid JWT issued by the IdP might contain:
 
 ```json
 {
@@ -69,11 +69,11 @@ JWT hợp lệ được IdP phát hành có thể chứa:
 }
 ```
 
-Đây là **payload minh họa**, không phải JWT có thể gửi trực tiếp. API chỉ tin nội dung sau khi `JwtDecoder` đã xác minh chữ ký, issuer, audience và các điều kiện thời gian; sau đó custom authorities converter ánh xạ `app_roles: ["approver"]` thành `ROLE_ORDER_APPROVER`. Hợp đồng này phải được IdP và API thống nhất, không dựa vào tên role tự suy đoán.
+This is an **illustrative payload**, not a JWT you can send directly. The API trusts its contents only after `JwtDecoder` verifies the signature, issuer, audience, and timestamp constraints; then a custom authorities converter maps `app_roles: ["approver"]` to `ROLE_ORDER_APPROVER`. This contract must be agreed upon between the IdP and the API rather than guessing role names.
 
-### 3.1. Bật method security và định nghĩa quy tắc
+### 3.1. Enabling method security and defining rules
 
-Giả sử dự án có `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server` và cấu hình `JwtDecoder` theo IdP. Bổ sung `spring-security-test` và `spring-boot-starter-test` trong phạm vi `test`. Ví dụ Maven:
+Assume the project includes `spring-boot-starter-security`, `spring-boot-starter-oauth2-resource-server`, and a `JwtDecoder` configured for the IdP. Add `spring-security-test` and `spring-boot-starter-test` in `test` scope. Maven example:
 
 ```xml
 <dependency>
@@ -88,7 +88,7 @@ Giả sử dự án có `spring-boot-starter-security`, `spring-boot-starter-oau
 </dependency>
 ```
 
-Cấu hình Servlet Security dùng Spring Security 6+:
+Servlet Security configuration using Spring Security 6+:
 
 ```java
 import java.util.Collection;
@@ -109,7 +109,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtGra
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration
-@EnableMethodSecurity // Kích hoạt @PreAuthorize và @PostAuthorize.
+@EnableMethodSecurity // Enables @PreAuthorize and @PostAuthorize.
 public class OrderSecurityConfig {
 
     @Bean
@@ -123,7 +123,7 @@ public class OrderSecurityConfig {
             Object raw = jwt.getClaim("app_roles");
             if (raw instanceof Collection<?> entries) {
                 for (Object entry : entries) {
-                    // Chỉ cấp authority đã có trong hợp đồng của orders-api.
+                    // Grant only authorities defined in orders-api's contract.
                     if ("approver".equals(entry)) {
                         result.add(new SimpleGrantedAuthority("ROLE_ORDER_APPROVER"));
                     }
@@ -156,11 +156,11 @@ public class OrderSecurityConfig {
 }
 ```
 
-Trong bài này, cấu hình HTTP chỉ yêu cầu request đã xác thực để mọi điều kiện nghiệp vụ được kiểm tra ở method. Nếu ứng dụng bật CSRF (mặc định cho ứng dụng web có state), test POST phải gửi CSRF token; phần test sẽ dùng `.with(csrf())`. Với API thuần Bearer token không dựa trên cookie, có thể cấu hình CSRF riêng theo kiến trúc của dự án, nhưng cần đánh giá cơ chế xác thực thực tế trước khi tắt.
+In this lesson, the HTTP configuration requires only an authenticated request so all business conditions are evaluated at the method level. If the application has CSRF enabled (the default for stateful web apps), POST tests must supply a CSRF token; the tests below use `.with(csrf())`. For pure cookie-free Bearer-token APIs, CSRF may be configured according to the project's architecture, after evaluating the actual authentication mechanisms before disabling it.
 
-### 3.2. Dịch vụ có bảo vệ trước và sau khi gọi
+### 3.2. Service with pre- and post-invocation guards
 
-Ví dụ service sau dùng dữ liệu cố định để tập trung vào phân quyền. Trong ứng dụng thực tế, kết quả lấy từ repository với kiểm tra tenant/owner nhất quán:
+The following service uses fixed data to focus on authorization. In a real application, results come from a repository with consistent tenant/owner checks:
 
 ```java
 import org.springframework.security.access.prepost.PostAuthorize;
@@ -175,7 +175,7 @@ public class OrderService {
     @PreAuthorize("hasAuthority('SCOPE_orders.read')")
     @PostAuthorize("returnObject.ownerSubject() == authentication.name")
     public OrderView findById(String id) {
-        // Dữ liệu thử nghiệm minh họa hai chủ sở hữu.
+        // Sample test data illustrating two owners.
         return switch (id) {
             case "42" -> new OrderView("42", "user-42", "PENDING");
             case "99" -> new OrderView("99", "user-99", "PENDING");
@@ -186,14 +186,14 @@ public class OrderService {
     @PreAuthorize(
         "hasAuthority('SCOPE_orders.write') and hasAuthority('ROLE_ORDER_APPROVER')")
     public void approve(String id) {
-        // Thực thi nghiệp vụ phê duyệt sau khi qua method security.
+        // Execute approval business logic after passing method security.
     }
 }
 ```
 
-`@PreAuthorize` chặn trước khi method chạy, phù hợp cho thao tác có tác dụng phụ. `@PostAuthorize` kiểm tra kết quả sau khi method đã chạy; dùng cho truy vấn đọc như ví dụ trên, không nên dựa vào nó để bảo vệ thao tác ghi đã phát sinh side effect. `authentication.name` với `JwtAuthenticationToken` thường là claim `sub`; nếu ứng dụng cấu hình `principalClaimName` khác, test phải phản ánh lựa chọn đó.
+`@PreAuthorize` blocks before the method executes, suitable for operations with side effects. `@PostAuthorize` checks the result after the method runs; use it for read queries like the example above, and do not rely on it to protect write operations that produce side effects. With `JwtAuthenticationToken`, `authentication.name` is typically the `sub` claim; if the application configures a different `principalClaimName`, tests must reflect that choice.
 
-Controller gọi qua `OrderService` do Spring inject, nhờ đó proxy method security hoạt động:
+The controller invokes the Spring-injected `OrderService`, allowing the method-security proxy to operate:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -225,13 +225,13 @@ public class OrderController {
 }
 ```
 
-Khi chèn các class vào dự án, đặt từng public class/record trong file Java đúng tên. Những ví dụ tiếp theo giả định ứng dụng Spring Boot đã scan các bean trên, bật resource server và cấu hình decoder cần thiết để khởi động context.
+When placing these classes into a project, put each public class/record in an appropriately named Java file. The following examples assume the Spring Boot application scans these beans, enables the resource server, and configures the decoder needed to boot the context.
 
-## 4. Kiểm thử HTTP + method bằng MockMvc và JWT giả lập
+## 4. Testing HTTP + methods with MockMvc and mock JWTs
 
-Đây là phương pháp nhanh để bảo vệ chính sách phân quyền khi refactor. Cần test cả đường đi thành công và các đường đi bị từ chối.
+This is a fast approach to protect authorization policies during refactoring. Test both success paths and denied paths.
 
-### 4.1. Helper tạo Authentication từ claim
+### 4.1. Helper building Authentication from claims
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -332,16 +332,16 @@ class OrderMethodSecurityHttpTest {
 }
 ```
 
-Điểm đáng chú ý:
+Key observations:
 
-1. `jwt().jwt(builder -> ...)` cho phép test điền `sub` và các claim mong muốn; phương thức `.authorities(orderAuthoritiesConverter)` chạy **converter thực của ứng dụng trên JWT giả lập**. Nhờ đó, test bắt được lỗi sai tên claim, tiền tố hoặc allowlist. Nếu chỉ truyền `.authorities(new SimpleGrantedAuthority(...))`, test sẽ bỏ qua bước ánh xạ claim.
-2. `@SpringBootTest` tải Spring context, vì vậy controller gọi `OrderService` đã được Spring áp dụng method security. Với `@WebMvcTest`, nếu `OrderService` bị thay bằng mock, `@PreAuthorize` đặt trên service không được kiểm tra; muốn test quy tắc ở service, phải dùng bean thực hoặc cấu hình slice thích hợp.
-3. `.with(csrf())` nhằm loại trừ việc request POST bị chặn bởi CSRF trước khi tới `@PreAuthorize`. Nếu test kỳ vọng 403 khi thiếu quyền nhưng thực tế bị 403 do CSRF, test có thể **xanh giả**.
-4. Test cuối xác minh hệ thống chặn request chưa được xác thực. Ở đây Bearer JWT chưa được parser/decoder xử lý; ngữ cảnh xác thực do Spring Security Test cấp trực tiếp.
+1. `jwt().jwt(builder -> ...)` lets the test populate `sub` and desired claims; `.authorities(orderAuthoritiesConverter)` runs the **application's real converter on the mock JWT**. That catches errors in claim names, prefixes, or allowlists. Passing `.authorities(new SimpleGrantedAuthority(...))` directly skips claim mapping.
+2. `@SpringBootTest` loads the Spring context, so the controller calls the `OrderService` with Spring method security applied. With `@WebMvcTest`, if `OrderService` is replaced by a mock, `@PreAuthorize` on the real service is not tested; to test service-level rules, use the real bean or an appropriate slice configuration.
+3. `.with(csrf())` prevents POST requests from being blocked by CSRF before reaching `@PreAuthorize`. If a test expects 403 for missing permissions yet actually gets 403 from CSRF, the test can pass as a **false positive**.
+4. The final test verifies the system blocks unauthenticated requests. Here no Bearer JWT goes through a parser/decoder; the authentication context is supplied directly by Spring Security Test.
 
-### 4.2. Kiểm thử converter riêng khi claim có dữ liệu bất thường
+### 4.2. Testing the converter separately for malformed claim data
 
-Converter cũng cần test độc lập cho trường hợp thiếu claim, sai kiểu và giá trị không được phê duyệt:
+The converter also needs independent tests for missing claims, wrong types, and unapproved values:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -365,7 +365,7 @@ class AuthoritiesConverterTest {
             .header("alg", "RS256")
             .subject("user-42")
             .claim("scope", "orders.write")
-            .claim("app_roles", "approver") // Sai kiểu: kỳ vọng danh sách.
+            .claim("app_roles", "approver") // Wrong type: list expected.
             .build();
 
         Collection<GrantedAuthority> converted =
@@ -396,11 +396,11 @@ class AuthoritiesConverterTest {
 }
 ```
 
-Các JWT tạo bằng `Jwt.withTokenValue` trong test là object phục vụ unit test; `header("alg", "RS256")` chỉ thêm metadata, **không tạo chữ ký RS256**. Không thể dùng các test này để khẳng định cơ chế validation an toàn.
+JWTs created with `Jwt.withTokenValue` in tests are unit-test objects; `header("alg", "RS256")` only adds metadata and **does not generate an RS256 signature**. These tests cannot be used to assert that validation mechanisms are secure.
 
-## 5. Kiểm thử service trực tiếp khi không cần HTTP
+## 5. Testing the service directly when HTTP is not needed
 
-Nếu muốn xác minh biểu thức method security độc lập với controller, gọi bean `OrderService` từ Spring context và cung cấp `SecurityContext` bằng `@WithMockUser`:
+To verify method security expressions independently of controllers, obtain the `OrderService` bean from the Spring context and populate `SecurityContext` using `@WithMockUser`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -414,7 +414,7 @@ import org.springframework.security.test.context.support.WithMockUser;
 
 @SpringBootTest
 class OrderServiceMethodSecurityTest {
-    @Autowired OrderService service; // Bean có proxy method security.
+    @Autowired OrderService service; // Bean with method security proxy.
 
     @Test
     @WithMockUser(
@@ -444,22 +444,22 @@ class OrderServiceMethodSecurityTest {
 }
 ```
 
-`@WithMockUser` tạo một `UsernamePasswordAuthenticationToken`, **không** phải `JwtAuthenticationToken`. Công cụ này phù hợp khi biểu thức chỉ phụ thuộc vào `authentication.name` và danh sách authorities. Nếu method đọc `Jwt`, `authentication.tokenAttributes` hoặc claim như `tenant_id`, cần tạo `JwtAuthenticationToken` có claim tương ứng hoặc dùng kiểm thử HTTP với `jwt()` để tránh test sai mô hình.
+`@WithMockUser` creates a `UsernamePasswordAuthenticationToken`, **not** a `JwtAuthenticationToken`. It works when expressions depend only on `authentication.name` and the authority list. If the method reads `Jwt`, `authentication.tokenAttributes`, or claims like `tenant_id`, construct a `JwtAuthenticationToken` with matching claims or use HTTP tests with `jwt()` to avoid testing the wrong model.
 
-Ngoài ra, Spring AOP proxy thường không can thiệp lời gọi nội bộ dạng `this.approve(...)` từ một method khác trong **cùng class**. Muốn xác minh bảo vệ thật sự, gọi qua bean được proxy và kiểm thử thêm các entry point nội bộ có thể kích hoạt hành động nhạy cảm.
+Furthermore, Spring AOP proxies usually do not intercept internal calls like `this.approve(...)` from another method in the **same class**. To verify real protection, invoke through the proxied bean and also test internal entry points that can trigger sensitive actions.
 
-## 6. Khi nào phải dùng JWT thật trong test?
+## 6. When must real JWTs be used in tests?
 
-Giả lập `jwt()` là đủ để kiểm tra **quy tắc method**, nhưng không đủ để chứng minh toàn bộ chuỗi tin cậy của access token. Các lỗi sau có thể bị bỏ qua:
+Mocking `jwt()` suffices to test **method rules**, but does not prove the entire access token trust chain. The following flaws could go unnoticed:
 
-- JWT bị thay chữ ký hoặc được ký bởi key không được tin cậy.
-- Claim `iss` khác issuer được cấu hình.
-- Claim `aud` không chứa resource `orders-api`.
-- `exp` đã hết hạn hoặc `nbf` chưa đến thời điểm có hiệu lực.
-- Header thuật toán/`kid` không đáp ứng cấu hình decoder.
-- Bearer header sai cấu trúc hoặc bị gửi qua kênh không được hỗ trợ.
+- JWT has an altered signature or is signed by an untrusted key.
+- The `iss` claim differs from the configured issuer.
+- The `aud` claim does not contain resource `orders-api`.
+- `exp` has expired or `nbf` is not yet valid.
+- Algorithm/`kid` headers do not satisfy decoder configuration.
+- Malformed Bearer header or sent over an unsupported channel.
 
-Để kiểm thử các điều kiện này, dùng request HTTP **thật về mặt đường xử lý**:
+To test these conditions, send an HTTP request that is **real with respect to the processing pipeline**:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -468,16 +468,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import org.springframework.http.HttpHeaders;
 
 String signedAccessToken = tokenFixture.issueSignedJwt(
-    "user-42", "orders-api", "orders.read"); // Test utility có private key.
+    "user-42", "orders-api", "orders.read"); // Test utility holding a private key.
 
 mvc.perform(get("/api/orders/42")
         .header(HttpHeaders.AUTHORIZATION, "Bearer " + signedAccessToken))
     .andExpect(status().isOk());
 ```
 
-`tokenFixture.issueSignedJwt(...)` ở trên là **pseudocode biểu thị bộ tạo JWT đã ký trong test**, không phải API của Spring Security. Một fixture thực tế có thể dùng `NimbusJwtEncoder` với RSA key pair riêng của test, `JwsHeader` và `JwtClaimsSet`. Resource Server phải dùng `NimbusJwtDecoder` hoặc decoder thật được cấu hình với **public key test**, issuer và validator audience tương ứng. Khi đó request đi qua `BearerTokenAuthenticationFilter` và `JwtDecoder` như trong vận hành.
+`tokenFixture.issueSignedJwt(...)` above is **pseudocode representing a test signed-JWT generator**, not a Spring Security API. A real fixture can use `NimbusJwtEncoder` with a dedicated test RSA key pair, `JwsHeader`, and `JwtClaimsSet`. The Resource Server must use `NimbusJwtDecoder` or a real decoder configured with the **test public key**, issuer, and corresponding audience validator. The request then passes through `BearerTokenAuthenticationFilter` and `JwtDecoder` just as in production.
 
-Ví dụ lõi cách tạo token thử nghiệm bằng Spring Security:
+Core example of generating test tokens with Spring Security:
 
 ```java
 import java.time.Instant;
@@ -507,27 +507,27 @@ String issueSignedToken(JwtEncoder testEncoder, String subject, String audience)
 }
 ```
 
-Để bài test này có ý nghĩa, `testEncoder` phải được khởi tạo với private key test, `JwtDecoder` với public key tương ứng và các validator của hệ thống. Không nên tạo giả một `JwtDecoder` chỉ trả về JWT bất kỳ rồi gọi đó là test chữ ký. Nếu test khác làm decoder throw exception, test đó chỉ xác minh **cách xử lý lỗi**, không xác minh mật mã.
+For this test to be meaningful, `testEncoder` must be initialized with a test private key, and `JwtDecoder` with the matching public key and system validators. Never stub a fake `JwtDecoder` that blindly returns any JWT and call it a signature test. If another test forces the decoder to throw an exception, that test verifies only **error handling**, not cryptography.
 
-Các test cần có ở lớp này:
+Tests needed at this layer:
 
-| Token gửi qua Bearer header | Kết quả mong đợi |
+| Token sent in Bearer header | Expected outcome |
 | --- | --- |
-| JWT được ký đúng key, `iss`, `aud`, `exp` đúng và đủ authority | Được gọi method theo quyền |
-| JWT sai chữ ký/không được ký bởi key tin cậy | 401 |
-| JWT hết hạn hoặc `nbf` ở tương lai | 401 |
-| JWT sai issuer | 401 |
-| JWT có audience của `billing-api` thay vì `orders-api` | 401 |
-| JWT hợp lệ, nhưng thiếu `orders.read` | 403 với route yêu cầu quyền đọc |
-| JWT hợp lệ, đủ scope, nhưng `sub` khác chủ đơn | 403 với `@PostAuthorize` |
+| JWT signed with right key, right `iss`, `aud`, `exp`, and sufficient authorities | Method invoked per permissions |
+| JWT with invalid signature / not signed by trusted key | 401 |
+| Expired JWT or `nbf` in the future | 401 |
+| JWT with wrong issuer | 401 |
+| JWT with audience `billing-api` instead of `orders-api` | 401 |
+| Valid JWT lacking `orders.read` | 403 on route requiring read permission |
+| Valid JWT with scope, but `sub` differs from order owner | 403 via `@PostAuthorize` |
 
-**Quan trọng về audience:** Không phải mọi cấu hình decoder mặc định đều áp dụng chính sách audience mong muốn của ứng dụng. Hãy khai báo validator audience, chẳng hạn cấu hình `spring.security.oauth2.resourceserver.jwt.audiences` nếu phiên bản Spring Boot hỗ trợ, hoặc `OAuth2TokenValidator<Jwt>` chuyên biệt, và có test xác nhận JWT dùng cho API khác bị loại. Với nhiều issuer/key, mỗi đường tin cậy cũng phải được kiểm thử theo hợp đồng phát hành token.
+**Important note on audience:** Not every default decoder configuration enforces the application's desired audience policy. Explicitly declare an audience validator—such as configuring `spring.security.oauth2.resourceserver.jwt.audiences` if supported by your Spring Boot version, or a dedicated `OAuth2TokenValidator<Jwt>`—and write tests confirming JWTs meant for other APIs are rejected. With multiple issuers/keys, each trust path must also be tested against the token issuance contract.
 
-## 7. Kiểm thử opaque token và introspection
+## 7. Testing opaque tokens and introspection
 
-Opaque access token không có payload JWT để resource server tự xác minh. Resource server gọi `OpaqueTokenIntrospector` để xác nhận trạng thái `active` và lấy attributes/scope từ authorization server. Method security vẫn kiểm tra `GrantedAuthority` đã được cấp sau khi introspection.
+Opaque access tokens do not carry a JWT payload for the resource server to verify locally. The resource server calls `OpaqueTokenIntrospector` to check `active` status and retrieve attributes/scopes from the authorization server. Method security still evaluates the `GrantedAuthority` instances granted after introspection.
 
-Spring Security Test có hỗ trợ `opaqueToken()` để cung cấp principal/authorities giả lập; ví dụ kiểm tra riêng lớp HTTP + method:
+Spring Security Test supports `opaqueToken()` to supply a mock principal/authorities; example testing just the HTTP + method layer:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.opaqueToken;
@@ -543,61 +543,61 @@ mvc.perform(get("/api/orders/42")
     .andExpect(status().isOk());
 ```
 
-Đoạn này giả định API đã được cấu hình dùng **opaque-token resource server** thay vì JWT; `opaqueToken()` chỉ mô phỏng người dùng đã được introspection chấp nhận. Muốn kiểm tra khả năng thu hồi, cần test request với Bearer token thật qua một introspection endpoint giả lập (ví dụ test HTTP server):
+This assumes the API is configured as an **opaque-token resource server** rather than JWT; `opaqueToken()` only simulates a user accepted by introspection. To test revocation, send requests with a real Bearer token through a mock introspection endpoint (e.g., a test HTTP server):
 
-1. Token `T1` trả về `active: true`, có scope `orders.read` → method đọc được gọi khi đủ quyền.
-2. Token `T2` trả về `active: false` → 401 trước method security.
-3. Token `T3` `active: true` nhưng thiếu scope → 403.
-4. Nếu có cache introspection, kiểm tra khoảng trễ sau khi thay đổi trạng thái `active` và chính sách cache của ứng dụng.
+1. Token `T1` returns `active: true` with scope `orders.read` → read method executes when authorized.
+2. Token `T2` returns `active: false` → 401 before method security.
+3. Token `T3` returns `active: true` without required scope → 403.
+4. If introspection results are cached, test the propagation delay after changing `active` status and verify the application's caching policy.
 
-Không đưa **refresh token** vào HTTP API để gọi phương thức nghiệp vụ. Refresh token phục vụ luồng đổi token ở authorization server; kiểm thử rotation/reuse detection của refresh token là một nhóm test khác. Với JWT tự xác minh, phương thức bị từ chối theo quyền không chứng minh access token đã bị thu hồi: cần kiểm tra riêng cơ chế thu hồi, thời hạn ngắn, denylist hoặc token introspection theo thiết kế.
+Never send a **refresh token** to an HTTP API to invoke business methods. Refresh tokens belong to token-exchange flows at the authorization server; testing refresh token rotation/reuse detection is a separate test group. For self-verified JWTs, denying a method by permission does not prove the access token was revoked: test revocation mechanisms, short lifetimes, denylists, or token introspection separately per design.
 
-## 8. Bảng test âm tính nên có trước khi phát hành
+## 8. Negative test matrix before release
 
-| Tình huống | Kết quả mong đợi | Lớp test phù hợp |
+| Scenario | Expected outcome | Appropriate test layer |
 | --- | --- | --- |
-| Không có Bearer token | 401 | HTTP |
-| Token có chữ ký sai/hết hạn/issuer sai | 401 | HTTP + decoder thật |
-| Token dành cho audience khác | 401 | HTTP + audience validator |
-| Có `SCOPE_orders.read`, chủ đơn trùng `sub` | 200 | MockMvc `jwt()` + method |
-| Có scope đọc nhưng chủ đơn khác `sub` | 403 | MockMvc `jwt()` + method |
-| Chỉ có `ROLE_ORDER_APPROVER`, thiếu scope ghi | 403 | MockMvc `jwt()` + method |
-| Chỉ có scope ghi, thiếu role phê duyệt | 403 | MockMvc `jwt()` + method |
-| Scope ghi và role phê duyệt đều có | 204 | MockMvc `jwt()` + method |
-| Role lạ như `super_admin` | Không được tự cấp `ROLE_ORDER_APPROVER` | Unit converter + HTTP |
-| Claim `app_roles` sai kiểu hoặc null | Không cấp quyền role | Unit converter |
-| Opaque token không còn `active` | 401 | HTTP + introspection |
-| Role/scope đúng nhưng sai tenant | 403 | Method + tenant-aware access policy |
+| Missing Bearer token | 401 | HTTP |
+| Token with invalid signature/expired/wrong issuer | 401 | HTTP + real decoder |
+| Token intended for another audience | 401 | HTTP + audience validator |
+| Has `SCOPE_orders.read`, order owner matches `sub` | 200 | MockMvc `jwt()` + method |
+| Has read scope, order owner differs from `sub` | 403 | MockMvc `jwt()` + method |
+| Has `ROLE_ORDER_APPROVER` only, lacks write scope | 403 | MockMvc `jwt()` + method |
+| Has write scope only, lacks approver role | 403 | MockMvc `jwt()` + method |
+| Both write scope and approver role present | 204 | MockMvc `jwt()` + method |
+| Unknown role like `super_admin` | Does not automatically grant `ROLE_ORDER_APPROVER` | Unit converter + HTTP |
+| `app_roles` claim wrong type or null | Grants no role authority | Unit converter |
+| Opaque token no longer `active` | 401 | HTTP + introspection |
+| Right role/scope, wrong tenant | 403 | Method + tenant-aware access policy |
 
-Lưu ý về mã HTTP: thông thường **401** là request chưa xác thực được hoặc token không hợp lệ, **403** là đã xác thực nhưng không đủ quyền. Thực tế mã trả về còn phụ thuộc vào `AuthenticationEntryPoint`, `AccessDeniedHandler`, loại exception và cấu hình security filter. Khi test thất bại, kiểm tra response entry point và log phù hợp để biết bị chặn ở lớp nào.
+Note on HTTP status codes: typically **401** means the request could not be authenticated or the token is invalid, while **403** means authenticated but lacking permissions. Actual returned status codes also depend on `AuthenticationEntryPoint`, `AccessDeniedHandler`, exception types, and security filter configuration. When a test fails, inspect the entry point response and relevant logs to identify which layer blocked the call.
 
-Một số lỗi khiến test có vẻ thành công nhưng thiếu giá trị:
+Mistakes that make tests look green while providing little value:
 
-- **Chỉ test 200:** Không phát hiện role mới được cấp quá rộng. Bổ sung ca thiếu từng điều kiện và ca khác chủ sở hữu.
-- **Dùng `@WithMockUser(roles="ADMIN")` cho mọi test:** `roles` tự thêm `ROLE_`, trong khi `authorities` dùng chuỗi nguyên văn. Nếu production kiểm tra `SCOPE_orders.write`, test phải cung cấp đúng `SCOPE_orders.write`.
-- **Mock service trong `@WebMvcTest`:** Chỉ kiểm tra controller; annotation `@PreAuthorize` trên service thật không chạy.
-- **Dùng `new OrderService()`:** Bỏ qua Spring AOP proxy, làm kết quả test method security sai lệch.
-- **Không cấu hình `@EnableMethodSecurity`:** Annotation có thể bị bỏ qua mà test đường thành công vẫn đạt. Ca âm tính là cách phát hiện quan trọng.
-- **Dùng `jwt().authorities(...)` với authority tự dựng:** Hữu ích khi muốn cô lập method policy, nhưng không chứng minh custom claim converter hoạt động. Cần thêm test converter như phần 4.2.
-- **Nhầm 403 từ CSRF với 403 từ method security:** Với POST, bảo đảm đã xử lý CSRF trong test rồi mới kết luận annotation đang chặn đúng.
-- **Tin rằng `jwt()` đã kiểm tra chữ ký:** Đây là test context, không đi qua decoder. Cần test token thật như phần 6.
-- **Quên kiểm soát tenant hoặc resource ownership:** Role/scope chỉ là quyền tổng quát; dữ liệu một đơn hàng cụ thể còn phải có chính sách truy cập đối tượng.
+- **Testing only 200:** Fails to catch overly broad newly granted roles. Add cases missing each condition individually and cross-owner cases.
+- **Using `@WithMockUser(roles="ADMIN")` for every test:** `roles` prepends `ROLE_`, whereas `authorities` uses literal strings. If production checks `SCOPE_orders.write`, tests must provide the exact `SCOPE_orders.write`.
+- **Mocking the service in `@WebMvcTest`:** Tests only the controller; `@PreAuthorize` on the real service does not run.
+- **Using `new OrderService()`:** Bypasses the Spring AOP proxy, producing misleading method security test results.
+- **Omitting `@EnableMethodSecurity`:** Annotations are ignored while happy-path tests still pass. Negative cases are critical for catching this.
+- **Using `jwt().authorities(...)` with hand-built authorities:** Useful for isolating method policies, yet fails to verify the custom claim converter works. Add converter tests as in section 4.2.
+- **Confusing 403 from CSRF with 403 from method security:** On POSTs, handle CSRF in the test before concluding the annotation is blocking properly.
+- **Believing `jwt()` verifies signatures:** It is a test context helper that bypasses the decoder. Real-token tests as in section 6 are required.
+- **Forgetting tenant or resource ownership checks:** Roles/scopes are coarse-grained permissions; individual order data still requires object access policies.
 
-## 9. Bài thực hành
+## 9. Practice exercises
 
-Thử mở rộng ví dụ:
+Try extending the example:
 
-1. Thêm claim `tenant_id` vào JWT và thuộc tính `tenantId` vào `OrderView`. Bảo vệ method để người dùng không đọc đơn hàng thuộc tenant khác. Viết test cả cùng và khác tenant.
-2. Đổi cấu hình IdP từ `scope` thành `scp`. Test chứng minh converter cũ không nhận scope mới; cập nhật converter rồi kiểm tra không cấp thêm role ngoài allowlist.
-3. Tạo JWT đã ký bằng test key với `aud = billing-api`. Test mong đợi 401 khi gửi tới `orders-api`, sau đó bảo đảm audience validator thực sự đang được bật.
-4. Thêm rule chỉ `ROLE_ORDER_APPROVER` được phê duyệt đơn `PENDING`. Test 403 khi trạng thái không phù hợp hoặc trả lỗi nghiệp vụ theo hợp đồng ứng dụng; phân biệt rõ xác thực, phân quyền và quy tắc trạng thái.
-5. Tạo test opaque introspection trả `active: false` và xác nhận service không được gọi.
+1. Add a `tenant_id` claim to the JWT and a `tenantId` property to `OrderView`. Protect the method so users cannot read orders belonging to another tenant. Write tests for both same-tenant and cross-tenant cases.
+2. Change the IdP configuration from `scope` to `scp`. Write a test proving the old converter misses the new scope; update the converter and verify no roles outside the allowlist are granted.
+3. Generate a JWT signed by a test key with `aud = billing-api`. Write a test expecting 401 when sent to `orders-api`, then verify the audience validator is actually enabled.
+4. Add a rule allowing `ROLE_ORDER_APPROVER` to approve only `PENDING` orders. Test 403 when state is invalid or return a business error per application contract; clearly distinguish authentication, authorization, and state rules.
+5. Write an opaque introspection test returning `active: false` and verify the service is never invoked.
 
-### Ghi nhớ
+### Key takeaways
 
-Kiểm thử method security bằng token phải trả lời hai câu hỏi riêng: **“Bên trong ứng dụng, authority và claims có thực sự chặn đúng phương thức không?”** và **“Token từ bên ngoài có được xác minh đúng trước khi các authority đó được tin cậy không?”**. `@WithMockUser` và `jwt()` giải quyết câu hỏi thứ nhất nhanh và rõ; request Bearer thực đi qua `JwtDecoder` hoặc `OpaqueTokenIntrospector` giải quyết câu hỏi thứ hai. Một bộ test đủ tin cậy phải có cả ca được phép, bị từ chối, claim bất thường và ranh giới giữa scope, role, audience, chủ tài nguyên.
+Testing token-based method security must answer two distinct questions: **"Inside the application, do authorities and claims actually block the right methods?"** and **"Are external tokens properly verified before those authorities are trusted?"** `@WithMockUser` and `jwt()` answer the first question quickly and cleanly; real Bearer requests passing through `JwtDecoder` or `OpaqueTokenIntrospector` answer the second. A trustworthy test suite must cover permitted cases, denied cases, malformed claims, and the boundaries among scope, role, audience, and resource owner.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
 - [Spring Security Reference — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html)

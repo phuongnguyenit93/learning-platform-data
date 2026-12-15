@@ -1,328 +1,328 @@
 # Label override
 
-Trong chương **Phân loại thủ công** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **label override** là thao tác có kiểm soát cho phép người có thẩm quyền **thay thế một nhãn phân loại hiện tại hoặc nhãn do hệ thống đề xuất** bằng nhãn khác sau khi xem xét dữ liệu thực, mục đích, mức tác động và bằng chứng. Override có thể nhằm sửa lỗi phân loại tự động, khắc phục nhãn kế thừa không còn đúng đối với dữ liệu đã biến đổi, hoặc nâng mức bảo vệ khi phát hiện thông tin quan trọng bị bỏ sót.
+In the **Manual classification** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, a **label override** is a controlled operation allowing an authorized person to **replace an existing classification label or a system-suggested label** with another label after reviewing actual data, purpose, impact level, and evidence. An override may fix automated classification errors, correct an inherited label that no longer fits transformed data, or raise protection when important information was missed.
 
-Override không phải lệnh “bỏ chặn bằng mọi giá”. Nhãn xác định cách bảo vệ tài sản; quyền chia sẻ, điều kiện pháp lý, retention và trách nhiệm với bản sao vẫn phải được kiểm tra độc lập. Một dữ liệu đang mang nhãn **Restricted** không thể tự trở thành **Public** chỉ vì người dùng muốn gửi email ra ngoài. Ngược lại, một tài liệu công khai được phân loại nhầm là Restricted có thể cần sửa để tránh cản trở công việc hợp lệ, nhưng việc sửa phải đủ căn cứ, có dấu vết và không vô hiệu hóa kiểm soát bắt buộc.
+An override is not a "bypass at all costs" button. Labels determine how assets are protected; sharing permissions, legal conditions, retention, and responsibility for copies must still be verified independently. Data currently labeled **Restricted** cannot automatically become **Public** merely because a user wants to email it externally. Conversely, a public document misclassified as Restricted may need correction to avoid obstructing legitimate work, yet the change must have sufficient basis, an audit trail, and must not disable mandatory controls.
 
-> **Nguyên tắc:** Override là **quyết định quản trị có phạm vi, lý do, thẩm quyền, hiệu lực và khả năng kiểm chứng**, không phải một nút bấm thay thế mọi chính sách. Cần phân biệt nhãn do mô hình dự đoán, nhãn đã phê duyệt, nhãn hiển thị trong giao diện và biện pháp thực thi thực tế ở từng hệ thống.
+> **Principle:** An override is a **governance decision with scope, rationale, authority, validity, and auditability**, not a single button overriding all policies. One must distinguish model-predicted labels, approved labels, UI-displayed labels, and actual enforcement measures across each system.
 
-Bài học tập trung vào cách thiết kế quy trình manual override, tiêu chí nâng/hạ nhãn, phê duyệt, xử lý bất đồng với classifier hoặc DLP, lan truyền thay đổi tới dữ liệu dẫn xuất và quản lý hậu quả ở log, backup, môi trường test, retention và xóa dữ liệu.
+This lesson focuses on designing manual override workflows, upgrade/downgrade criteria, approval, handling disagreements with classifiers or DLP, propagating changes to derived data, and managing consequences across logs, backups, test environments, retention, and data deletion.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa label override và phân biệt nó với label correction, reclassification, declassification và ngoại lệ chia sẻ.
-2. Xác định **khi nào cần con người can thiệp**, ai được đề xuất, ai được phê duyệt và ai thực thi.
-3. Đánh giá riêng hậu quả **Confidentiality (C), Integrity (I), Availability (A)** cùng các tag nghĩa vụ theo phạm vi áp dụng.
-4. Thiết kế yêu cầu override có nhãn trước/sau, phạm vi, lý do, bằng chứng, người duyệt, thời điểm và điều kiện rà soát.
-5. Xử lý trường hợp mô hình ML, nhãn kế thừa, dữ liệu thực tế và quy tắc DLP không nhất quán.
-6. Tránh dùng override để lách chính sách, xóa dấu vết, mở quyền quá rộng hoặc tự hợp thức hóa việc xử lý dữ liệu.
-7. Áp thay đổi đúng phạm vi và kiểm tra **propagation, enforcement, audit**, kể cả trong bản sao, email, file export, API, ETL và hệ thống ngoài.
-8. Phân biệt hiệu lực của override nhãn với retention, legal hold, masking, minimization và yêu cầu xóa.
-9. Xây quy trình rollback, xử lý sự cố và đánh giá lại sau thay đổi schema, mục đích, bên nhận hoặc luật áp dụng.
-10. Thiết kế các bài kiểm thử và chỉ số giám sát chất lượng override.
+1. Define label override and distinguish it from label correction, reclassification, declassification, and sharing exceptions.
+2. Identify **when human intervention is needed**, who may propose, who may approve, and who enforces.
+3. Separately evaluate **Confidentiality (C), Integrity (I), and Availability (A)** consequences along with obligation tags within applicable scope.
+4. Design override requests containing before/after labels, scope, rationale, evidence, approver, timestamp, and review conditions.
+5. Handle cases where ML models, inherited labels, actual data, and DLP rules are inconsistent.
+6. Avoid using overrides to circumvent policy, erase audit trails, over-broaden permissions, or self-legitimize data processing.
+7. Apply changes to the exact scope and verify **propagation, enforcement, and audit**, including in copies, emails, file exports, APIs, ETL, and external systems.
+8. Distinguish the effect of a label override from retention, legal hold, masking, minimization, and deletion requests.
+9. Build rollback, incident-handling, and reassessment workflows after schema, purpose, recipient, or legal changes.
+10. Design tests and monitoring metrics for override quality.
 
-## 2. Label override thực chất thay đổi điều gì?
+## 2. What does a label override actually change?
 
-Một tài sản có thể trải qua nhiều trạng thái:
+An asset may go through multiple states:
 
-- **Original/source label:** nhãn từ dữ liệu nguồn hoặc chủ sở hữu tài sản.
-- **Inherited label:** nhãn được truyền qua copy, export, join, email attachment hoặc pipeline.
-- **Suggested label:** nhãn mà bộ rule/ML classifier đề xuất.
-- **Effective label:** nhãn hiện đang được hệ thống dùng để áp chính sách.
-- **Approved label:** nhãn đã được quyết định theo thẩm quyền của tổ chức.
-- **Pending override:** đề nghị thay đổi chưa được duyệt hoặc chưa triển khai.
+- **Original/source label:** label from source data or the asset owner.
+- **Inherited label:** label propagated via copy, export, join, email attachment, or pipeline.
+- **Suggested label:** label proposed by a rule/ML classifier.
+- **Effective label:** label currently used by the system to enforce policy.
+- **Approved label:** label decided under organizational authority.
+- **Pending override:** proposed change not yet approved or deployed.
 
-Một trường hợp đơn giản:
+A simple case:
 
 ~~~text
-Nguồn:             orders.delivery_contact
-Nhãn đã phê duyệt: CONFIDENTIAL
-ML gợi ý:          INTERNAL
-Yêu cầu người dùng: chuyển thành PUBLIC để gửi đối tác
+Source:            orders.delivery_contact
+Approved label:    CONFIDENTIAL
+ML suggestion:     INTERNAL
+User request:      change to PUBLIC to send to partner
 
-Kết luận cần xem:
-  - ML gợi ý chưa phải nhãn chính thức.
-  - Việc chia sẻ cho đối tác là quyết định riêng.
-  - Không có căn cứ hạ nhãn dữ liệu gốc chỉ vì cần gửi.
-  - Có thể gửi một tập con tối thiểu qua kênh được phép
-    mà vẫn giữ nhãn CONFIDENTIAL.
+Conclusions to review:
+  - ML suggestion is not an official label.
+  - Sharing with the partner is a separate decision.
+  - No basis to downgrade source data merely to send it.
+  - Can send a minimal subset over an approved channel
+    while keeping the CONFIDENTIAL label.
 ~~~
 
-Nếu quy trình cho phép người dùng chọn Public trên giao diện rồi lập tức tắt DLP, hệ thống đã đánh đồng **nhãn**, **quyền** và **ngoại lệ**. Đây là lỗ hổng thiết kế.
+If the workflow lets the user select Public in the UI and immediately disables DLP, the system has equated **label**, **permission**, and **exception**. That is a design flaw.
 
-### 2.1. Bốn khái niệm không được nhập làm một
+### 2.1. Four concepts that must not be merged into one
 
-| Khái niệm | Điều thay đổi | Ví dụ | Kiểm soát cốt lõi |
+| Concept | What changes | Example | Core control |
 |---|---|---|---|
-| **Label correction** | Sửa nhãn vốn sai so với dữ liệu và rubric | Thông cáo đã duyệt bị gắn Restricted do false positive | Kiểm tra tài liệu, nguồn công bố và người duyệt |
-| **Reclassification** | Đánh giá lại khi dữ liệu, mục đích, quy mô hoặc ngữ cảnh đổi | Bảng mới thêm trường sức khỏe | C/I/A, tag nghĩa vụ và kiểm tra bản sao |
-| **Declassification/downgrade** | Xác nhận đầu ra không còn cần mức bảo vệ cao như trước | Báo cáo đã tổng hợp, kiểm tra suy ngược và được duyệt | Bằng chứng giảm thông tin và phê duyệt chặt |
-| **Policy exception/controlled sharing** | Cho phép hành động cụ thể có điều kiện mà không thay nhãn | Gửi hồ sơ Confidential cho đối tác xử lý đã duyệt | Mục đích, người nhận, trường, thời hạn, audit |
+| **Label correction** | Fix a label wrong relative to data and rubric | Approved press release labeled Restricted due to false positive | Inspect document, publication source, and approver |
+| **Reclassification** | Reassess when data, purpose, scale, or context changes | Table adds health fields | C/I/A, obligation tags, and copy checks |
+| **Declassification/downgrade** | Confirm output no longer needs the prior high protection tier | Aggregated report checked for inference and approved | Evidence of reduced info and strict approval |
+| **Policy exception/controlled sharing** | Permit a specific conditional action without changing label | Send Confidential record to approved processor partner | Purpose, recipients, fields, duration, audit |
 
-Trong thực tế, “override” có thể bao trùm các thao tác sửa nhãn này ở một giao diện. Nhưng **record và workflow phải lưu đúng loại quyết định**. Nếu ngoại lệ được lưu như hạ nhãn, tài sản sẽ tiếp tục bị xử lý theo mức thấp trong các luồng không liên quan.
+In practice, "override" may cover these label-editing actions in a single UI. Yet **records and workflows must store the exact decision type**. If an exception is stored as a downgrade, the asset continues to be handled at the low tier in unrelated flows.
 
-### 2.2. Override không sửa lại sự thật lịch sử
+### 2.2. Overrides do not rewrite historical facts
 
-Nếu một tài liệu đã bị chia sẻ trước khi phát hiện nhãn sai, đổi nhãn hôm nay không xóa các bản sao đã phát tán hoặc làm những hành động trước đó hợp lệ trở lại. Cần giữ lịch sử, xác định khoảng thời gian bị sai nhãn, nơi đã nhận dữ liệu và có cần xem xét sự cố hay không.
+If a document was shared before a wrong label was noticed, changing the label today neither erases distributed copies nor retroactively makes prior actions valid. History must be kept, the mislabeled window identified, destinations determined, and incident review considered.
 
-## 3. Nhãn nào được phép override?
+## 3. Which labels are permitted to be overridden?
 
-Hầu hết tổ chức có thang nhãn nội bộ, ví dụ:
+Most organizations maintain an internal label scale, for example:
 
 ~~~text
 PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED
 ~~~
 
-Đây là **thang minh họa**, không phải danh mục pháp lý bắt buộc. Một hệ thống có thể dùng nhãn theo ba mức hoặc nhiều chiều khác nhau.
+This is an **illustrative scale**, not a mandatory legal catalog. A system may use three tiers or multiple distinct dimensions.
 
-### 3.1. Mức tác động C/I/A phải được giữ riêng
+### 3.1. C/I/A impact levels must remain separate
 
-Một nhãn tổng hợp có thể che khuất tác động từng thuộc tính:
+A single composite label can obscure individual attribute impacts:
 
-| Dữ liệu | C | I | A | Điều override phải xem |
+| Data | C | I | A | What override must check |
 |---|---|---|---|---|
-| Thông báo công khai đã duyệt | Thấp | Có thể cao | Tùy nhu cầu | Hạ hạn chế đọc không được mở quyền sửa |
-| Địa chỉ và thông tin liên hệ giao hàng | Đáng kể | Đáng kể | Theo giờ vận hành | Mức ảnh hưởng lộ/sửa khác nhau |
-| Khóa quản trị dịch vụ | Cao/rất cao | Cao/rất cao | Tùy quyền phục hồi | Không hạ vì chuỗi ngắn hoặc đã mã hóa |
-| Báo cáo tổng hợp được kiểm tra suy ngược | Có thể thấp hơn nguồn | Có thể cao nếu dùng để ra quyết định | Tùy tần suất | Đánh giá riêng đầu ra, không sửa nhãn nguồn |
-| Backup toàn bộ khách hàng | Có thể cao do quy mô | Cao nếu dùng để phục hồi | Theo mục tiêu khôi phục | Bản sao có impact riêng theo phạm vi |
+| Approved public announcement | Low | Potentially high | Depending on need | Lowering read restrictions must not open edit permissions |
+| Delivery addresses and contact info | Significant | Significant | By operating hours | Exposure and tampering impacts differ |
+| Service admin keys | High/very high | High/very high | Depending on recovery rights | Do not downgrade because string is short or encrypted |
+| Aggregated report checked for inference | Potentially lower than source | Potentially high if driving decisions | By frequency | Assess output separately; do not alter source label |
+| Full customer backup | Potentially high due to scale | High if used for recovery | Per recovery objectives | Copies carry distinct impact by scope |
 
-Đừng lấy trung bình C/I/A để hạ nhãn. Một chiều tác động nghiêm trọng có thể quyết định yêu cầu bảo vệ, nhưng chính sách tổng hợp phải là chính sách được phê duyệt.
+Do not average C/I/A to downgrade a label. One severe impact dimension can dictate protection requirements, yet the composite policy must be an approved policy.
 
-### 3.2. Nhãn nội bộ và nghĩa vụ pháp lý là hai lớp
+### 3.2. Internal labels and legal obligations are two layers
 
-Tài sản có thể mang các tag như **personal_data**, **special_category_candidate**, **contractually_restricted** hoặc **payment_data_candidate**. Những tag này cần được xác minh theo luật/tiêu chuẩn/hợp đồng và vai trò thực tế; chúng không nhất thiết là cấp thấp/cao trên cùng một thang.
+Assets may carry tags such as **personal_data**, **special_category_candidate**, **contractually_restricted**, or **payment_data_candidate**. These tags require verification against law/standards/contracts and actual roles; they are not necessarily tiers on the same scale.
 
-Nếu hạ nhãn Confidential xuống Internal sau khi đã biến đổi dữ liệu, **không được tự động xóa tag pháp lý** nếu đầu ra vẫn thuộc phạm vi nghĩa vụ. Ngược lại, nếu dữ liệu đã thực sự được ẩn danh trong bối cảnh phù hợp, việc điều chỉnh tag cần đánh giá độc lập, có bằng chứng và thẩm quyền.
+If downgrading Confidential to Internal after transforming data, **never auto-delete legal tags** if outputs remain within obligation scope. Conversely, if data has genuinely been anonymized in the relevant context, adjusting tags requires independent assessment, evidence, and authority.
 
-### 3.3. Không dùng override làm cơ sở xử lý
+### 3.3. Do not use overrides as a legal basis for processing
 
-Một đơn vị có thể ký hợp đồng với đối tác, nhưng điều đó không cho phép hạ nhãn mọi thông tin để gửi đi. Việc được xử lý và chia sẻ phụ thuộc **mục đích, điều kiện áp dụng, vai trò các bên và phạm vi dữ liệu**, không chỉ nhãn.
+An organizational unit may sign a contract with a partner, yet that does not allow downgrading all information to send it out. Permitted processing and sharing depend on **purpose, applicable conditions, party roles, and data scope**, not solely labels.
 
-## 4. Khi nào người dùng có lý do đề nghị override?
+## 4. When do users have valid reasons to request an override?
 
-Một số trường hợp hợp lệ hoặc đáng điều tra:
+Some valid or investigation-worthy cases:
 
-1. **False positive từ rule/ML:** một mẫu giả lập giống số định danh bị gắn Restricted.
-2. **False negative:** mô hình bỏ sót tệp đính kèm, chuỗi email cũ hoặc mã liên kết tới người thật; người dùng đề xuất nâng nhãn.
-3. **Nhãn kế thừa không còn mô tả đầu ra:** tệp nguồn Confidential được tổng hợp và kiểm tra suy ngược, tạo sản phẩm mới ít nhạy cảm hơn.
-4. **Sai phạm vi:** nhãn của cả database được dùng cho một view chỉ chứa phần thông tin đã được phép công bố.
-5. **Thay đổi nghiệp vụ:** tài liệu chưa công bố trở thành thông cáo được phê duyệt phát hành.
-6. **Phát hiện nguồn mới:** file tưởng Internal thực tế chứa dữ liệu đối tác chịu cam kết bảo mật.
-7. **Rà soát định kỳ:** taxonomy hoặc rubric mới khiến nhãn cũ không còn phù hợp.
-8. **Sự cố/điều tra:** cần nâng nhãn tạm để ngăn phát tán khi đang xác minh.
-9. **Lỗi metadata khi chuyển hệ thống:** nhãn bị rơi hoặc được ánh xạ sai giữa hai nền tảng.
-10. **Bất đồng giữa owner và hệ thống:** nguồn dữ liệu có nhãn chính thức khác dự đoán của classifier.
+1. **False positive from rule/ML:** a synthetic pattern resembling an ID number is tagged Restricted.
+2. **False negative:** model misses attachments, old email threads, or codes linked to real people; user proposes upgrading.
+3. **Inherited label no longer describes output:** Confidential source file is aggregated and checked for inference, yielding a less sensitive product.
+4. **Wrong scope:** whole-database label applied to a view containing only approved publishable info.
+5. **Business state change:** unpublished document becomes an announcement approved for release.
+6. **New source discovery:** file thought Internal actually contains partner data bound by confidentiality commitments.
+7. **Periodic review:** new taxonomy or rubric makes the old label unsuitable.
+8. **Incident/investigation:** need temporary escalation to halt spread during verification.
+9. **Metadata loss on system transfer:** label dropped or mis-mapped between two platforms.
+10. **Disagreement between owner and system:** data source holds an official label differing from classifier prediction.
 
-**Không phải lý do đủ:** “DLP đang chặn công việc”, “đối tác yêu cầu”, “muốn giảm số cảnh báo” hoặc “data đã mã hóa”. Những vấn đề này có thể cần sửa luồng nghiệp vụ, cấp quyền chia sẻ có kiểm soát hoặc điều chỉnh cấu hình, nhưng không tự chứng minh mức nhãn sai.
+**Insufficient reasons:** "DLP is blocking work," "partner asked," "want fewer alerts," or "data is encrypted." These issues may require fixing the business flow, granting controlled sharing, or tuning config, yet do not prove the label tier is wrong.
 
-## 5. Hướng thay đổi: nâng, hạ, giữ hoặc tách phạm vi
+## 5. Change direction: upgrade, downgrade, keep, or split scope
 
-| Loại yêu cầu | Rủi ro chính | Cách xử lý điển hình |
+| Request type | Primary risk | Typical handling |
 |---|---|---|
-| **Upgrade:** Internal → Confidential | Nếu chậm áp, dữ liệu có thể tiếp tục bị lộ | Cho phép áp bảo vệ tạm có thời hạn, thông báo owner và xác minh |
-| **Downgrade:** Restricted → Internal | Hạ sai khiến quyền/export rộng hơn | Yêu cầu bằng chứng mạnh, review độc lập và kiểm chứng đầu ra |
-| **Correction cùng mức:** sửa metadata/type/tag | Dữ liệu vẫn có thể chịu nghĩa vụ khác | Xác minh thay đổi và lưu audit |
-| **No change:** bác đề nghị | Người dùng có thể tìm cách bypass | Giải thích có căn cứ, cung cấp quy trình xử lý hợp lệ |
-| **Split:** tách dataset thành hai output nhãn khác nhau | Nhầm bản tách với nguồn, bỏ sót dữ liệu còn lại | Định danh asset mới, lineage và nhãn riêng |
-| **Temporary protective classification** | Nhãn tạm bị giữ mãi hoặc bị coi đã duyệt | Owner, expiry/review date, kiểm soát tạm và rà soát |
-| **Controlled access exception** | Biến ngoại lệ thành hạ nhãn toàn cục | Quyền theo action, người nhận, mục đích và thời hạn |
+| **Upgrade:** Internal → Confidential | Delayed enforcement allows continued exposure | Allow time-bounded temporary protection, notify owner, and verify |
+| **Downgrade:** Restricted → Internal | Erroneous downgrade widens permissions/exports | Require strong evidence, independent review, and output verification |
+| **Same-tier correction:** edit metadata/type/tag | Data may still bear other obligations | Verify change and retain audit |
+| **No change:** reject proposal | Users may seek bypasses | Explain with rationale; provide valid handling workflow |
+| **Split:** separate dataset into two differently labeled outputs | Confusing split with source; missing remaining data | Assign new asset ID, lineage, and separate label |
+| **Temporary protective classification** | Temporary label kept forever or treated as approved | Owner, expiry/review date, temporary controls, and review |
+| **Controlled access exception** | Turning an exception into a global downgrade | Permissions per action, recipient, purpose, and duration |
 
-### 5.1. Vì sao nâng nhãn có thể ưu tiên xử lý nhanh?
+### 5.1. Why can upgrades be fast-tracked?
 
-Nếu người quản trị phát hiện một file gắn Public nhưng chứa dữ liệu liên hệ số lượng lớn, tiếp tục công bố trong lúc chờ nhiều vòng duyệt có thể làm hậu quả tăng. Hệ thống có thể áp **biện pháp tạm hạn chế chia sẻ** ngay theo quy trình sự cố, đồng thời mở hồ sơ review chính thức.
+If an admin discovers a file labeled Public containing large volumes of contact data, continuing publication while awaiting multiple approval rounds increases damage. Systems may immediately apply **temporary sharing restrictions** per incident workflow while opening a formal review record.
 
-Điều này không có nghĩa bất kỳ ai cũng được sửa nhãn đã phê duyệt vĩnh viễn. Cần phân biệt **quyền báo nguy cơ**, **quyền áp bảo vệ tạm** và **quyền phê duyệt nhãn cuối**.
+This does not mean anyone can permanently alter approved labels. Distinguish **right to report risk**, **authority to apply temporary protection**, and **authority to approve final labels**.
 
-### 5.2. Vì sao hạ nhãn cần thẩm định chặt hơn?
+### 5.2. Why do downgrades require stricter scrutiny?
 
-Một lần hạ nhãn sai có thể tự động mở rộng người đọc, cho phép gửi email ngoài hoặc bỏ cảnh báo DLP. Vì vậy, một yêu cầu downgrade nên có:
+A single erroneous downgrade can automatically widen readers, allow external emails, or suppress DLP alerts. Thus, a downgrade request should include:
 
-- Nguồn và nhãn đã được xác minh.
-- Tài sản đầu ra, trường/bản ghi và bản sao được yêu cầu thay nhãn.
-- Mô tả phép biến đổi hoặc lý do kết luận nhãn trước sai.
-- Đánh giá khả năng liên kết, suy ngược hoặc khôi phục thông tin.
-- C/I/A đầu ra và các tag nghĩa vụ còn áp dụng.
-- Mục đích, người nhận dự kiến và điều kiện sử dụng.
-- Kết quả kiểm thử kỹ thuật, người phê duyệt độc lập và audit.
+- Verified source and label.
+- Output asset, fields/records, and copies requested for relabeling.
+- Description of transformation or why the prior label was erroneous.
+- Assessment of linkability, inference, or data recovery.
+- Output C/I/A and remaining applicable obligation tags.
+- Purpose, intended recipients, and usage conditions.
+- Technical test results, independent approvers, and audit.
 
-### 5.3. Khi không phải hạ nhãn, hãy giữ nhãn và xin quyền chia sẻ
+### 5.3. When you shouldn't downgrade—keep the label and request sharing permission
 
-Ví dụ hồ sơ khách hàng Confidential cần gửi cho đơn vị giao vận để thực hiện vận đơn. Nên tạo **payload tối thiểu**, xác định bên nhận, dùng API/luồng được duyệt và giữ nhãn đúng trên dữ liệu. Đổi cả kho khách hàng thành Public chỉ để vượt DLP là sai bản chất.
+For example, Confidential customer records must go to a delivery carrier to fulfill shipments. Create a **minimal payload**, identify the recipient, use an approved API/flow, and keep the proper label on the data. Switching the entire customer store to Public just to pass DLP is fundamentally wrong.
 
-## 6. Phạm vi của override phải chính xác
+## 6. Override scope must be exact
 
-Một quyết định nhãn có thể áp ở các cấp:
+A label decision may apply at various granularities:
 
-- **Field/column:** một trường cụ thể.
-- **Row/record:** một bản ghi hoặc tập bản ghi có điều kiện.
-- **Dataset/table:** toàn bộ tập ở một phiên bản hoặc phạm vi dữ liệu.
-- **View/query result:** đầu ra đã giới hạn trường, hàng và quyền.
-- **File/document:** đối tượng có thể chứa cả phần ẩn và metadata.
-- **Email/message:** body, quoted history, attachment, link được truy cập.
-- **Pipeline output:** dữ liệu sau biến đổi theo một phiên bản job.
-- **Container:** mức bảo vệ của folder, bucket hoặc hệ thống lưu.
-- **Time-bounded distribution:** một bản phát hành cho đối tượng nhận cụ thể.
+- **Field/column:** a specific field.
+- **Row/record:** a record or conditional record set.
+- **Dataset/table:** entire set at one version or data scope.
+- **View/query result:** output restricted by fields, rows, and permissions.
+- **File/document:** object potentially containing hidden parts and metadata.
+- **Email/message:** body, quoted history, attachments, accessible links.
+- **Pipeline output:** transformed data for a job version.
+- **Container:** protection level of a folder, bucket, or storage system.
+- **Time-bounded distribution:** a release copy for specific recipients.
 
-**Một override cho output không tự sửa nhãn source.** Nếu một báo cáo tổng hợp được duyệt Internal, bảng giao dịch gốc vẫn có thể là Confidential hoặc Restricted. Hãy tạo asset ID riêng cho báo cáo, lưu lineage và quyết định của nó.
+**An override on an output does not automatically modify the source label.** If an aggregate report is approved Internal, the underlying transaction table may remain Confidential or Restricted. Create a separate asset ID for the report, storing its lineage and decision.
 
-### 6.1. File chứa nhiều phần
+### 6.1. Multi-part files
 
-Một file XLSX có sheet công khai và sheet chứa danh sách khách hàng. Không được hạ nhãn cả workbook vì sheet đầu tiên chỉ có số liệu tổng hợp. Cần xem sheet ẩn, comment, công thức, vùng dữ liệu, ảnh và metadata có thể truy xuất.
+An XLSX file has a public sheet and a sheet holding a customer list. Never downgrade the entire workbook just because the first sheet holds summary figures. Inspect hidden sheets, comments, formulas, data ranges, images, and retrievable metadata.
 
-Tương tự, PDF che văn bản bằng hình chữ nhật nhưng còn text layer không phải đã redaction an toàn. Chỉ xem hình ảnh hiển thị không đủ để quyết định override.
+Similarly, a PDF masking text with black rectangles while preserving the text layer is not safely redacted. Viewing only the rendered image is insufficient to decide an override.
 
-### 6.2. Quy mô và khả năng liên kết
+### 6.2. Scale and linkability
 
-Một mã khách hàng tưởng không định danh có thể liên kết tới CRM. Một báo cáo theo nhóm nhỏ có thể tiết lộ người duy nhất trong nhóm. Khi hạ nhãn, cần đánh giá khả năng liên kết với **nguồn dữ liệu mà người nhận thực tế có thể tiếp cận**, không chỉ xem file cô lập.
+A seemingly non-identifying customer code can link to CRM. A small-group report can reveal the sole individual in a group. When downgrading, assess linkability against **auxiliary data sources recipients can actually access**, not just the file in isolation.
 
-### 6.3. Quyền hạn theo đối tượng chứa
+### 6.3. Container-level permissions
 
-Nếu file được hạ nhãn nhưng bucket chứa nó vẫn có quyền hạn chế, không phải tự động mở bucket. Ngược lại, một tài sản Confidential được đưa vào folder Internal không làm tài sản thành Internal. Môi trường đích phải đáp ứng yêu cầu bảo vệ của nội dung.
+If a file is downgraded yet its containing bucket remains restricted, do not automatically open the bucket. Conversely, placing a Confidential asset into an Internal folder does not make the asset Internal. Destination environments must meet content protection requirements.
 
-## 7. Ai được đề xuất, phê duyệt và thực thi?
+## 7. Who may propose, approve, and execute?
 
-Quản trị tốt tách các hành động:
+Sound governance separates these actions:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Người dùng/author** | Phát hiện nhãn có vẻ sai, gửi yêu cầu và cung cấp lý do |
-| **Data owner** | Xác nhận mục đích, hậu quả nghiệp vụ và quyết định theo thẩm quyền |
-| **Data steward** | Duy trì data dictionary, label taxonomy, lineage, hồ sơ review |
-| **Data custodian** | Triển khai thay đổi nhãn/quyền ở hệ thống và kiểm chứng các bản sao |
-| **Security** | Cung cấp rubric C/I/A, kiểm tra khả năng bỏ sót và kiểm soát DLP |
-| **Privacy/Legal/Compliance** | Xác minh nghĩa vụ áp dụng, giới hạn chia sẻ và điều kiện ngoại lệ |
-| **Approver độc lập** | Kiểm tra yêu cầu hạ nhãn hoặc công bố theo mức rủi ro |
-| **ML/Data science** | Phân tích false positive/false negative, model drift và phản hồi gán nhãn |
+| **User/author** | Spot seemingly wrong labels, submit requests, and supply rationale |
+| **Data owner** | Confirm purpose, business consequences, and decide within authority |
+| **Data steward** | Maintain data dictionary, label taxonomy, lineage, review records |
+| **Data custodian** | Implement label/permission changes in systems and verify copies |
+| **Security** | Supply C/I/A rubric, check for omissions and DLP controls |
+| **Privacy/Legal/Compliance** | Verify applicable obligations, sharing limits, and exception conditions |
+| **Independent approver** | Scrutinize downgrade or publication requests by risk tier |
+| **ML/Data science** | Analyze false positives/negatives, model drift, and labeling feedback |
 
-**Data owner**, **steward** và **custodian** là vai trò quản trị nội bộ; không tự động tương đương với các tư cách pháp lý như controller/processor theo luật áp dụng.
+**Data owner**, **steward**, and **custodian** are internal governance roles; they do not automatically equate to legal capacities such as controller/processor under applicable law.
 
-### 7.1. Quy tắc bốn mắt (four-eyes principle)
+### 7.1. Four-eyes principle
 
-Với downgrade tác động cao, người đề nghị không nên là người duy nhất phê duyệt. Có thể yêu cầu Data owner cùng Security hoặc người có thẩm quyền độc lập tùy chính sách.
+For high-impact downgrades, the proposer should not be the sole approver. Policy may require the Data owner alongside Security or an independent authority.
 
-Quy tắc này không chỉ là “hai lần bấm Approve”. Người duyệt cần đọc phạm vi, bằng chứng, xem kết quả biến đổi và có quyền từ chối. Hệ thống phải kiểm tra danh tính, phân quyền và ngăn cùng một người sử dụng hai tài khoản để vượt quy trình theo khả năng áp dụng.
+This rule is not merely "two Approve clicks." Approvers must read scope, evidence, inspect transformation outputs, and hold authority to reject. Systems must verify identity, permissions, and prevent one person using two accounts to bypass workflows where applicable.
 
-### 7.2. RACI minh họa
+### 7.2. Illustrative RACI
 
-| Hoạt động | Requester | Data owner | Security | Privacy/Legal | Custodian |
+| Activity | Requester | Data owner | Security | Privacy/Legal | Custodian |
 |---|---|---|---|---|---|
-| Phát hiện sai nhãn và tạo yêu cầu | R | C | C | C khi liên quan | I |
-| Xác minh nội dung và mục đích | C | A/R | C | C | R về hệ thống |
-| Phân tích impact C/I/A | I | A | R | C | C |
-| Đánh giá tag nghĩa vụ | I | C | C | A/R theo quy trình | I |
-| Quyết định downgrade | I | A theo thẩm quyền | C/đồng phê duyệt khi yêu cầu | C | I |
-| Áp nhãn/quyền vào hệ thống | I | A về yêu cầu | C | C | R |
-| Kiểm tra propagation và enforcement | I | A | R kiểm tra | C | R triển khai |
-| Rà soát hết hiệu lực, rollback | C | A | R tham vấn | C | R thao tác |
+| Spot mislabel and create request | R | C | C | C when relevant | I |
+| Verify content and purpose | C | A/R | C | C | R for systems |
+| Analyze C/I/A impact | I | A | R | C | C |
+| Assess obligation tags | I | C | C | A/R per workflow | I |
+| Decide downgrade | I | A per authority | C/co-approve when required | C | I |
+| Apply label/permissions to systems | I | A for request | C | C | R |
+| Check propagation and enforcement | I | A | R verify | C | R deploy |
+| Review expiration, rollback | C | A | R consult | C | R operate |
 
-RACI chỉ là mẫu. Với tổ chức có quy định riêng, cần định nghĩa một đầu mối chịu trách nhiệm cuối cùng cho từng quyết định, thay vì suy từ chức danh.
+RACI is a template only. Organizations with specific regulations must define one ultimately accountable lead per decision rather than guessing from job titles.
 
-## 8. Quy trình label override từ đề nghị tới hoàn tất
+## 8. Label override workflow from request to completion
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện nhãn có thể sai"] --> B["Tạo yêu cầu + asset ID + phạm vi"]
-    B --> C["Thu thập nhãn nguồn, lineage, dữ liệu được phép xem"]
-    C --> D["Đánh giá C/I/A, nghĩa vụ, mục đích, người nhận"]
-    D --> E{"Loại thay đổi?"}
-    E -->|Nâng bảo vệ| F["Bảo vệ tạm khi cần + review"]
-    E -->|Hạ hoặc sửa nhãn| G["Kiểm chứng nội dung và bằng chứng"]
-    E -->|Chỉ cần chia sẻ| H["Giữ nhãn; đánh giá ngoại lệ chia sẻ"]
-    F --> I["Phê duyệt theo thẩm quyền"]
+    A["Potentially wrong label detected"] --> B["Create request + asset ID + scope"]
+    B --> C["Gather source label, lineage, permitted data view"]
+    C --> D["Assess C/I/A, obligations, purpose, recipients"]
+    D --> E{"Change type?"}
+    E -->|Raise protection| F["Temporary protection when needed + review"]
+    E -->|Downgrade or fix label| G["Verify content and evidence"]
+    E -->|Sharing only| H["Keep label; assess sharing exception"]
+    F --> I["Approve per authority"]
     G --> I
     H --> I
-    I --> J{"Đủ điều kiện?"}
-    J -->|Không| K["Từ chối / yêu cầu bổ sung / giữ nguyên"]
-    J -->|Có| L["Ghi quyết định có version và phạm vi"]
-    L --> M["Áp thay đổi tại nơi được duyệt"]
-    M --> N["Kiểm tra quyền, DLP, bản sao, downstream"]
-    N --> O{"Thực thi đúng?"}
-    O -->|Không| P["Rollback / bảo vệ tạm / xử lý lỗi"]
-    O -->|Có| Q["Đóng hồ sơ, audit và đặt review trigger"]
+    I --> J{"Conditions met?"}
+    J -->|No| K["Reject / request more info / keep unchanged"]
+    J -->|Yes| L["Record versioned and scoped decision"]
+    L --> M["Apply change at approved locations"]
+    M --> N["Verify permissions, DLP, copies, downstream"]
+    N --> O{"Enforced properly?"}
+    O -->|No| P["Rollback / temporary protection / handle error"]
+    O -->|Yes| Q["Close record, audit, and set review trigger"]
 ~~~
 
-### Bước 1 — Định danh chính xác tài sản
+### Step 1 — Identify asset accurately
 
-Dùng asset ID, hệ thống, phiên bản dữ liệu, loại đối tượng và scope. Không để biểu mẫu chỉ ghi “file dự án” hoặc “thư khách hàng” vì có thể có nhiều bản.
+Use asset ID, system, data version, object type, and scope. Never allow forms stating just "project file" or "customer letter" when multiple versions may exist.
 
-### Bước 2 — Thu thập nhãn hiện hành và provenance
+### Step 2 — Gather current labels and provenance
 
-Xem nhãn nguồn, nhãn kế thừa, nhãn ML đề xuất, kết quả DLP và trạng thái phê duyệt. Lưu cả **policy version** và **model version** nếu hệ thống tự động tham gia.
+Inspect source label, inherited label, ML-suggested label, DLP results, and approval state. Store both **policy version** and **model version** if automation participated.
 
-### Bước 3 — Mô tả lý do đổi nhãn
+### Step 3 — Describe reason for label change
 
-Yêu cầu người đề nghị xác định **thực tế nào chứng minh nhãn đang sai hoặc ngữ cảnh đã thay đổi**, không chỉ “cần gửi gấp”. Có thể đính kèm tham chiếu tới bằng chứng trong kho có phân quyền.
+Require requesters to specify **what facts prove the label is wrong or context changed**, not just "need to send urgently." May attach references to evidence in an access-controlled store.
 
-### Bước 4 — Đánh giá tác động và nghĩa vụ
+### Step 4 — Assess impact and obligations
 
-Đánh giá C/I/A, khả năng suy ngược, quy mô, người nhận, vai trò các bên, ràng buộc pháp lý/hợp đồng và những trường còn tồn tại. Không suy nhãn từ tên folder hay độ dài dữ liệu.
+Evaluate C/I/A, inference risk, scale, recipients, party roles, legal/contractual constraints, and remaining fields. Never infer labels from folder names or data length.
 
-### Bước 5 — Chọn đúng loại quyết định
+### Step 5 — Select the right decision type
 
-Nếu cần chia sẻ dữ liệu đúng nhãn qua kênh được phép, hãy dùng workflow controlled sharing. Nếu là sửa nhãn, hạ nhãn hoặc phân loại lại vì phép biến đổi, phải có decision record thích hợp.
+If needing to share properly labeled data over an approved channel, use the controlled sharing workflow. For label fixes, downgrades, or reclassification due to transformation, an appropriate decision record is required.
 
-### Bước 6 — Phê duyệt
+### Step 6 — Approval
 
-Xác minh người có thẩm quyền, nguyên tắc bốn mắt nếu cần, phạm vi và ngày hiệu lực. Không cho phép một quyền admin kỹ thuật tự thay thế phê duyệt nghiệp vụ/pháp lý.
+Verify authorized approver, four-eyes rule if needed, scope, and effective date. Never allow a technical admin role to substitute for business/legal approval.
 
-### Bước 7 — Áp và kiểm chứng
+### Step 7 — Apply and verify
 
-Custodian cập nhật nhãn tại đúng đối tượng và kiểm tra **enforcement**: IAM, export, DLP, email, API, storage, cache, search, downstream. Nếu metadata đã thay mà quyền chưa đổi, trạng thái chưa hoàn tất.
+Custodians update labels on the exact object and check **enforcement**: IAM, exports, DLP, email, APIs, storage, caches, search, downstream. If metadata changed yet permissions did not, status is incomplete.
 
-### Bước 8 — Theo dõi và rà soát
+### Step 8 — Monitor and review
 
-Ghi điều kiện tái đánh giá khi schema, dữ liệu, mô hình, bên nhận, mục đích hoặc chính sách đổi. Với override tạm, dùng **expiry hoặc review deadline rõ ràng**; không biến temporary thành permanent do quên theo dõi.
+Record reassessment conditions when schema, data, models, recipients, purpose, or policy changes. For temporary overrides, use an **explicit expiry or review deadline**; do not let temporary turn permanent due to forgotten follow-up.
 
-## 9. Phân biệt ba trạng thái: requested, approved, effective
+## 9. Distinguishing three states: requested, approved, effective
 
-Một hệ thống workflow nên ghi tối thiểu:
+A workflow system should track at minimum:
 
 ~~~text
 REQUESTED:
-  Người dùng đã gửi yêu cầu, chưa đổi nhãn thực thi.
+  User submitted request; runtime label unchanged.
 
 APPROVED:
-  Người có thẩm quyền đồng ý trong scope xác định.
+  Authorized person agreed within defined scope.
 
 EFFECTIVE:
-  Hệ thống đã áp đúng quyết định, qua kiểm chứng triển khai.
+  System applied decision accurately, verified in deployment.
 
 EXPIRED/REVOKED/SUPERSEDED:
-  Quyết định không còn là nguồn điều khiển hiện hành.
+  Decision is no longer the current controlling source.
 ~~~
 
-Điểm quan trọng: **approved không đồng nghĩa effective**. Nếu một API không hỗ trợ sensitivity label hoặc file được export ra định dạng làm mất metadata, cần cơ chế bù hoặc dừng chia sẻ đến khi bảo vệ ở đích đáp ứng chính sách.
+Key point: **approved does not equal effective**. If an API does not support sensitivity labels or a file is exported to a metadata-stripping format, compensating controls are needed or sharing must halt until destination protection meets policy.
 
-### 9.1. Xử lý lỗi trạng thái
+### 9.1. Handling state errors
 
-Ví dụ nhãn đã được đổi trong data catalog nhưng một bản download cũ vẫn có quyền công khai. Không đánh dấu hoàn tất. Cần đối chiếu bản copy, quyền thực tế và xem xét yêu cầu thu hồi/khắc phục.
+For instance, a label changed in the data catalog yet an old download copy still has public access. Do not mark complete. Reconcile copies, effective permissions, and consider revocation/remediation requests.
 
-### 9.2. Tính nhất quán khi có yêu cầu cạnh tranh
+### 9.2. Consistency under competing requests
 
-Hai người cùng yêu cầu override một tài sản:
+Two users simultaneously request overrides on one asset:
 
-- Yêu cầu A muốn hạ Confidential → Internal.
-- Yêu cầu B phát hiện trường mới khiến cần nâng → Restricted.
+- Request A wants to downgrade Confidential → Internal.
+- Request B discovers new fields requiring upgrade → Restricted.
 
-Nếu A được duyệt trên phiên bản cũ, không được áp bừa lên bản hiện tại. Sử dụng **optimistic concurrency/version check**: quyết định chỉ có hiệu lực đối với asset version, source label version và policy version đã đánh giá. Khi nguồn đổi, yêu cầu cũ phải được rà soát.
+If A was approved on an older version, it must never be applied blindly to the current version. Use **optimistic concurrency/version checks**: decisions apply only to the assessed asset version, source label version, and policy version. When the source changes, prior requests must be reassessed.
 
-## 10. Điều kiện để downgrade hoặc declassification
+## 10. Conditions for downgrade or declassification
 
-Một yêu cầu hạ nhãn có thể hợp lệ khi:
+A downgrade request may be valid when:
 
-- Nhãn cũ được gắn sai do false positive và có bằng chứng đối chứng.
-- Dữ liệu nguồn đã được biến đổi tạo thành output thực sự ít nhạy cảm hơn.
-- Nội dung đã được công bố hợp lệ theo đúng phạm vi và không còn phần nhạy cảm cần hạn chế.
-- Một phần dữ liệu được tách khỏi tập chứa trường nhạy cảm, tạo asset mới và được đánh giá lại.
+- Old label was misapplied due to false positive with corroborating evidence.
+- Source data was transformed into a genuinely less sensitive output.
+- Content was validly published within exact scope and no restricted sensitive parts remain.
+- A subset of data was separated from sensitive fields, creating a new asset and undergoing reassessment.
 
-Quy trình phải chứng minh **điều gì thay đổi** và **vì sao hậu quả giảm**.
+The workflow must prove **what changed** and **why consequences decreased**.
 
-### 10.1. Masking trên UI chưa đủ
+### 10.1. UI masking is insufficient
 
-Giả sử:
+Suppose:
 
 ~~~text
 Database:
@@ -336,118 +336,118 @@ Network response:
   phone = 0901234567
 ~~~
 
-Không thể hạ nhãn **API response** dựa trên giao diện đã masking. Phải giảm dữ liệu ở đúng điểm chia sẻ, xác minh response, log và export. Sau khi tạo output thật sự được giới hạn trường, có thể xem xét nhãn riêng cho output đó.
+One cannot downgrade an **API response** based on a masked UI. Data must be reduced at the exact sharing point, verifying responses, logs, and exports. Once an output genuinely restricted by fields is produced, a separate label can be considered for that output.
 
-### 10.2. Tokenization và pseudonymization chưa tự làm dữ liệu vô danh
+### 10.2. Tokenization and pseudonymization do not auto-anonymize data
 
-Một mã token có thể giải ra giá trị gốc qua vault; mã người dùng có thể liên kết với CRM. Khi đánh giá downgrade phải xem ai có bảng ánh xạ, quyền truy xuất và dữ liệu bổ trợ. Tag nghĩa vụ về dữ liệu cá nhân có thể vẫn áp dụng.
+A token can resolve back to the original value via a vault; a user ID can link to CRM. Downgrade evaluations must inspect who holds mapping tables, retrieval rights, and auxiliary data. Personal data obligation tags may still apply.
 
-### 10.3. Aggregation cần kiểm tra suy ngược
+### 10.3. Aggregation requires inference checks
 
-Báo cáo theo ngày/khu vực có thể có nhóm chỉ một người. Người nhận có dữ liệu khác có thể suy ra người đó và thông tin giao dịch. Do vậy, GROUP BY hoặc loại bỏ cột tên **không tự chứng minh Public**. Cần đánh giá nhóm nhỏ, truy vấn lặp, quyền drill-down, khả năng kết hợp và người nhận.
+Reports by day/region may have single-person cells. Recipients holding external data can infer that individual and transaction info. Thus, GROUP BY or dropping name columns **does not prove Public**. Small groups, repeated queries, drill-down permissions, combinability, and recipients must be assessed.
 
-### 10.4. Redaction tài liệu phải loại dữ liệu thực
+### 10.4. Document redaction must remove real data
 
-Một lớp hình đen chồng lên nội dung PDF chưa chắc xóa text layer. Trước khi công bố bản “đã che”, cần xác minh dữ liệu không thể truy xuất từ nội dung, comment, metadata hoặc attachment của chính bản đó trong phạm vi kiểm tra hợp lý. Bản gốc giữ nguyên mức bảo vệ.
+A black shape overlaid on PDF content does not necessarily remove the text layer. Before releasing a "redacted" copy, verify data cannot be extracted from content, comments, metadata, or attachments of that exact copy within reasonable inspection scope. Originals retain full protection.
 
-## 11. Khi hệ thống ML classifier và người dùng bất đồng
+## 11. When ML classifier and users disagree
 
-Học máy có thể dự đoán nhãn dựa trên mẫu dữ liệu huấn luyện. Dự đoán này là **candidate**, không tự thay một nhãn được phê duyệt.
+Machine learning can predict labels from training samples. This prediction is a **candidate**, never automatically replacing an approved label.
 
-| Tình huống | Phản ứng đề xuất |
+| Situation | Recommended response |
 |---|---|
-| Model gợi ý Public, nguồn đã duyệt Confidential | Giữ nhãn nguồn, kiểm tra model và dữ liệu thực; không tự hạ |
-| Model gợi ý Restricted, owner nghĩ Internal | Xem detection evidence, false positive và rubric; review |
-| Attachment không đọc được, model gợi ý Internal | Đặt trạng thái partial/unknown; không xem toàn tài liệu đã an toàn |
-| Model bỏ sót file có token | Nâng bảo vệ tạm, xử lý nguồn và bổ sung test |
-| Người duyệt xác nhận nhãn ML sai | Ghi correction cùng lý do và nhãn gold theo quy trình |
-| Người dùng liên tục override mọi cảnh báo | Kiểm tra lạm dụng quyền và chất lượng cảnh báo, không dùng trực tiếp làm training truth |
+| Model suggests Public, source approved Confidential | Keep source label, inspect model and real data; do not auto-downgrade |
+| Model suggests Restricted, owner thinks Internal | Inspect detection evidence, false positives, and rubric; review |
+| Unreadable attachment, model suggests Internal | Mark partial/unknown; do not treat entire document as safe |
+| Model misses file with token | Raise temporary protection, remediate source, and add test |
+| Reviewer confirms ML label is wrong | Log correction with rationale and gold label per workflow |
+| User repeatedly overrides all alerts | Audit privilege abuse and alert quality; do not feed directly as training truth |
 
-### 11.1. Feedback loop không được biến thành data poisoning
+### 11.1. Feedback loops must not become data poisoning
 
-Nếu mọi override của người dùng cuối được tự động đưa vào training set, một nhóm có thể cố tình gắn Public cho dữ liệu nhạy cảm để model học sai. Chỉ dùng **feedback đã được adjudicate** với người có thẩm quyền, taxonomy version, phạm vi và nguồn đáng tin để retrain.
+If every end-user override is automatically fed into the training set, a group could deliberately mark sensitive data Public to corrupt the model. Use only **adjudicated feedback** with authorized reviewers, taxonomy version, scope, and trusted sources for retraining.
 
-### 11.2. Không đo thành công bằng số override giảm về 0
+### 11.2. Do not measure success by driving overrides to zero
 
-Một classifier có ít override chưa chắc tốt: người dùng có thể ngại báo sai hoặc không có quyền sửa. Một hệ thống có nhiều override có thể do model yếu, taxonomy mơ hồ, nguồn dữ liệu đổi hoặc chính sách chặn quá rộng. Cần phân tích **lý do và hậu quả**, không chỉ đếm.
+A classifier with few overrides is not necessarily good: users might hesitate to report errors or lack edit rights. Many overrides may reflect a weak model, ambiguous taxonomy, shifting data sources, or overly broad blocking policies. Analyze **reasons and consequences**, not just counts.
 
-### 11.3. Confidence không thay phê duyệt
+### 11.3. Confidence does not replace approval
 
-Score 0,99 của model không nhất thiết là xác suất đúng 99%, nhất là khi chưa calibration hoặc dữ liệu mới khác phân bố train. Override vẫn cần bằng chứng và tiêu chí theo hậu quả, đặc biệt trước khi hạ nhãn/công bố.
+A model score of 0.99 is not necessarily 99% probability of correctness, especially without calibration or when new data shifts from training distribution. Overrides still require evidence and consequence-based criteria, especially before downgrading/publishing.
 
-## 12. Override và label inheritance
+## 12. Overrides and label inheritance
 
-Một tài sản có thể có nhiều bản sao và dẫn xuất. Khi nhãn thay đổi, cần xem quan hệ nguồn–đích:
+An asset can have many copies and derivatives. When labels change, examine source–destination relationships:
 
 ~~~mermaid
 flowchart LR
-    A["orders.delivery_contact\nNhãn nguồn"] -->|Copy| B["Raw export\nNhãn kế thừa"]
-    A -->|Join| C["Analytics joined\nImpact có thể tăng"]
-    A -->|Mask / select| D["Delivery API view\nNhãn output riêng"]
-    A -->|Backup| E["Snapshot\nNhãn theo nội dung và quy mô"]
-    C -->|Aggregate + review| F["Summary report\nCó thể reclassify"]
-    D -->|Transfer| G["Delivery partner\nKiểm soát theo hợp đồng"]
-    B -->|Email| H["Attachment / mailbox\nCopy và nhãn"]
+    A["orders.delivery_contact\nSource label"] -->|Copy| B["Raw export\nInherited label"]
+    A -->|Join| C["Analytics joined\nImpact may increase"]
+    A -->|Mask / select| D["Delivery API view\nSeparate output label"]
+    A -->|Backup| E["Snapshot\nLabel by content and scale"]
+    C -->|Aggregate + review| F["Summary report\nMay reclassify"]
+    D -->|Transfer| G["Delivery partner\nContractual controls"]
+    B -->|Email| H["Attachment / mailbox\nCopy and label"]
 ~~~
 
-### 12.1. Nếu nâng nhãn nguồn
+### 12.1. If upgrading a source label
 
-Một bảng trước đây Internal được xác định có nhiều dữ liệu cá nhân nên nâng lên Confidential. Cần:
+A previously Internal table is found to hold substantial personal data and upgraded to Confidential. Required steps:
 
-1. Xác định các bản sao nguyên nội dung.
-2. Tìm pipeline và output phụ thuộc theo data lineage.
-3. Kiểm tra quyền ở mỗi đích và chặn chia sẻ không phù hợp khi cần.
-4. Cập nhật metadata/nhãn/quyền cho bản sao thực sự chứa dữ liệu liên quan.
-5. Rà soát các báo cáo dẫn xuất đã được hạ nhãn trước đó, không tự áp máy móc nếu nội dung đã giảm thực sự.
-6. Ghi kết quả, điểm không thể xác minh và ngoại lệ cần xử lý.
+1. Identify exact-content copies.
+2. Locate dependent pipelines and outputs via data lineage.
+3. Inspect permissions at each destination and block unsuitable sharing when needed.
+4. Update metadata/labels/permissions for copies genuinely containing relevant data.
+5. Revisit previously downgraded derived reports; do not mechanically escalate if content was genuinely reduced.
+6. Record outcomes, unverifiable points, and open exceptions.
 
-### 12.2. Nếu hạ nhãn một output
+### 12.2. If downgrading an output
 
-Một bản báo cáo được kiểm tra và duyệt Internal không có nghĩa raw staging, snapshot, log hoặc database nguồn cùng được hạ. Cần record riêng cho **output asset** và giữ nguyên nhãn nguồn.
+An inspected report approved Internal does not mean raw staging, snapshots, logs, or source databases are downgraded alongside it. Maintain a separate record for the **output asset** and leave source labels unchanged.
 
-### 12.3. Nếu phát hiện phân loại cũ đã sai
+### 12.3. If historical classification is found wrong
 
-Với lịch sử nhãn Public nhưng thực tế file Confidential, cần xác định các bản xuất/điểm chia sẻ đã hoạt động trong thời gian sai nhãn. Việc sửa hiện tại không làm các hành động cũ biến mất; có thể cần đánh giá sự cố.
+With a history of Public on what is actually a Confidential file, identify exports/sharing endpoints active during the mislabeled window. Fixing it now does not undo past actions; incident assessment may be required.
 
-## 13. Metadata và bằng chứng cho một yêu cầu override
+## 13. Metadata and evidence for an override request
 
-Một decision record nên có các trường sau:
+A decision record should include:
 
-| Trường | Vì sao cần |
+| Field | Why needed |
 |---|---|
-| **request_id / asset_id** | Xác định yêu cầu và tài sản chính xác |
-| **asset_version / scope** | Tránh áp quyết định cho dữ liệu khác phiên bản |
-| **current_label / requested_label** | Ghi rõ chuyển đổi |
-| **change_type** | Upgrade, correction, downgrade, reclassification hay ngoại lệ chia sẻ |
-| **original_source / inheritance** | Biết nguồn nhãn và các bản sao có thể bị ảnh hưởng |
-| **purpose / intended_recipient** | Xác định bối cảnh, không hợp thức hóa mục đích khác |
-| **C/I/A assessment** | Hậu quả từng chiều và lý do |
-| **obligation tags** | Luật/hợp đồng và điều kiện còn áp dụng |
-| **justification / evidence_refs** | Lý do và chứng cứ không chứa dữ liệu thật không cần thiết |
-| **requester / approver** | Thẩm quyền và tách trách nhiệm |
-| **approval_state / effective_state** | Tránh ghi nhầm duyệt là đã triển khai |
-| **validity / review_trigger** | Hết hiệu lực hoặc đánh giá lại khi thay đổi |
-| **policy/model versions** | Có thể kiểm chứng vì sao nhãn cũ được tạo |
-| **downstream impact** | Bản sao, quyền, log, API, email, backup, test |
-| **audit_events** | Ghi lịch sử thay đổi, không ghi đè bản cũ |
+| **request_id / asset_id** | Identify request and asset precisely |
+| **asset_version / scope** | Prevent applying decisions to other versions |
+| **current_label / requested_label** | Record transition explicitly |
+| **change_type** | Upgrade, correction, downgrade, reclassification, or sharing exception |
+| **original_source / inheritance** | Know label origin and potentially impacted copies |
+| **purpose / intended_recipient** | Define context; do not legitimize other purposes |
+| **C/I/A assessment** | Per-dimension consequences and rationale |
+| **obligation tags** | Remaining applicable laws/contracts and conditions |
+| **justification / evidence_refs** | Rationale and evidence free of unnecessary real data |
+| **requester / approver** | Authority and separation of duties |
+| **approval_state / effective_state** | Avoid confusing approved with deployed |
+| **validity / review_trigger** | Expiration or reassessment upon change |
+| **policy/model versions** | Verify why the old label was produced |
+| **downstream impact** | Copies, permissions, logs, APIs, emails, backups, test |
+| **audit_events** | Record change history without overwriting old entries |
 
-### 13.1. Tách record với nội dung nhạy cảm
+### 13.1. Separate records from sensitive content
 
-Không đính nguyên email khách, số thẻ, secret hoặc hồ sơ sức khỏe vào ticket override chỉ để chứng minh “nó nhạy cảm”. Nên tham chiếu đến tài sản gốc qua kho có phân quyền; chứng cứ có thể là schema, thống kê số lượng, loại trường và kết quả kiểm tra.
+Never attach real customer emails, card numbers, secrets, or health records to override tickets just to prove "it's sensitive." Reference source assets in access-controlled stores; evidence can be schemas, counts, field types, and test results.
 
-### 13.2. Lý do phải được cấu trúc và giải thích
+### 13.2. Rationale must be structured and explanatory
 
-Chỉ ghi “business need” hoặc “false positive” là chưa đủ. Ví dụ tốt hơn:
+Writing just "business need" or "false positive" is insufficient. Better example:
 
 - **reason_code:** REDACTED_OUTPUT_VERIFIED.
-- **change_scope:** bản PDF đã redaction, không phải DOCX nguồn.
-- **evidence_ref:** hồ sơ kiểm tra trích xuất và nội dung metadata.
-- **approved_purpose:** gửi thông báo công khai đã duyệt.
-- **remaining_conditions:** vẫn bảo vệ tính toàn vẹn, quyền sửa và bản gốc.
+- **change_scope:** redacted PDF copy, not source DOCX.
+- **evidence_ref:** extraction and metadata verification record.
+- **approved_purpose:** send approved public announcement.
+- **remaining_conditions:** maintain integrity protection, edit permissions, and original file protection.
 
-## 14. YAML minh họa hồ sơ manual override
+## 14. Illustrative YAML of a manual override record
 
-Mẫu dưới đây là **record quản trị do ví dụ giả định**, không phải file YAML của bài học và không tự tạo quyết định có hiệu lực.
+The template below is a **hypothetical governance record**, not a lesson YAML file, and does not itself create an effective decision.
 
 ~~~yaml
 override_request_id: OVR-DOC-2026-0041
@@ -522,13 +522,13 @@ validity:
     - regulatory_or_policy_change
 ~~~
 
-Trong ví dụ, trường **status: pending_review** và **effective: false** thể hiện rõ yêu cầu chưa được phê duyệt. Không tự chuyển approved chỉ vì YAML có sẵn trường approvers. Trạng thái của hồ sơ này khác với field status của file metadata bài học.
+In the example, **status: pending_review** and **effective: false** clearly show the request is unapproved. Never auto-transition to approved merely because an approvers field exists in YAML. This record's status is distinct from lesson metadata status fields.
 
-### 14.1. Khi nào mẫu trên không còn phù hợp?
+### 14.1. When is the template above no longer valid?
 
-Nếu bản PDF thay trang, báo cáo thêm bộ lọc drill-down hoặc trích xuất lại từ nguồn với schema mới, quyết định “chỉ cho v3” phải bị đánh giá lại. Một override cho một phiên bản không tự có hiệu lực với mọi phiên bản tương lai.
+If the PDF adds pages, the report adds drill-down filters, or it is re-extracted from a new source schema, the "v3 only" decision must be reassessed. An override for one version does not automatically apply to future versions.
 
-## 15. Pseudocode thực thi override an toàn
+## 15. Pseudocode for safe override execution
 
 ~~~text
 function requestLabelOverride(actor, asset, proposedLabel, rationale):
@@ -591,113 +591,113 @@ function applyApprovedOverride(custodian, decisionId):
     return "EFFECTIVE"
 ~~~
 
-Đây là pseudocode học thuật, không phải mã production. Hệ thống thật còn phải xử lý race condition, retry, idempotency, đồng bộ nhiều kho, lỗi API và không thể hoàn tác một số hành động chia sẻ. **Rollback metadata không thu hồi được dữ liệu đã rời khỏi quyền quản trị**, vì thế cần đánh giá các bản sao và người nhận khi có sự cố.
+This is educational pseudocode, not production code. Real systems must handle race conditions, retries, idempotency, multi-store sync, API failures, and irreversible sharing actions. **Metadata rollback cannot recall data that has already left governance control**, so copies and recipients must be assessed during incidents.
 
-### 15.1. Không cho phép “self-approval” qua API
+### 15.1. Disallow "self-approval" via API
 
-Ngay cả khi giao diện có nút duyệt hai bước, backend phải thực thi kiểm tra thẩm quyền. Không tin vào tham số requester_id hoặc is_admin do client tự gửi. Danh tính phải được xác thực và quyết định ghi vào audit có thể kiểm tra.
+Even with a two-step UI approval button, the backend must enforce authority checks. Never trust client-sent `requester_id` or `is_admin` parameters. Identity must be authenticated and decisions recorded in auditable logs.
 
-### 15.2. Kiểm tra bất biến của quyết định
+### 15.2. Verify decision immutability
 
-Một decision record đã duyệt cần lưu lịch sử có thể truy vết: không ghi đè nhãn cũ và lý do để chỉ còn giá trị mới. Có thể dùng append-only audit hoặc cơ chế lưu phiên bản được bảo vệ, tùy hạ tầng và yêu cầu tổ chức.
+An approved decision record must preserve traceable history: do not overwrite old labels and rationales so only new values remain. Use append-only audits or protected versioning mechanisms depending on infrastructure and organizational needs.
 
-## 16. Override trong email và tệp đính kèm
+## 16. Overrides in emails and attachments
 
-Email có subject, body, quoted history, file đính kèm, link và metadata người nhận. Một người muốn hạ nhãn của email phải kiểm tra **toàn bộ phần có thể đến người nhận**.
+Emails have subjects, bodies, quoted history, attachments, links, and recipient metadata. Someone wishing to downgrade an email must inspect **everything capable of reaching recipients**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Subject:               INTERNAL
 Body:                  INTERNAL
 Quoted history:        CONFIDENTIAL
 Attached spreadsheet:  RESTRICTED
-Whole message:         RESTRICTED (theo quy tắc bảo thủ)
+Whole message:         RESTRICTED (per conservative rule)
 ~~~
 
-Không thể hạ cả email xuống Internal chỉ vì body mới được viết không có nội dung nhạy cảm. Có thể soạn một email mới, bỏ quoted history, thay attachment bằng bản đã giảm trường và kiểm tra link. Sau đó **đánh giá output mới** với nhãn riêng, không đổi nhãn thread gốc.
+One cannot downgrade the entire email to Internal just because the newly written body holds no sensitive content. One can compose a new email, strip quoted history, replace the attachment with a field-reduced copy, and verify links. Then **assess the new output** under its own label without changing the original thread's label.
 
-### 16.1. Link cũng có thể truyền quyền truy cập
+### 16.1. Links can also transmit access rights
 
-Thay file Confidential bằng link “anyone with link” không tự giảm rủi ro. Hệ thống phải kiểm tra scope, người có quyền truy cập, thời hạn, download, log và khả năng chia sẻ tiếp. Một URL chứa token có quyền truy cập có thể là thông tin nhạy cảm.
+Replacing a Confidential file with an "anyone with link" URL does not reduce risk. Systems must verify scope, who has access, expiration, downloads, logs, and forwarding capability. A URL containing an access-granting token can itself be sensitive information.
 
-### 16.2. Override DLP không đồng nghĩa downgrade
+### 16.2. DLP override is not synonymous with downgrade
 
-Một cảnh báo DLP có thể bị false positive do chuỗi giả lập giống số định danh. Nếu người có thẩm quyền xác minh đúng là dữ liệu synthetic và cho phép gửi, quyết định có thể là **override cảnh báo cụ thể** hoặc sửa nhãn đầu ra. Không tự hạ toàn bộ loại dữ liệu nguồn hoặc vô hiệu hóa pattern cho mọi email.
+A DLP alert may false-positive on synthetic strings resembling ID numbers. If an authorized person verifies it is synthetic data and permits sending, the decision may be an **override of that specific alert** or fixing the output label. Do not globally downgrade the source data type or disable the pattern for all emails.
 
-## 17. Override trong database, API và ETL
+## 17. Overrides in databases, APIs, and ETL
 
-### 17.1. Database và data catalog
+### 17.1. Databases and data catalogs
 
-Data catalog có thể lưu field-level label, trong khi database chỉ áp RBAC ở cấp bảng. Nếu một trường được downgrade nhưng dữ liệu còn lại trong bảng vẫn Confidential, không được mở quyền đọc toàn bảng. Cần view, column security hoặc cơ chế phân tách phù hợp.
+A data catalog may store field-level labels while the database enforces RBAC only at table level. If one field is downgraded while remaining table data is still Confidential, read permissions on the whole table must not be opened. Views, column security, or separation mechanisms are required.
 
-### 17.2. API response
+### 17.2. API responses
 
-Một endpoint có thể có dữ liệu khác nhau tùy người dùng. Không hạ nhãn endpoint như một khối nếu có role nhận payload chứa thông tin nhạy cảm. Tạo response profile và quyết định theo **field allowlist, row scope, role, purpose**.
+An endpoint may return different data depending on the user. Do not downgrade an endpoint as a single block if any role receives payloads containing sensitive info. Build response profiles and decide per **field allowlist, row scope, role, and purpose**.
 
-### 17.3. ETL và báo cáo
+### 17.3. ETL and reporting
 
-Pipeline kết hợp hai nguồn có thể tạo tập mới nhạy cảm hơn nguồn riêng vì linkability. Việc owner đã duyệt một báo cáo tổng hợp không có nghĩa mọi bảng staging và raw output trong pipeline được hạ. Cần lưu transform version và quyết định riêng cho từng asset.
+A pipeline joining two sources can produce a new dataset more sensitive than either input due to linkability. An owner approving one aggregate report does not mean all staging tables and raw outputs in the pipeline are downgraded. Store transform versions and separate decisions per asset.
 
-### 17.4. Message broker
+### 17.4. Message brokers
 
-Event có thể có schema mới thêm trường dữ liệu cá nhân. Nếu chỉ nhãn cũ được kế thừa, consumer có thể nhận dữ liệu không tương xứng với quyền. Khi schema thay đổi, cần kiểm tra lại nhãn, consumer scope, retention và dead-letter queue.
+Events may gain a new schema adding personal data fields. If only the old label is inherited, consumers may receive data disproportionate to their permissions. When schemas change, re-check labels, consumer scope, retention, and dead-letter queues.
 
-### 17.5. Đối tác ngoài
+### 17.5. External partners
 
-Bên nhận dùng thang nhãn khác có thể cần mapping và thỏa thuận kiểm soát tương ứng. Không tự đổi Restricted thành Internal vì hệ thống đối tác chỉ hỗ trợ mức Internal. Nếu không có cách thực thi phù hợp, phải dùng kênh khác hoặc dừng chia sẻ theo policy.
+Recipients using different label scales may require mappings and corresponding control agreements. Never turn Restricted into Internal because a partner system supports only up to Internal. If suitable enforcement cannot be achieved, use another channel or halt sharing per policy.
 
-## 18. Kết nối override với minimization và masking
+## 18. Connecting overrides to minimization and masking
 
-Trong nhiều trường hợp, người dùng yêu cầu downgrade vì tài sản khó chia sẻ. Giải pháp đúng có thể là **tối thiểu hóa hoặc masking**, không phải sửa nhãn gốc.
+In many cases, users request a downgrade because an asset is hard to share. The right solution may be **minimization or masking**, not editing the source label.
 
-| Nhu cầu | Cách làm phù hợp | Có cần hạ nhãn nguồn? |
+| Need | Appropriate approach | Must source label downgrade? |
 |---|---|---|
-| Đối tác chỉ cần địa chỉ của đơn được giao | API theo bản ghi/trường, đúng mục đích | Không |
-| Báo cáo chỉ cần tổng số giao dịch | Tạo output aggregate, kiểm tra suy ngược | Không; có thể review nhãn output |
-| Nhân viên chỉ cần 4 số cuối điện thoại | Server-side masking theo role | Không |
-| QA cần tái hiện lỗi | Synthetic data hoặc bản biến đổi đã duyệt | Không |
-| Công bố báo cáo khách hàng | Redaction thật, kiểm tra và phê duyệt công bố | Không; tạo bản phát hành riêng |
-| Email chứa token bị DLP chặn | Không gửi token qua email, dùng secret manager | Không |
-| Dữ liệu chứa nhãn sai do classifier | Review và correction có bằng chứng | Chỉ sửa đúng asset bị sai |
+| Partner needs only address of assigned orders | Record/field-scoped API matching exact purpose | No |
+| Report needs only total transactions | Create aggregate output; check inference | No; may review output label |
+| Staff need only last 4 phone digits | Server-side masking by role | No |
+| QA needs to reproduce a bug | Synthetic data or approved transformed copy | No |
+| Publish customer report | Genuine redaction, verification, and publication approval | No; create separate release copy |
+| Email with token blocked by DLP | Do not email tokens; use secret manager | No |
+| Data mislabeled by classifier | Evidence-backed review and correction | Fix only the mislabeled asset |
 
-**Chuyển dữ liệu sang dạng ít thông tin hơn là một hành động thiết kế**. Nếu output đã được giảm và có quyết định hạ nhãn hợp lệ, nhãn mới chỉ áp cho output đó, không được lan ngược về nguồn.
+**Transforming data into a lower-information form is a design action.** If output is reduced and receives a valid downgrade decision, the new label applies only to that output and must never propagate backward to the source.
 
-### 18.1. Nhãn thấp không tự mở rộng purpose
+### 18.1. Low labels do not auto-expand purpose
 
-Một báo cáo Internal vẫn chỉ được dùng cho các mục đích đã được phê duyệt. Classification không thay thế hợp đồng hoặc điều kiện hợp pháp của việc dùng dữ liệu cho quảng cáo, phân tích, mô hình AI hoặc chia sẻ tiếp.
+An Internal report may still be used only for approved purposes. Classification never replaces contracts or lawful conditions for using data in advertising, analytics, AI models, or onward sharing.
 
-## 19. Override và retention, xóa dữ liệu
+## 19. Overrides and retention, data deletion
 
-Classification xác định **cách bảo vệ**; retention xác định **giữ vì sao, bao lâu, mốc bắt đầu và xử lý khi hết hạn**.
+Classification determines **how to protect**; retention determines **why to keep, for how long, start trigger, and end-of-life handling**.
 
-Ví dụ một bản ghi có C cao vì chứa địa chỉ giao hàng và một số trường cần giữ theo nghĩa vụ chứng từ. Hạ nhãn của báo cáo đã bỏ địa chỉ **không** quyết định rằng database gốc được xóa sớm hay giữ lâu. Việc giữ/xóa phải dựa trên mục đích và căn cứ riêng.
+For example, a record has high C because it holds a delivery address and certain fields required under documentary obligations. Downgrading a report stripped of addresses **does not** dictate whether the source database is deleted earlier or kept longer. Keeping/deleting must rest on separate purpose and grounds.
 
-### 19.1. Không dùng override để kéo dài hạn giữ
+### 19.1. Do not use overrides to extend retention
 
-Nếu một tài sản được chuyển từ Confidential xuống Internal, retention không tự chuyển sang “giữ vô thời hạn”. Các trường hợp sau cần xét độc lập:
+If an asset shifts from Confidential to Internal, retention does not become "keep forever." Evaluate independently:
 
-- Mục đích cũ đã kết thúc chưa?
-- Nghĩa vụ bảo tồn nào vẫn còn hiệu lực?
-- Trigger retention thuộc bản gốc hay bản xuất?
-- Dữ liệu còn tại cache, search, log, file export hoặc bên nhận không?
-- Có yêu cầu xóa hợp lệ hoặc hold đang mở không?
+- Has the old purpose ended?
+- Are any preservation obligations still active?
+- Does the retention trigger belong to the original or the export?
+- Does data persist in caches, search, logs, export files, or recipients?
+- Is there an active valid deletion request or legal hold?
 
-### 19.2. Không bỏ legal hold bằng nhãn thấp
+### 19.2. Do not bypass legal holds via low labels
 
-Một hồ sơ cần giữ trong phạm vi một yêu cầu bảo tồn được phê duyệt không tự hết nghĩa vụ vì đổi nhãn. Việc giải tỏa hold cần thẩm quyền và hồ sơ riêng; nhãn không thay thế quy trình đó.
+A record held under an approved preservation requirement does not lose that obligation upon relabeling. Releasing a hold requires separate authority and records; labels do not replace that workflow.
 
-### 19.3. Khi nhãn được sửa vì có dữ liệu nhạy cảm bị bỏ sót
+### 19.3. When labels are fixed due to missed sensitive data
 
-Nếu sau review phát hiện log hoặc test đã lưu dữ liệu Confidential nhưng gắn nhãn Internal, cần rà soát retention, quyền, bản sao và việc sử dụng trước đó. Chỉ đổi label không xóa được thông tin đã xuất sai hoặc quá hạn.
+If review reveals logs or test held Confidential data mislabeled Internal, review retention, permissions, copies, and prior usage. Merely changing the label does not delete improperly exported or expired information.
 
-## 20. Log, backup, test và các bản sao không thể quên
+## 20. Logs, backups, test, and unforgotten copies
 
-### 20.1. Log và audit
+### 20.1. Logs and audits
 
-Audit của override cần đủ để biết **ai quyết định gì, khi nào và dựa trên bằng chứng nào**, nhưng không nên chép nguyên nội dung nhạy cảm vào log.
+Override audits must suffice to show **who decided what, when, and on what evidence**, without copying raw sensitive content into logs.
 
-Ví dụ event:
+Event example:
 
 ~~~text
 event_id=OVR-EVT-481
@@ -712,268 +712,268 @@ state=APPROVED_NOT_YET_EFFECTIVE
 evidence_ref=CONTROLLED-REVIEW-REF
 ~~~
 
-Không ghi số thẻ, token, dữ liệu khách hàng hoặc tài liệu đầy đủ vào audit. Bản thân asset_ref hoặc tên dự án đôi khi có thể tiết lộ thông tin, nên audit cũng phải được phân loại và có quyền/retention phù hợp.
+Do not record card numbers, tokens, customer data, or full documents in audits. `asset_ref` or project names can themselves occasionally reveal info, so audits also require classification and proper permissions/retention.
 
-### 20.2. Backup và snapshot
+### 20.2. Backups and snapshots
 
-Backup chứa bản copy dữ liệu nhạy cảm vẫn cần bảo vệ theo nội dung/quy mô, kể cả khi một output riêng đã downgrade. Khi restore snapshot cũ, hệ thống có thể phục hồi nhãn hoặc chính sách trước đó; cần kiểm tra **label version, access rules, deletion state và retention state hiện hành** trước khi đưa dữ liệu vào sử dụng.
+Backups holding sensitive data copies still require protection commensurate with content/scale, even if a separate output was downgraded. When restoring old snapshots, systems may resurrect prior labels or policies; inspect **current label versions, access rules, deletion state, and retention state** before putting data into service.
 
-### 20.3. Môi trường test
+### 20.3. Test environments
 
-Copy production sang test không làm dữ liệu tự thành Internal. Nếu nhóm muốn override nhãn ở test để tiện phát triển, nên kiểm tra liệu có thể thay bằng synthetic data hoặc biến đổi giảm dữ liệu có kiểm chứng hay không. Nếu vẫn dùng dữ liệu thật, quyền và kiểm soát phải phù hợp.
+Copying production to test does not turn data Internal. If a team wants to override labels in test for dev convenience, check whether synthetic data or verified data-reducing transformations can substitute. If real data remains necessary, permissions and controls must match.
 
-### 20.4. File export và thiết bị
+### 20.4. Export files and devices
 
-Một người có thể tải file trước khi nhãn được nâng. Sau khi quyết định mới có hiệu lực, các file cũ ở thiết bị, email, folder chung hoặc SaaS có thể chưa được cập nhật. Cần lineage, chính sách kiểm tra/thu hồi nơi có quyền và xác nhận các khoảng trống không kiểm soát được.
+Someone may download a file before its label is upgraded. After the new decision takes effect, old files on devices, emails, shared folders, or SaaS may remain stale. Lineage, inspection/revocation policies where authorized, and explicit recognition of uncontrollable gaps are needed.
 
-## 21. Rollback, revocation và xử lý sai sót
+## 21. Rollback, revocation, and handling errors
 
-Không phải override nào cũng đúng ngay lần đầu. Cần chuẩn bị cách dừng hoặc đảo quyết định trong phạm vi kỹ thuật cho phép.
+Not every override is right on the first try. Prepare ways to halt or reverse decisions within technical feasibility.
 
-### 21.1. Khi phát hiện hạ nhãn sai
+### 21.1. When an erroneous downgrade is discovered
 
-1. **Chặn tiếp tục mở rộng chia sẻ** theo quy trình sự cố.
-2. **Nâng bảo vệ tạm** cho tài sản và bản sao được xác định.
-3. **Xác định thời điểm** nhãn thấp bắt đầu có hiệu lực.
-4. **Truy xuất audit** những action export, download, email, API hoặc sharing đã diễn ra.
-5. **Khoanh vùng người nhận và bản sao** đã tiếp cận dữ liệu.
-6. **Khôi phục nhãn/quyền đúng** và kiểm tra enforcement.
-7. **Đánh giá nghĩa vụ thông báo hoặc biện pháp khắc phục** với đầu mối Security/Privacy/Legal có thẩm quyền.
-8. **Sửa lỗi gốc**: rubric thiếu, classifier sai, người duyệt thiếu thông tin, bug chuyển nhãn hoặc thao tác nhầm.
-9. **Ghi bằng chứng và kiểm thử regression**.
+1. **Halt further sharing expansion** per incident workflow.
+2. **Temporarily raise protection** for identified assets and copies.
+3. **Determine when** the low label took effect.
+4. **Query audits** for export, download, email, API, or sharing actions that occurred.
+5. **Scope recipients and copies** that accessed the data.
+6. **Restore right labels/permissions** and verify enforcement.
+7. **Assess notification duties or remediation** with authorized Security/Privacy/Legal leads.
+8. **Fix root cause:** missing rubric, faulty classifier, uninformed approver, label-sync bug, or human error.
+9. **Record evidence and run regression tests.**
 
-**Rollback nhãn không kéo dữ liệu đã phát tán quay lại.** Cần nêu rõ phần đã kiểm chứng, phần phụ thuộc bên ngoài và công việc còn mở.
+**Label rollback does not pull already-distributed data back.** Clearly state what is verified, what depends on external parties, and remaining open tasks.
 
-### 21.2. Khi upgrade gây chặn công việc hợp lệ
+### 21.2. When an upgrade blocks legitimate work
 
-Có thể giải quyết bằng phạm vi dữ liệu tối thiểu, view riêng, role-specific access hoặc workflow controlled sharing, không hạ bừa nhãn gốc. Nếu nhãn upgrade thực sự sai, mở review correction và cung cấp bằng chứng.
+Resolve via minimal data scope, dedicated views, role-specific access, or controlled sharing workflows—never arbitrarily downgrade the source label. If the upgrade was genuinely wrong, open a correction review and provide evidence.
 
-### 21.3. Revocation của quyết định
+### 21.3. Decision revocation
 
-Quyết định có thể bị thu hồi khi hết thời hạn, phát hiện thông tin mới hoặc thay đổi pháp lý/policy. Lịch sử phải được giữ theo chế độ lưu hồ sơ thích hợp; không xóa dấu vết quyết định cũ chỉ vì nó không còn hiệu lực.
+Decisions may be revoked upon expiration, new discoveries, or legal/policy changes. History must be retained under appropriate record-keeping rules; never erase past decision trails merely because they are no longer effective.
 
-## 22. Monitoring và chất lượng quản trị override
+## 22. Monitoring and override governance quality
 
-Một chương trình manual classification có thể đánh giá bằng các chỉ số:
+A manual classification program can be evaluated via metrics:
 
-| Chỉ số | Câu hỏi mà chỉ số giúp trả lời |
+| Metric | Question the metric helps answer |
 |---|---|
-| Override requests theo loại | Người dùng chủ yếu sửa false positive, downgrade hay upgrade? |
-| Tỷ lệ approved/rejected theo lý do | Rubric hoặc workflow có quá mơ hồ không? |
-| Thời gian review theo hậu quả | Yêu cầu mức cao có được ưu tiên đúng không? |
-| Tỷ lệ yêu cầu thiếu evidence | Người dùng có được hướng dẫn tạo request đủ thông tin không? |
-| Tỷ lệ self-approval bị chặn | SoD có được thực thi tại backend không? |
-| Tỷ lệ effective sau approved | Catalog và hệ thống đích có đồng bộ nhãn/quyền không? |
-| Số bản sao/downstream chưa cập nhật | Có điểm mù trong lineage/propagation không? |
-| Override hết hạn nhưng còn effective | Temporary label có bị bỏ quên không? |
-| Tỷ lệ rollback hoặc override bị đảo | Chất lượng quyết định có cần cải thiện không? |
-| Số lần downgrade trước sự cố | Hạ nhãn có tạo đường rò dữ liệu không? |
-| Tỷ lệ conflicts với ML/DLP | Cần cải thiện classifier, mẫu dữ liệu hay rule? |
-| Bất đồng giữa các reviewer | Có cần hiệu chỉnh rubric và đào tạo không? |
+| Override requests by type | Are users mainly fixing false positives, downgrading, or upgrading? |
+| Approved/rejected rate by reason | Are rubrics or workflows too ambiguous? |
+| Review time by consequence | Are high-tier requests prioritized properly? |
+| Rate of requests missing evidence | Are users guided to submit complete requests? |
+| Self-approval block rate | Is SoD enforced at the backend? |
+| Effective rate after approval | Are catalog and destination systems syncing labels/permissions? |
+| Un-updated downstream copies/systems | Are there blind spots in lineage/propagation? |
+| Expired overrides still effective | Are temporary labels being forgotten? |
+| Rollback or reversed override rate | Does decision quality need improvement? |
+| Downgrades preceding incidents | Are downgrades creating data-leak paths? |
+| Conflict rate with ML/DLP | Should classifiers, data samples, or rules be improved? |
+| Disagreements among reviewers | Are rubric calibration and training needed? |
 
-### 22.1. Cảnh báo hành vi đáng ngờ
+### 22.1. Alerting on suspicious behavior
 
-Một nhóm liên tục hạ Confidential → Public ngay trước khi export ra ngoài là tín hiệu cần kiểm tra; một tài khoản duyệt nhiều yêu cầu ngoài giờ hoặc hạ nhãn mà không có bằng chứng cũng vậy. Không kết luận hành vi xấu chỉ từ số lượng, nhưng cần audit và review.
+A team repeatedly downgrading Confidential → Public right before external export is a signal to inspect; so is an account approving many after-hours requests or downgrading without evidence. Do not conclude malicious intent from counts alone, yet audit and review are warranted.
 
-### 22.2. Không lấy số lượng override ít làm KPI duy nhất
+### 22.2. Do not use low override counts as the sole KPI
 
-Nếu yêu cầu khó gửi hoặc người dùng sợ bị từ chối, số override thấp có thể chỉ thể hiện **không ai báo sai nhãn**. Quan trọng hơn là tỷ lệ lỗi được phát hiện và xử lý đúng, độ tin cậy nhãn, khả năng thực thi ở đích và hậu quả được phòng ngừa.
+If requests are hard to submit or users fear rejection, low override counts may merely mean **no one reports mislabels**. More important are error detection and proper remediation rates, label trustworthiness, destination enforcement, and prevented consequences.
 
-## 23. Bộ kiểm thử cho label override workflow
+## 23. Test suite for label override workflows
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected outcome |
 |---|---|
-| Người không có quyền gửi yêu cầu | Có thể báo nghi vấn nếu policy cho phép, nhưng không trực tiếp sửa nhãn |
-| Người đề nghị tự duyệt downgrade tác động cao | Từ chối self-approval |
-| Approver có quyền nhưng thiếu bằng chứng | Để NEEDS_MORE_EVIDENCE |
-| File Confidential được sao sang nơi mới | Không tự hạ khi metadata bị mất |
-| Model dự đoán Public trái nhãn nguồn | Không tự override; tạo conflict review |
-| Attachment không quét được | Không duyệt hạ nhãn chỉ vì không thấy dữ liệu nhạy cảm |
-| Báo cáo aggregate có nhóm một người | Không tự công bố Public |
-| PDF redaction còn text layer | Kiểm thử bắt lỗi và từ chối downgrade |
-| Mẫu đã biến đổi hợp lệ | Chỉ áp nhãn đầu ra được phê duyệt, giữ nhãn nguồn |
-| Yêu cầu đã duyệt nhưng tài sản đổi version | Không áp quyết định cũ; yêu cầu review mới |
-| Yêu cầu hạ nhãn để gửi đối tác | Điều hướng sang controlled sharing nếu không có căn cứ hạ |
-| Temporary override hết hạn | Kích hoạt review hoặc quay về chính sách bảo vệ phù hợp; audit |
-| Nhãn thay trong catalog, bucket vẫn public | Đánh dấu triển khai thất bại, xử lý quyền |
-| Override source làm thay đổi downstream | Xem lineage và cập nhật/đánh giá từng bản sao |
-| Hai tổ chức có nhãn “Restricted” khác nghĩa | Không mapping chỉ theo tên |
-| Người dùng sửa nhãn để né DLP | Kiểm tra thẩm quyền, ghi audit, từ chối nếu không hợp lệ |
-| Email body Internal, attachment Restricted | Không hạ toàn thư khi attachment còn |
-| Backup restore mang nhãn cũ | Kiểm tra label/policy hiện hành trước khi phục vụ |
-| Dữ liệu test sao từ production | Giữ yêu cầu bảo vệ theo dữ liệu thật |
-| Hạ nhãn không thay retention | Giữ policy vòng đời riêng, không kéo dài tự động |
-| Revocation override | Không xóa lịch sử; xử lý nhãn/quyền hiện hành |
-| Yêu cầu lỗi giữa nhiều hệ thống | Có retry/idempotency và phát hiện trạng thái partial |
-| Người dùng chỉ đổi nhãn hiển thị | Kiểm tra enforcement; không đánh dấu effective giả |
-| Model retrain từ override chưa review | Không nhận vào ground truth chính thức |
-| Sửa nhãn sau khi đã gửi nhầm | Xác định người nhận/bản sao và cân nhắc quy trình sự cố |
+| Unauthorized user submits request | May flag suspicion if policy allows, yet cannot directly edit labels |
+| Proposer self-approves high-impact downgrade | Self-approval denied |
+| Authorized approver lacks evidence | Placed in NEEDS_MORE_EVIDENCE |
+| Confidential file copied to new location | Does not auto-downgrade if metadata drops |
+| Model predicts Public against source label | Does not auto-override; creates conflict review |
+| Unscannable attachment | Do not approve downgrade just because no sensitive data was seen |
+| Aggregate report with single-person group | Does not auto-publish Public |
+| Redacted PDF still has text layer | Test catches flaw and rejects downgrade |
+| Validly transformed sample | Applies label only to approved output; preserves source label |
+| Approved request yet asset changes version | Does not apply old decision; requires new review |
+| Downgrade requested to send to partner | Routes to controlled sharing if downgrade lacks basis |
+| Temporary override expires | Triggers review or reverts to appropriate protection policy; audited |
+| Label changed in catalog, bucket still public | Marks deployment failed; remediates permissions |
+| Source override affects downstream | Inspects lineage and updates/assesses each copy |
+| Two orgs have differently defined "Restricted" | Do not map by name alone |
+| User edits label to evade DLP | Checks authority, logs audit, denies if invalid |
+| Email body Internal, attachment Restricted | Does not downgrade whole message while attachment remains |
+| Backup restore carries old label | Checks current label/policy before serving |
+| Test data copied from production | Retains protection requirements per real data |
+| Downgrade does not alter retention | Preserves separate lifecycle policy; no auto-extension |
+| Override revocation | Preserves history; updates current labels/permissions |
+| Request fails mid-way across systems | Supports retry/idempotency and detects partial state |
+| User changes display label only | Checks enforcement; does not falsely mark effective |
+| Model retrained from unreviewed overrides | Rejected from official ground truth |
+| Label fixed after mis-sending | Identifies recipients/copies and considers incident workflow |
 
-### 23.1. Kiểm tra quyền theo vai trò
+### 23.1. Role-based permission tests
 
-Bài test phải bao gồm API gọi trực tiếp, không chỉ thao tác trên UI. Ví dụ một requester sửa request JSON thành role=approver phải bị từ chối bởi kiểm soát danh tính backend; người dùng không thể thay asset_id sang tài sản khác rồi kế thừa quyền phê duyệt sai phạm vi.
+Tests must include direct API calls, not just UI actions. For instance, a requester tampering with request JSON to `role=approver` must be rejected by backend identity controls; users must not swap `asset_id` to another asset and inherit out-of-scope approval rights.
 
-### 23.2. Kiểm thử propagation
+### 23.2. Propagation tests
 
-Kiểm tra một thay đổi nhãn trên file có được phản ánh trong search index, DLP, email gateway và hệ thống đích hỗ trợ nhãn hay không. Nếu không hỗ trợ propagation, chính sách phải chỉ rõ biện pháp thay thế và trạng thái thực thi.
+Verify whether a label change on a file reflects in search indexes, DLP, email gateways, and label-supporting destinations. If propagation is unsupported, policy must state compensating measures and enforcement status.
 
-## 24. Tình huống xuyên suốt: báo cáo hỗ trợ và dữ liệu giao hàng
+## 24. End-to-end scenario: support reports and delivery data
 
-Một nền tảng đặt hàng có bảng **orders.delivery_contact** nhãn Confidential, dùng cho giao hàng và hỗ trợ. Nhóm báo cáo muốn tạo dashboard thống kê các trường hợp giao trễ theo ngày và khu vực.
+An ordering platform has an **orders.delivery_contact** table labeled Confidential, used for delivery and support. The reporting team wants a dashboard tracking late deliveries by day and region.
 
-### 24.1. Yêu cầu ban đầu
+### 24.1. Initial request
 
-Data analyst xuất bảng có tên, số điện thoại, địa chỉ và mã đơn, sau đó dùng GROUP BY tạo báo cáo. Bộ tự động kế thừa nhãn của báo cáo là Confidential. Analyst cho rằng kết quả chỉ có ngày, khu vực và số đơn nên muốn đổi sang Internal.
+A data analyst exports a table containing name, phone number, address, and order ID, then uses GROUP BY to build a report. Automation inherits Confidential on the report. The analyst argues the result contains only date, region, and order count and wants to switch it to Internal.
 
-**Không được tự duyệt ngay**. Phải xác minh:
+**Never auto-approve immediately.** Verify:
 
-- Output có thật sự chỉ gồm nhóm thống kê đã được duyệt?
-- Dashboard có cho drill-down về từng đơn hoặc export raw rows không?
-- Khu vực/ngày có nhóm chỉ một hoặc rất ít người không?
-- Có người nhận nào có thể kết hợp với dữ liệu phụ để suy ngược không?
-- Report có lưu hidden fields, cache, query result hoặc file export khác không?
-- Data owner và Security có đồng ý impact C/I/A mới không?
-- Tag nghĩa vụ và retention của output có được xác định riêng không?
+- Does output truly hold only approved summary groups?
+- Does the dashboard allow drilling down to individual orders or exporting raw rows?
+- Do any region/date cells hold only one or very few people?
+- Can any recipient combine with auxiliary data to infer individuals?
+- Does the report store hidden fields, caches, query results, or other export files?
+- Do Data owner and Security agree on the new C/I/A impact?
+- Are output obligation tags and retention defined separately?
 
-### 24.2. Quyết định đúng phạm vi
+### 24.2. Right-scoped decision
 
-Nếu báo cáo đã được giảm dữ liệu và kiểm tra có căn cứ, tổ chức có thể phê duyệt **Internal cho một output có ID/phiên bản cụ thể**, không sửa bảng gốc. Nếu chưa có bằng chứng về nhóm nhỏ, giữ provisional Confidential hoặc yêu cầu điều chỉnh dữ liệu.
+If the report is minimized and verified with basis, the organization may approve **Internal for a specific output ID/version**, without altering the source table. Lacking small-group evidence, keep provisional Confidential or require data adjustments.
 
-### 24.3. Các bản sao phải quản lý riêng
+### 24.3. Copies requiring separate management
 
-- **Raw staging:** vẫn chứa thông tin giao hàng; giữ nhãn tương xứng.
-- **Dashboard summary:** nhãn đã được duyệt cho đầu ra cụ thể.
-- **Export CSV của summary:** cần kiểm tra trường và nhãn đầu ra, không tự gắn Public.
-- **Log BI:** xem có câu SQL, tham số, mã đơn hoặc payload nhạy cảm không.
-- **Backup/raw snapshots:** tiếp tục bảo vệ theo dữ liệu chứa bên trong.
-- **Dev/test:** dùng dữ liệu giả lập hoặc bản giảm dữ liệu đã xác minh.
+- **Raw staging:** still holds delivery details; keep commensurate label.
+- **Dashboard summary:** approved label for specific output.
+- **Summary CSV export:** verify fields and output label; do not auto-tag Public.
+- **BI logs:** check for SQL statements, parameters, order IDs, or sensitive payloads.
+- **Backups/raw snapshots:** continue protecting per contained data.
+- **Dev/test:** use synthetic data or verified reduced copies.
 
-### 24.4. Nếu dashboard đổi sau ba tháng
+### 24.4. If the dashboard changes three months later
 
-Nhóm BI thêm tính năng drill-down để xem tên người nhận. Quyết định Internal cũ có thể không còn đúng. Trigger schema/view change phải đưa đầu ra vào review và hạn chế chia sẻ khi cần. Nếu hệ thống tiếp tục dùng override cũ vô thời hạn, đó là **label drift**.
+The BI team adds a drill-down feature showing recipient names. The old Internal decision may no longer hold. Schema/view change triggers must route the output into review and restrict sharing when needed. Continuing to use the old override indefinitely is **label drift**.
 
-## 25. Những sai lầm phổ biến
+## 25. Common mistakes
 
-| Sai lầm | Hậu quả | Hướng khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Override chỉ vì muốn gửi email | DLP và kiểm soát mục đích bị lách | Giữ nhãn, dùng controlled sharing |
-| Người đề nghị tự phê duyệt | Thiếu tách trách nhiệm | SoD và review độc lập theo mức hậu quả |
-| Hạ nhãn toàn database vì một view ít nhạy cảm | Mở quyền dữ liệu gốc | Tạo output asset và nhãn riêng |
-| Nhãn Public được tự gán khi scan lỗi | File chưa kiểm tra có thể chứa dữ liệu nhạy cảm | Unknown/needs_review và bảo vệ tạm |
-| Coi score ML cao là thẩm quyền | Mô hình có thể tự tin mà sai | Ground truth, review và rubric |
-| Hash, token hoặc mã hóa xong là Public | Dữ liệu vẫn có thể liên kết/giải mã | Đánh giá thực tế trước declassification |
-| Gộp C/I/A bằng trung bình | Che khuất hậu quả nghiêm trọng | Duy trì vector và quy tắc approved |
-| Hạ nhãn bằng comment “false positive” | Không có bằng chứng | Reason code, evidence và adjudication |
-| Override không có asset version | Quyết định cũ áp nhầm dữ liệu mới | Version check và trigger re-review |
-| Metadata đổi nhưng quyền không đổi | Nhãn chỉ là hình thức | Kiểm chứng enforcement ở đích |
-| Sửa nhãn source vì output tổng hợp | Hạ toàn bộ các bản sao thô | Giữ lineage và phạm vi chính xác |
-| Override không có expiry/review | Nhãn tạm tồn tại vô thời hạn | Review deadline và điều kiện thay đổi |
-| Xóa audit khi rollback | Mất trách nhiệm giải trình | Bản ghi lịch sử được bảo vệ |
-| DLP audit log chứa nguyên dữ liệu thật | Công cụ bảo vệ tạo bản sao rò rỉ | Giảm dữ liệu và phân quyền audit |
-| Hạ nhãn để giảm retention | Nhầm phân loại với vòng đời | Retention theo mục đích/nghĩa vụ |
-| Không xem bản sao đã gửi | Vẫn có dữ liệu ở downstream | Data map và xử lý sự cố theo phạm vi |
-| Override test data từ production thành Internal | Môi trường test thiếu bảo vệ | Synthetic hoặc ngoại lệ có kiểm soát |
-| Tự train lại model từ mọi override | Tích lũy nhãn sai và poisoning | Chỉ feedback đã adjudicate |
+| Override merely to send an email | DLP and purpose controls bypassed | Keep label, use controlled sharing |
+| Proposer self-approves | Lacks separation of duties | SoD and independent review by consequence |
+| Downgrade whole database for one low-sensitivity view | Opens raw data permissions | Create output asset and separate label |
+| Public auto-assigned when scan fails | Uninspected file may hold sensitive data | Unknown/needs_review and temporary protection |
+| Treat high ML score as authority | Model can be confidently wrong | Ground truth, review, and rubric |
+| Hashed, tokenized, or encrypted means Public | Data can still be linked/decrypted | Real assessment prior to declassification |
+| Combine C/I/A by averaging | Masks severe consequences | Maintain vector and approved rules |
+| Downgrade with comment "false positive" | Lacks evidence | Reason codes, evidence, and adjudication |
+| Override without asset version | Old decision misapplied to new data | Version checks and re-review triggers |
+| Metadata changes yet permissions do not | Labels become cosmetic | Verify destination enforcement |
+| Alter source label due to aggregate output | Downgrades all raw copies | Preserve lineage and exact scope |
+| Override without expiry/review | Temporary labels persist indefinitely | Review deadlines and change triggers |
+| Delete audits on rollback | Loses accountability | Protected history records |
+| DLP audit logs hold raw real data | Protection tool creates leak copy | Minimize data and restrict audit permissions |
+| Downgrade to shorten retention | Confuses classification with lifecycle | Retention per purpose/obligations |
+| Ignore already-sent copies | Data remains downstream | Data map and scoped incident handling |
+| Override production test data to Internal | Test environment lacks protection | Synthetic data or controlled exceptions |
+| Auto-retrain model from every override | Accumulates mislabels and poisoning | Adjudicated feedback only |
 
-## 26. Bài tập tình huống
+## 26. Case study exercises
 
-### Tình huống A — DLP chặn nhầm chuỗi giả
+### Case A — DLP falsely blocks dummy string
 
-Một email mô tả dữ liệu kiểm thử có chuỗi trông giống mã định danh, nhưng không chứa thông tin người thật. DLP gắn nhãn Restricted; nhân viên muốn gửi tài liệu kỹ thuật cho đối tác đã duyệt.
+An email describing test data contains a string resembling an ID number, yet holds no real people's info. DLP flags it Restricted; staff want to send the technical doc to an approved partner.
 
-**Câu hỏi:** Có nên đổi policy toàn hệ thống để bỏ quy tắc phát hiện không?
+**Question:** Should system-wide policy be changed to delete the detection rule?
 
-**Gợi ý:** Không. Cần xác minh mẫu synthetic, phạm vi và người nhận. Có thể tạo correction cho asset hoặc ngoại lệ DLP cụ thể có thời hạn; không xóa quy tắc bảo vệ những nội dung thật khác. Lưu feedback đã được kiểm tra để cải thiện classifier.
+**Hint:** No. Verify synthetic sample, scope, and recipients. Create an asset correction or time-bounded specific DLP exception; do not remove rules protecting real content elsewhere. Save verified feedback to improve the classifier.
 
-### Tình huống B — Đổi nhãn do đã có mã hóa
+### Case B — Changing label due to encryption
 
-Một bảng chứa thông tin cá nhân được mã hóa. Quản trị viên muốn đổi Confidential → Internal vì “không ai đọc được nếu không có khóa”.
+A table holding personal info is encrypted. An admin wants to switch Confidential → Internal because "no one can read it without keys."
 
-**Câu hỏi:** Có đủ căn cứ không?
+**Question:** Is this sufficient basis?
 
-**Gợi ý:** Không. Mã hóa là kiểm soát, không tự làm hậu quả khi dữ liệu bị giải mã trái phép thấp đi. Cần đánh giá nội dung, khóa, quyền và mục đích; không dùng kỹ thuật bảo vệ làm lý do hạ nhãn.
+**Hint:** No. Encryption is a control; it does not reduce consequences if data is decrypted without authorization. Assess content, keys, permissions, and purpose; never use protective tech as a reason to downgrade.
 
-### Tình huống C — PDF che nội dung
+### Case C — Obscured PDF content
 
-Một báo cáo Restricted được tạo PDF với khối đen phủ tên và số điện thoại. Người tạo muốn phát hành Public. Kiểm tra kỹ thuật cho thấy text layer vẫn chứa thông tin gốc.
+A Restricted report becomes a PDF with black boxes covering names and phone numbers. The creator wants Public release. Technical inspection shows the text layer still holds original info.
 
-**Câu hỏi:** Quyết định nào phù hợp?
+**Question:** Which decision fits?
 
-**Gợi ý:** Từ chối downgrade. Thực hiện redaction loại bỏ dữ liệu thật, kiểm tra metadata/attachment và nội dung trích xuất. Chỉ phê duyệt bản output mới sau kiểm chứng và review nội dung được công bố.
+**Hint:** Deny downgrade. Perform real redaction removing actual data; inspect metadata/attachments and extractable content. Approve the new output copy only after verification and content publication review.
 
-### Tình huống D — Báo cáo aggregate có nhóm nhỏ
+### Case D — Aggregate report with small groups
 
-Một báo cáo được tính theo ngày và khu vực, đa số nhóm lớn nhưng có nhóm chỉ một khách. Model đề xuất Internal. Analyst yêu cầu hạ từ Confidential xuống Public vì không còn tên.
+A report aggregates by day and region; most groups are large, yet one cell holds one customer. Model proposes Internal. Analyst requests Confidential → Public downgrade because names are gone.
 
-**Câu hỏi:** Tại sao model không đủ để duyệt?
+**Question:** Why is the model insufficient to approve?
 
-**Gợi ý:** Cần xét suy ngược và người nhận, filter/drill-down, dữ liệu phụ, mục đích, impact và nghĩa vụ. Có thể phải gộp nhóm, ẩn ô nhỏ, giảm chi tiết và xin phê duyệt output.
+**Hint:** Evaluate inference and recipients, filters/drill-downs, auxiliary data, purpose, impact, and obligations. May need cell grouping, suppression, coarsening granularity, and output approval.
 
-### Tình huống E — Override hết hiệu lực
+### Case E — Expired override
 
-Một ngoại lệ chia sẻ dữ liệu Confidential với nhà cung cấp được duyệt trong một tháng. Sau hai tháng, quyền export vẫn mở; đội vận hành cho rằng “label override đã được duyệt”.
+A sharing exception for Confidential data with a vendor was approved for one month. After two months, export rights remain open; ops claims "the label override was approved."
 
-**Câu hỏi:** Sai ở đâu?
+**Question:** What went wrong?
 
-**Gợi ý:** Ngoại lệ chia sẻ khác downgrade nhãn. Cần scope theo người nhận/mục đích/thời hạn và cơ chế hết hiệu lực tự kiểm tra. Thu hồi quyền quá hạn, xác định các export đã phát sinh và xem xét sự cố nếu có.
+**Hint:** Sharing exceptions differ from label downgrades. Scope by recipient/purpose/duration and automated expiry checks are needed. Revoke overdue permissions, identify exports that occurred, and review for incident if warranted.
 
-### Tình huống F — Nhãn nguồn thay đổi sau approval
+### Case F — Source label changes after approval
 
-Một yêu cầu hạ nhãn được duyệt cho dataset v2. Trước khi custodian áp thay đổi, v3 đã thêm trường thông tin sức khỏe.
+A downgrade request was approved for dataset v2. Before the custodian applied changes, v3 added health-info fields.
 
-**Câu hỏi:** Có thể áp approval cũ không?
+**Question:** Can the old approval be applied?
 
-**Gợi ý:** Không. Decision phải kiểm tra asset/source/policy version; thay đổi schema làm cơ sở đánh giá cũ không đầy đủ. Giữ bảo vệ phù hợp, yêu cầu review lại.
+**Hint:** No. Decisions must check asset/source/policy versions; schema changes invalidate prior assessment bases. Keep appropriate protection and require re-review.
 
-### Tình huống G — Sao chép production sang QA
+### Case G — Production copied to QA
 
-Bảng production Restricted được sao sang QA. Đội QA muốn đổi nhãn thành Internal để nhiều người dễ debug.
+A Restricted production table is copied to QA. QA wants to switch the label to Internal so more people can debug easily.
 
-**Câu hỏi:** Cần chọn giải pháp nào?
+**Question:** Which solution should be chosen?
 
-**Gợi ý:** Không hạ do đổi môi trường. Ưu tiên dữ liệu giả lập hoặc bản biến đổi đã kiểm chứng; nếu cần dữ liệu thật, phải có phê duyệt riêng, bảo vệ tương xứng, retention, kiểm soát snapshot/log và xóa.
+**Hint:** Never downgrade due to environment change. Prefer synthetic data or verified transformed copies; if real data is needed, require separate approval, commensurate protection, retention, snapshot/log controls, and deletion.
 
-### Tình huống H — Override ML bị lạm dụng
+### Case H — Abused ML overrides
 
-Một nhóm liên tục sửa nhãn Confidential do model đề xuất thành Public, với lý do “khách hàng cần dữ liệu”. Các sửa này tự động được đưa vào training set.
+A team repeatedly edits model-proposed Confidential labels to Public, citing "customer needs data." These edits automatically enter the training set.
 
-**Câu hỏi:** Rủi ro lớn nhất?
+**Question:** Biggest risk?
 
-**Gợi ý:** Lách kiểm soát và data poisoning. Tách quyền request, approve, effective; giải quyết yêu cầu chia sẻ đúng mục đích và chỉ đưa review đã adjudicate vào dữ liệu huấn luyện.
+**Hint:** Control bypass and data poisoning. Separate request, approve, and effective permissions; fulfill sharing needs per proper purpose and admit only adjudicated reviews into training data.
 
-### Tình huống I — Đã sửa nhãn nhưng bản cũ vẫn được tải
+### Case I — Label fixed yet old copy still downloadable
 
-Tài liệu Public được xác định chứa dữ liệu nhạy cảm và nâng lên Confidential. Catalog đã cập nhật nhưng file cũ trong shared drive và email attachment vẫn truy cập được.
+A Public document was found to hold sensitive data and upgraded to Confidential. Catalog updated, yet old files in shared drives and email attachments remain accessible.
 
-**Câu hỏi:** Có thể báo hoàn tất không?
+**Question:** Can this be marked complete?
 
-**Gợi ý:** Chưa. Cần lineage, khoanh vùng bản sao, thu hồi/điều chỉnh quyền khi kiểm soát được, kiểm tra người nhận và xem xét quy trình sự cố. Nhãn và quyền ở nguồn không thay mọi bản sao đã phát tán.
+**Hint:** Not yet. Lineage, copy scoping, permission revocation/adjustment where controllable, recipient checks, and incident workflow consideration are required. Source labels and permissions do not alter already distributed copies.
 
-## 27. Checklist đánh giá trước khi hoàn tất override
+## 27. Checklist before completing an override
 
-- [ ] Đã xác định asset ID, phiên bản và scope field/record/dataset/output chính xác.
-- [ ] Có nhãn hiện hành, nhãn nguồn, nhãn ML đề xuất và lineage liên quan.
-- [ ] Xác định đúng loại: correction, upgrade, downgrade, reclassification hay controlled sharing.
-- [ ] Đã đánh giá C/I/A và hậu quả, quy mô, khả năng liên kết.
-- [ ] Đã ghi tag nghĩa vụ và phạm vi luật/hợp đồng cần xem xét khi liên quan.
-- [ ] Lý do cụ thể và bằng chứng được lưu bằng reference có phân quyền.
-- [ ] Người request, người review và người approve đúng thẩm quyền, có SoD khi cần.
-- [ ] Upgrade khẩn có biện pháp bảo vệ tạm và thời hạn review.
-- [ ] Downgrade có bằng chứng giảm thông tin hoặc chứng minh nhãn trước sai.
-- [ ] Không hạ nhãn chỉ vì mã hóa, masking UI, pseudonymization hoặc muốn qua DLP.
-- [ ] Tài sản nguồn giữ nhãn đúng nếu override chỉ áp cho output riêng.
-- [ ] Có kiểm tra hidden fields, quoted history, attachment, metadata và link khi liên quan.
-- [ ] Có kiểm tra source/asset/policy version trước khi duyệt và áp.
-- [ ] Có trạng thái rõ REQUESTED, APPROVED, EFFECTIVE và REVOKED/EXPIRED.
-- [ ] Label thay đổi được truyền hoặc ánh xạ đúng nơi cần; quyền thực thi được kiểm chứng.
-- [ ] Data map thể hiện bản sao, export, email, SaaS, API, log, backup và test.
-- [ ] Retention, legal hold, xóa và mục đích được đánh giá **riêng**, không suy từ nhãn.
-- [ ] Có audit lịch sử, rollback/containment và kế hoạch xử lý triển khai từng phần.
-- [ ] Override tạm có expiry hoặc review deadline; không tự biến thành vĩnh viễn.
-- [ ] Feedback cho ML được adjudicate, không lấy tự động từ mọi override.
-- [ ] Có test regression và bằng chứng chính sách đang hoạt động.
-- [ ] Có trigger re-review khi nội dung, quy mô, schema, người nhận hoặc quy định thay đổi.
+- [ ] Exact asset ID, version, and field/record/dataset/output scope identified.
+- [ ] Current label, source label, ML-suggested label, and relevant lineage present.
+- [ ] Correct type identified: correction, upgrade, downgrade, reclassification, or controlled sharing.
+- [ ] C/I/A and consequences, scale, and linkability assessed.
+- [ ] Obligation tags and legal/contractual scope to review recorded where relevant.
+- [ ] Specific rationale and evidence stored via access-controlled references.
+- [ ] Requester, reviewer, and approver properly authorized, with SoD when needed.
+- [ ] Urgent upgrades have temporary protection measures and review deadlines.
+- [ ] Downgrades have evidence of information reduction or proof the prior label was erroneous.
+- [ ] No downgrading merely for encryption, UI masking, pseudonymization, or bypassing DLP.
+- [ ] Source asset retains proper label if override applies only to a separate output.
+- [ ] Hidden fields, quoted history, attachments, metadata, and links checked where relevant.
+- [ ] Source/asset/policy versions verified before approval and application.
+- [ ] Explicit states present: REQUESTED, APPROVED, EFFECTIVE, and REVOKED/EXPIRED.
+- [ ] Label changes propagated or mapped properly where needed; runtime permissions verified.
+- [ ] Data map reflects copies, exports, emails, SaaS, APIs, logs, backups, and test.
+- [ ] Retention, legal hold, deletion, and purpose assessed **separately**, not inferred from labels.
+- [ ] Audit history, rollback/containment, and partial-deployment handling plans exist.
+- [ ] Temporary overrides have expiry or review deadlines; cannot silently become permanent.
+- [ ] ML feedback is adjudicated, never pulled automatically from every override.
+- [ ] Regression tests and evidence of functioning policies exist.
+- [ ] Re-review triggers exist when content, scale, schema, recipients, or rules change.
 
 ---
 
-**Điểm cần ghi nhớ:** **Label override** là một **quyết định có thẩm quyền và bằng chứng** để sửa hoặc thay nhãn trên **đúng tài sản và phiên bản**, không phải cách bỏ qua kiểm soát. Nâng nhãn cần phản ứng kịp thời khi phát hiện dữ liệu nhạy cảm; hạ nhãn cần chứng minh nội dung, hậu quả hoặc bối cảnh đã thực sự thay đổi. Luôn phân biệt **nhãn**, **quyền chia sẻ**, **nghĩa vụ xử lý** và **retention**, duy trì lịch sử phê duyệt, áp enforcement tại hệ thống đích và kiểm tra các bản sao trong data lineage. Chỉ khi quyết định được áp và kiểm chứng thực tế, override mới có thể được xem là hoàn tất về mặt vận hành.
+**Key takeaway:** A **label override** is an **authorized, evidence-backed decision** to fix or change a label on the **exact asset and version**, not a way to skip controls. Upgrades need prompt response when sensitive data is discovered; downgrades must prove content, consequences, or context genuinely changed. Always separate **labels**, **sharing permissions**, **processing obligations**, and **retention**, maintain approval history, enforce at destination systems, and check copies across data lineage. Only when a decision is actually applied and verified in practice can an override be considered operationally complete.

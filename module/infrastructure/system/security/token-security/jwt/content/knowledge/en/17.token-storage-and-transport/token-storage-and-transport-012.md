@@ -1,72 +1,72 @@
-# Phối hợp JWT với mô hình Backend for Frontend
+# Combining JWTs with the Backend for Frontend Pattern
 
-## 1. Backend for Frontend giải quyết vấn đề gì?
+## 1. What Problem Does Backend for Frontend Solve?
 
-Một ứng dụng web có thể gọi API trực tiếp từ trình duyệt và giữ access token ở phía client. Nếu access token là JWT, mã chạy trong trang có thể đọc và gửi token trong header `Authorization`. Cách này hoạt động, nhưng token trở thành dữ liệu hiện diện trong môi trường trình duyệt: lỗi XSS, thư viện bên thứ ba hoặc mã độc chạy cùng origin có thể tìm cách lấy token và sử dụng nó.
+A web application can call APIs directly from the browser and hold an access token client-side. If the access token is a JWT, code running on the page can read and send it in the `Authorization` header. This works, yet the token becomes present inside the browser environment: XSS vulnerabilities, third-party libraries, or malicious code running in the same origin can attempt to extract and abuse it.
 
-**Backend for Frontend (BFF)** là một mẫu kiến trúc đặt một backend riêng giữa giao diện web và các API phía sau. BFF đại diện cho ứng dụng trình duyệt khi giao tiếp với authorization server và resource server. Trong mô hình phổ biến:
+**Backend for Frontend (BFF)** is an architectural pattern that places a dedicated backend between the web frontend and downstream APIs. The BFF acts on behalf of the browser application when communicating with authorization servers and resource servers. In the common model:
 
-- Trình duyệt chỉ giữ một cookie phiên có giá trị ngẫu nhiên, thường là session ID opaque.
-- BFF giữ access token, refresh token và thông tin phiên ở phía máy chủ.
-- Khi trình duyệt gọi BFF, BFF xác định phiên và lấy credential tương ứng.
-- BFF gọi API phía sau, gửi access token trong header `Authorization`.
-- Resource server vẫn tự xác minh access token và quyết định quyền truy cập.
+- The browser holds only a session cookie with a random value, typically an opaque session ID.
+- The BFF stores access tokens, refresh tokens, and session state server-side.
+- When the browser calls the BFF, the BFF resolves the session and retrieves the corresponding credentials.
+- The BFF calls downstream APIs, sending the access token in the `Authorization` header.
+- Resource servers still verify access tokens independently and make access decisions.
 
-Như vậy, JWT có thể tiếp tục được dùng giữa BFF và API, trong khi trình duyệt không cần trực tiếp giữ JWT access token. **BFF thay đổi ranh giới nơi lưu và sử dụng token; nó không thay đổi bản chất hay định dạng của JWT.**
+Thus, JWTs can continue to be used between the BFF and APIs while the browser never needs to hold raw JWT access tokens directly. **The BFF changes the boundary where tokens are stored and used; it does not change the nature or format of JWTs.**
 
-Bài viết thuộc phạm vi **Security - JSON Web Token (JWT)** tổng quát, tập trung vào phối hợp token với BFF trong ứng dụng web, không phụ thuộc ngôn ngữ lập trình hay framework.
+This article is within the general **Security - JSON Web Token (JWT)** scope, focusing on integrating tokens with BFFs in web applications, independent of any programming language or framework.
 
-## 2. BFF không phải là một loại token hay giao thức OAuth
+## 2. A BFF Is Neither a Token Type Nor an OAuth Protocol
 
-BFF là một **mẫu kiến trúc**. Nó không phải:
+BFF is an **architectural pattern**. It is not:
 
-- Một định dạng access token mới.
-- Một biến thể của JWT.
-- Một grant type OAuth 2.0.
-- Một cơ chế mã hóa token.
-- Một cơ chế tự động chống XSS hoặc CSRF.
+- A new access token format.
+- A variant of JWT.
+- An OAuth 2.0 grant type.
+- A token encryption mechanism.
+- An automatic defense against XSS or CSRF.
 
-BFF thường hoạt động như một OAuth confidential client ở phía máy chủ. Nó có thể sử dụng Authorization Code Flow với PKCE để lấy token. Access token mà BFF nhận được có thể là JWT hoặc opaque token tùy authorization server. Refresh token cũng có thể là opaque hoặc định dạng khác theo chính sách; OAuth không bắt buộc refresh token là JWT.
+A BFF typically operates as a server-side OAuth confidential client. It can use the Authorization Code Flow with PKCE to obtain tokens. Access tokens received by the BFF may be JWTs or opaque tokens depending on the authorization server. Refresh tokens may likewise be opaque or another format per policy; OAuth does not require refresh tokens to be JWTs.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Browser / Frontend | Hiển thị giao diện, gửi yêu cầu đến BFF bằng cookie phiên |
-| BFF | Backend dành cho giao diện; quản lý phiên và token phía máy chủ, điều phối lời gọi API |
-| Authorization Server (AS) | Xác thực/ủy quyền theo OAuth hoặc OIDC, phát hành access token và refresh token |
-| Resource Server (RS) | API bảo vệ tài nguyên, xác minh access token và kiểm tra quyền |
-| Session Store | Lưu trạng thái phiên và liên kết phiên với credential phía máy chủ |
+| Browser / Frontend | Renders UI, sends requests to the BFF using a session cookie |
+| BFF | Backend dedicated to the frontend; manages server-side sessions and tokens, orchestrates API calls |
+| Authorization Server (AS) | Authenticates/authorizes under OAuth or OIDC, issues access tokens and refresh tokens |
+| Resource Server (RS) | API protecting resources, verifies access tokens and checks permissions |
+| Session Store | Stores session state and maps sessions to server-side credentials |
 
-## 3. Kiến trúc tổng thể
+## 3. Overall Architecture
 
-### 3.1. Luồng request thông thường
+### 3.1. Typical Request Flow
 
 ```mermaid
 flowchart LR
-    B["Browser<br/>Cookie: session_id"] -->|"Request cùng cookie phiên"| F["BFF"]
+    B["Browser<br/>Cookie: session_id"] -->|"Request with session cookie"| F["BFF"]
     F --> S["Session Store<br/>session → token set"]
     S --> F
     F -->|"Authorization: Bearer access_token"| API["Resource Server / API"]
-    API -->|"Xác minh token + quyền"| D["Tài nguyên"]
+    API -->|"Verify token + permissions"| D["Resource"]
     D --> API
     API --> F
     F --> B
 ```
 
-Trình duyệt gửi cookie phiên đến BFF. BFF tra cứu phiên và lấy access token ở phía máy chủ. BFF gọi API với access token; API xác minh token theo profile mà nó hỗ trợ. Phản hồi đi ngược lại qua BFF đến trình duyệt.
+The browser sends the session cookie to the BFF. The BFF looks up the session and retrieves the access token server-side. The BFF calls the API with the access token; the API verifies the token per its supported profile. Responses flow back through the BFF to the browser.
 
-### 3.2. Hai ranh giới credential khác nhau
+### 3.2. Two Distinct Credential Boundaries
 
-| Kết nối | Credential thường dùng | Bên xác minh |
+| Connection | Typical Credential | Verifying Party |
 | --- | --- | --- |
-| Browser → BFF | Cookie chứa session ID opaque | BFF / session store |
-| BFF → Resource Server | OAuth access token (JWT hoặc opaque) | Resource server |
-| BFF → Authorization Server | Authorization code, refresh token và client authentication theo flow | Authorization server |
+| Browser → BFF | Cookie containing opaque session ID | BFF / session store |
+| BFF → Resource Server | OAuth access token (JWT or opaque) | Resource server |
+| BFF → Authorization Server | Authorization code, refresh token, and client authentication per flow | Authorization server |
 
-Cookie phiên không phải access token. Nó chỉ giúp BFF nhận diện phiên của trình duyệt và tra cứu trạng thái phía máy chủ. Access token mới là credential mà BFF trình cho resource server.
+The session cookie is not an access token. It merely helps the BFF identify the browser's session and look up server-side state. The access token is the actual credential the BFF presents to resource servers.
 
-### 3.3. BFF giữ token ở phía máy chủ
+### 3.3. The BFF Holds Tokens Server-Side
 
-Một bản ghi phiên phía máy chủ có thể có cấu trúc khái niệm:
+A server-side session record might have a conceptual structure like:
 
 ```json
 {
@@ -81,115 +81,115 @@ Một bản ghi phiên phía máy chủ có thể có cấu trúc khái niệm:
 }
 ```
 
-Đây là ví dụ minh họa, không phải schema bắt buộc. Hệ thống có thể lưu access token dạng opaque hoặc JWT; refresh token có thể không phải JWT. Nếu kho phiên bị truy cập trái phép, token lưu nguyên văn có thể bị sử dụng, vì vậy cần hạn chế quyền truy cập và bảo vệ dữ liệu nhạy cảm khi lưu.
+This is an illustrative example, not a mandatory schema. Systems may store opaque or JWT access tokens; refresh tokens might not be JWTs. If the session store suffers unauthorized access, plaintext tokens could be misused, so restrict access and protect sensitive data at rest.
 
-## 4. Luồng đăng nhập: Authorization Code Flow với PKCE
+## 4. Login Flow: Authorization Code Flow with PKCE
 
-Trong mô hình BFF, trình duyệt khởi tạo quá trình đăng nhập nhưng BFF thường là bên thực hiện việc đổi authorization code lấy token. BFF được đăng ký như một client phù hợp với mô hình confidential client; client authentication được thực hiện ở phía máy chủ khi cấu hình yêu cầu.
+In the BFF model, the browser initiates login, yet the BFF typically exchanges the authorization code for tokens. The BFF is registered as a client fitting the confidential client model; client authentication executes server-side when required by configuration.
 
-### 4.1. Các bước chính
+### 4.1. Key Steps
 
-1. Người dùng truy cập ứng dụng; BFF chưa tìm thấy phiên hợp lệ.
-2. BFF tạo giao dịch đăng nhập, sinh `state`, `nonce` khi dùng OIDC và PKCE verifier/challenge.
-3. Trình duyệt được chuyển hướng đến authorization endpoint của AS/OP.
-4. Người dùng xác thực và hoàn tất consent nếu cần.
-5. AS chuyển hướng trình duyệt về callback đã đăng ký với authorization code và `state`.
-6. BFF kiểm tra `state`, sau đó đổi code tại token endpoint bằng PKCE verifier và client authentication nếu được yêu cầu.
-7. Nếu dùng OIDC, BFF xác minh ID token theo OIDC Core.
-8. BFF lưu token set và trạng thái người dùng trong session store.
-9. BFF sinh session ID mới và gửi cookie phiên cho trình duyệt.
-10. Trình duyệt dùng cookie phiên để gọi các endpoint BFF.
+1. User visits the app; the BFF finds no valid session.
+2. BFF creates a login transaction, generating `state`, `nonce` when using OIDC, and a PKCE verifier/challenge.
+3. Browser redirects to the AS/OP authorization endpoint.
+4. User authenticates and completes consent if required.
+5. AS redirects browser back to the registered callback with authorization code and `state`.
+6. BFF verifies `state`, then exchanges the code at the token endpoint using the PKCE verifier and client authentication if required.
+7. If using OIDC, BFF verifies the ID token per OIDC Core.
+8. BFF saves the token set and user state in the session store.
+9. BFF generates a fresh session ID and sends a session cookie to the browser.
+10. Browser uses the session cookie to call BFF endpoints.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant F as BFF
     participant AS as Authorization Server / OP
     participant S as Session Store
-    U->>B: Mở ứng dụng
+    U->>B: Open application
     B->>F: GET /login
-    F->>F: Tạo state, nonce, PKCE verifier/challenge
-    F-->>B: Redirect đến authorization endpoint
+    F->>F: Generate state, nonce, PKCE verifier/challenge
+    F-->>B: Redirect to authorization endpoint
     B->>AS: Authorization request (code, PKCE, state, nonce)
-    AS->>U: Xác thực / consent
-    U->>AS: Hoàn tất
-    AS-->>B: Redirect callback với code + state
+    AS->>U: Authentication / consent
+    U->>AS: Complete
+    AS-->>B: Redirect callback with code + state
     B->>F: GET /callback?code=...&state=...
-    F->>F: Kiểm tra state và giao dịch đăng nhập
+    F->>F: Verify state and login transaction
     F->>AS: Token request + code_verifier + client authentication
     AS-->>F: ID token + access token (+ refresh token)
-    F->>F: Xác minh ID token nếu dùng OIDC
-    F->>S: Lưu token set và tạo session mới
-    S-->>F: Session được tạo
+    F->>F: Verify ID token if using OIDC
+    F->>S: Store token set and create new session
+    S-->>F: Session created
     F-->>B: Set-Cookie: session_id=...
 ```
 
-Sơ đồ là luồng khái niệm. Chi tiết callback method, cookie, client authentication và response mode phải khớp với cấu hình OAuth/OIDC. Với response mode dùng POST cross-site, cần đánh giá riêng thuộc tính SameSite của cookie giao dịch/correlation.
+The diagram shows a conceptual flow. Exact callback methods, cookies, client authentication, and response modes must match OAuth/OIDC configuration. For cross-site POST response modes, separately assess the `SameSite` attribute on transaction/correlation cookies.
 
-### 4.2. Vai trò của state, nonce và PKCE
+### 4.2. Roles of state, nonce, and PKCE
 
-| Giá trị | Vai trò | Bên kiểm tra |
+| Value | Role | Verifying Party |
 | --- | --- | --- |
-| `state` | Liên kết authorization response với giao dịch đăng nhập đã khởi tạo, giảm CSRF/correlation attack trên redirect | BFF tại callback |
-| `nonce` | Liên kết ID token với yêu cầu xác thực OIDC và giảm nguy cơ replay/substitution | BFF khi xác minh ID token |
-| PKCE `code_verifier` | Chứng minh bên đổi authorization code nắm bí mật gắn với code challenge | AS tại token endpoint |
-| Client authentication | Xác thực BFF như OAuth client confidential theo cơ chế đăng ký | AS tại token endpoint |
+| `state` | Binds authorization response to the initiated login transaction, mitigating CSRF/correlation attacks on redirects | BFF at callback |
+| `nonce` | Binds ID token to the OIDC authentication request, mitigating replay/substitution | BFF when verifying ID token |
+| PKCE `code_verifier` | Proves the party exchanging the authorization code holds the secret linked to the code challenge | AS at token endpoint |
+| Client authentication | Authenticates the BFF as a confidential OAuth client per registered mechanism | AS at token endpoint |
 
-Các cơ chế này giải quyết những vấn đề khác nhau; không thay thế lẫn nhau. PKCE không thay thế kiểm tra `state`, và `state` không thay thế xác minh ID token.
+These mechanisms solve different problems and do not replace one another. PKCE does not replace `state` checks, and `state` does not replace ID token verification.
 
-## 5. Cookie phiên của BFF
+## 5. The BFF Session Cookie
 
-### 5.1. Cookie chỉ chứa session ID
+### 5.1. Cookie Holds Only the Session ID
 
-Trong BFF pattern, trình duyệt thường nhận cookie chứa một session ID ngẫu nhiên:
+In the BFF pattern, the browser typically receives a cookie holding a random session ID:
 
 ```http
 Set-Cookie: __Host-bff_session=<random-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Các thuộc tính thường có ý nghĩa:
+Attributes serve clear purposes:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| `Secure` | Chỉ gửi cookie qua kết nối HTTPS |
-| `HttpOnly` | Không cho script phía trang đọc trực tiếp cookie |
-| `SameSite=Lax` | Hạn chế gửi cookie trong nhiều ngữ cảnh cross-site; cần đánh giá với flow redirect thực tế |
-| `Path=/` | Cookie có phạm vi toàn bộ path của host |
-| `__Host-` prefix | Trình duyệt yêu cầu cookie Secure, Path=/ và không có Domain; giúp giới hạn cookie ở host tạo nó |
+| `Secure` | Sends cookie only over HTTPS connections |
+| `HttpOnly` | Prevents page scripts from reading cookie directly |
+| `SameSite=Lax` | Restricts sending cookie in many cross-site contexts; evaluate against real redirect flows |
+| `Path=/` | Scopes cookie across all paths on the host |
+| `__Host-` prefix | Browser requires `Secure`, `Path=/`, and no `Domain`; locks cookie to the issuing host |
 
-Cookie nên là host-only và có giá trị ngẫu nhiên đủ khó đoán. Không đặt access token hoặc refresh token vào cookie phiên chỉ để tránh session store. Cookie chứa session ID là một bearer credential cho phiên BFF; nếu bị đánh cắp, attacker có thể mạo danh phiên cho đến khi phiên bị vô hiệu hóa.
+Cookies should be host-only with sufficiently unpredictable random values. Do not stuff access tokens or refresh tokens into session cookies merely to avoid a session store. A cookie carrying a session ID acts as a bearer credential for the BFF session; if stolen, an attacker can impersonate the session until invalidated.
 
-### 5.2. Session ID không phải JWT
+### 5.2. Session ID Is Not a JWT
 
-Session ID thường là chuỗi ngẫu nhiên opaque, không chứa claims. BFF dùng nó làm khóa tra cứu trạng thái phiên. Không cần ký JWT cho cookie phiên nếu kiến trúc đã dùng session store có kiểm soát.
+A session ID is usually an opaque random string carrying no claims. The BFF uses it as a lookup key for session state. There is no need to sign a JWT for the session cookie when the architecture already uses a controlled session store.
 
-Phân biệt:
+Distinguish:
 
-- Cookie là phương tiện lưu và truyền dữ liệu trong trình duyệt.
-- Session ID là định danh phiên được gửi trong cookie.
-- Session record là trạng thái phiên ở phía máy chủ.
-- Access token là credential BFF dùng để gọi resource server.
+- Cookie: the browser mechanism storing and transporting data.
+- Session ID: the session identifier carried inside the cookie.
+- Session record: the server-side session state.
+- Access token: the credential the BFF uses to call resource servers.
 
-Đừng dùng một giá trị cho tất cả mục đích nếu điều đó làm mở rộng phạm vi quyền hoặc khiến thu hồi khó khăn.
+Do not reuse one value for all purposes if doing so widens privilege scope or complicates revocation.
 
-### 5.3. Vòng đời session
+### 5.3. Session Lifecycle
 
-BFF cần:
+The BFF must:
 
-- Tạo session ID mới sau khi đăng nhập thành công.
-- Rotate session ID sau thay đổi mức xác thực hoặc nâng quyền nhạy cảm.
-- Có idle timeout và absolute timeout.
-- Vô hiệu hóa session record khi đăng xuất hoặc khi phát hiện xâm phạm.
-- Xóa cookie bằng đúng tên, path và thuộc tính phù hợp khi kết thúc phiên.
-- Không đưa session ID vào URL, log hoặc dữ liệu phân tích.
+- Create a fresh session ID after successful login.
+- Rotate the session ID after authentication-level changes or sensitive privilege elevation.
+- Enforce idle timeouts and absolute timeouts.
+- Invalidate the session record on logout or detected compromise.
+- Delete the cookie using matching name, path, and attributes when terminating the session.
+- Never place session IDs in URLs, logs, or analytics data.
 
-Nếu session store được chia sẻ giữa nhiều BFF instance, mọi instance cần kiểm tra cùng trạng thái và có quy tắc đồng bộ nhất quán. Sticky session không thay thế việc quản lý vòng đời phiên đúng cách.
+If the session store is shared across multiple BFF instances, all instances must check the same state with consistent synchronization rules. Sticky sessions do not replace proper session lifecycle management.
 
-## 6. BFF gọi API bằng JWT access token
+## 6. BFF Calls APIs Using JWT Access Tokens
 
-Sau khi phiên được tạo, trình duyệt gửi yêu cầu đến BFF bằng cookie phiên:
+Once a session is established, the browser sends requests to the BFF with its session cookie:
 
 ```http
 GET /bff/orders HTTP/1.1
@@ -197,7 +197,7 @@ Host: app.example.org
 Cookie: __Host-bff_session=<random-session-id>
 ```
 
-BFF tra cứu session record, lấy access token và gọi resource server:
+The BFF looks up the session record, retrieves the access token, and calls the resource server:
 
 ```http
 GET /v1/orders HTTP/1.1
@@ -205,81 +205,81 @@ Host: api.example.org
 Authorization: Bearer <jwt-access-token>
 ```
 
-### 6.1. Resource server vẫn phải xác minh JWT
+### 6.1. Resource Servers Must Still Verify JWTs
 
-BFF không được xem việc đã xác thực phiên người dùng là lý do để bỏ qua xác minh access token tại API. Resource server cần xác minh theo profile và hợp đồng đã thống nhất:
+Having a BFF authenticate a user session is never a reason to skip access token verification at the API. Resource servers must verify per agreed profile and contract:
 
-1. Token đúng loại/profile access token được hỗ trợ.
-2. Issuer là authorization server tin cậy.
-3. Chữ ký hợp lệ theo khóa và thuật toán được cho phép.
-4. Audience bao gồm resource server hiện tại.
-5. Claims thời gian như `exp` và `nbf` hợp lệ.
-6. Scope/permission đủ cho thao tác.
-7. Quyền trên tài nguyên cụ thể được đáp ứng.
-8. Sender constraint hoặc trạng thái thu hồi được kiểm tra nếu profile yêu cầu.
+1. Token matches supported access token type/profile.
+2. Issuer is a trusted authorization server.
+3. Signature is valid using permitted keys and algorithms.
+4. Audience includes the current resource server.
+5. Time claims such as `exp` and `nbf` are valid.
+6. Scopes/permissions suffice for the operation.
+7. Specific resource permissions are satisfied.
+8. Sender constraint or revocation status is checked if required by the profile.
 
-Nếu dùng JWT access token theo RFC 9068, resource server cần tuân thủ profile, bao gồm phân biệt token bằng `typ: at+jwt` và kiểm tra các claims bắt buộc.
+When using RFC 9068 JWT access tokens, resource servers must follow the profile, including distinguishing tokens by `typ: at+jwt` and checking mandatory claims.
 
-### 6.2. BFF không nên biến mình thành authorization server tùy tiện
+### 6.2. The BFF Should Not Act as an Arbitrary Authorization Server
 
-BFF có thể giới hạn endpoint nào được phép gọi và chọn API tương ứng với phiên, nhưng nó không nên tự tạo hoặc tự sửa claims trong access token. Quyền phải do AS cấp và được RS xác minh. BFF có thể áp dụng thêm chính sách giao diện hoặc kiểm tra nghiệp vụ, nhưng resource server vẫn là nơi bảo vệ tài nguyên.
+The BFF can restrict which endpoints are callable and select APIs matching the session, yet it should not forge or alter claims inside access tokens. Permissions must be granted by the AS and verified by the RS. The BFF may enforce extra UI policies or business checks, while the resource server remains the authority protecting resources.
 
-### 6.3. Giới hạn phạm vi API mà BFF công khai
+### 6.3. Scope Down the APIs Exposed by the BFF
 
-BFF nên cung cấp API phục vụ nhu cầu của giao diện, không nhất thiết proxy mọi endpoint phía sau. Một BFF có thể:
+The BFF should expose APIs tailored to frontend needs rather than blindly proxying every backend endpoint. A BFF can:
 
-- Tổng hợp dữ liệu từ nhiều resource server.
-- Chuyển đổi response sang cấu trúc phù hợp giao diện.
-- Giới hạn method và tài nguyên mà phiên có thể yêu cầu.
-- Áp dụng rate limit và kiểm tra dữ liệu đầu vào.
-- Không chuyển tiếp header nhạy cảm không cần thiết.
+- Aggregate data from multiple resource servers.
+- Shape responses into frontend-friendly structures.
+- Restrict methods and resources a session may request.
+- Enforce rate limiting and input validation.
+- Avoid forwarding unnecessary sensitive headers.
 
-Không chuyển tiếp cookie phiên của browser đến resource server nếu API không có hợp đồng rõ ràng yêu cầu điều đó. Thông thường BFF chỉ gửi access token và các metadata cần thiết.
+Do not forward the browser's session cookie to resource servers unless an explicit API contract requires it. Typically, the BFF sends only the access token and required metadata.
 
-## 7. Access token và refresh token được lưu ở đâu?
+## 7. Where Are Access Tokens and Refresh Tokens Stored?
 
-### 7.1. Lưu token phía máy chủ
+### 7.1. Server-Side Token Storage
 
-Trong BFF pattern, access token và refresh token được lưu trong session store hoặc kho token phía máy chủ. Một số nguyên tắc:
+In the BFF pattern, access tokens and refresh tokens reside in a server-side session store or token store. Key principles:
 
-- Chỉ lưu token cần thiết cho phiên.
-- Hạn chế quyền đọc kho phiên/token theo nguyên tắc least privilege.
-- Mã hóa token khi lưu trữ nếu kho dữ liệu hoặc threat model yêu cầu; quản lý khóa mã hóa riêng và an toàn.
-- Không ghi token nguyên văn vào log, trace, error report hoặc analytics.
-- Không trả token trong response BFF cho trình duyệt.
-- Xóa token khi phiên kết thúc hoặc khi credential bị thu hồi theo chính sách.
-- Giới hạn thời gian tồn tại của bản ghi và dữ liệu sao lưu.
+- Store only tokens needed for the session.
+- Restrict read permissions on the session/token store per least privilege.
+- Encrypt tokens at rest when required by data store or threat model; manage encryption keys separately and securely.
+- Never log raw tokens into logs, traces, error reports, or analytics.
+- Never return tokens in BFF responses to the browser.
+- Delete tokens when sessions end or credentials are revoked per policy.
+- Limit retention of records and backups.
 
-Mã hóa at-rest không bảo vệ token nếu attacker chiếm được BFF process hoặc quyền giải mã. Cần bảo vệ cả runtime, secret, quyền truy cập và kênh giao tiếp.
+Encryption at rest does not protect tokens if an attacker compromises the BFF process or decryption privileges. Protect runtime, secrets, access controls, and communication channels alike.
 
-### 7.2. Không đưa token vào nơi lưu phía browser
+### 7.2. Keep Tokens Out of Browser Storage
 
-Mục tiêu của BFF là giảm việc access/refresh token hiện diện trong môi trường trình duyệt. Tránh trả token cho frontend hoặc lưu chúng trong:
+The BFF's goal is minimizing access/refresh token presence in the browser environment. Avoid returning tokens to the frontend or saving them in:
 
 - Local storage.
 - Session storage.
 - IndexedDB.
-- Cookie có thể đọc từ script.
-- URL hoặc fragment.
-- Log phía client, telemetry hoặc error tracking.
+- Script-readable cookies.
+- URLs or fragments.
+- Client-side logs, telemetry, or error tracking.
 
-Cookie phiên vẫn là credential nhạy cảm và có thể bị lạm dụng nếu bị đánh cắp. Nhưng nó là một session handle opaque có thể vô hiệu hóa tập trung, trong khi access/refresh token được giữ và quản lý ở phía máy chủ.
+The session cookie remains a sensitive credential that can be abused if stolen. Yet it is an opaque session handle that can be invalidated centrally, while access/refresh tokens stay protected and managed server-side.
 
-### 7.3. Mã hóa và phân tách dữ liệu
+### 7.3. Encryption and Data Separation
 
-Nếu token được lưu trong kho dữ liệu:
+If tokens are stored in a data store:
 
-- Có thể lưu token dưới dạng ciphertext với khóa quản lý ngoài kho dữ liệu.
-- Tách quyền truy cập dữ liệu phiên khỏi quyền giải mã token khi kiến trúc cho phép.
-- Luân chuyển khóa mã hóa và có quy trình xử lý bản sao lưu.
-- Không dùng cùng một secret cho session ID, ký JWT và mã hóa token store.
-- Giới hạn dữ liệu được trả về khi tra cứu session; không trả token set cho endpoint browser-facing.
+- Store tokens as ciphertext using keys managed outside the data store.
+- Separate session-data read privileges from token-decryption privileges where architecture permits.
+- Rotate encryption keys and govern backup handling.
+- Never reuse the same secret across session IDs, JWT signing, and token-store encryption.
+- Restrict data returned on session lookups; never expose token sets to browser-facing endpoints.
 
-## 8. Refresh token rotation trong BFF
+## 8. Refresh Token Rotation in the BFF
 
-### 8.1. Vì sao BFF cần xử lý refresh?
+### 8.1. Why Should the BFF Handle Refreshes?
 
-Access token thường có thời hạn ngắn. Khi access token hết hạn, BFF có thể dùng refresh token phía máy chủ để xin access token mới. Trình duyệt không cần biết refresh token hoặc thực hiện refresh trực tiếp.
+Access tokens typically have short lifetimes. When an access token expires, the BFF can use the server-side refresh token to obtain a fresh access token. The browser never needs to see the refresh token or execute refreshes directly.
 
 ```mermaid
 sequenceDiagram
@@ -290,166 +290,166 @@ sequenceDiagram
     participant AS as Authorization Server
     participant API as Resource Server
     B->>F: Request + session cookie
-    F->>S: Đọc session và token set
-    S-->>F: Access token hết hạn, refresh token còn hợp lệ
+    F->>S: Read session and token set
+    S-->>F: Access token expired, refresh token valid
     F->>AS: Refresh grant + refresh token
-    AS-->>F: Access token mới + refresh token mới (nếu rotation)
-    F->>S: Lưu token set mới một cách nguyên tử
-    F->>API: Request + access token mới
+    AS-->>F: New access token + new refresh token (if rotating)
+    F->>S: Atomically persist new token set
+    F->>API: Request + new access token
     API-->>F: Response
-    F-->>B: Response nghiệp vụ
+    F-->>B: Business response
 ```
 
-### 8.2. Cập nhật token set an toàn
+### 8.2. Updating Token Sets Safely
 
-Nếu authorization server sử dụng refresh token rotation, refresh token cũ có thể bị vô hiệu hóa sau khi sử dụng. BFF cần:
+If the authorization server enforces refresh token rotation, the old refresh token may be invalidated once used. The BFF must:
 
-1. Khóa hoặc điều phối refresh theo session/token family để tránh nhiều request đồng thời dùng cùng refresh token.
-2. Gửi refresh token hiện tại đến đúng token endpoint.
-3. Nhận access token mới và refresh token mới nếu được cấp.
-4. Cập nhật token set trong session store một cách nguyên tử.
-5. Chỉ tiếp tục request khi token set mới được lưu thành công.
-6. Không tiếp tục dùng refresh token cũ sau khi rotation thành công.
+1. Lock or coordinate refreshes per session/token family so concurrent requests do not reuse the same refresh token.
+2. Send the current refresh token to the exact token endpoint.
+3. Receive the new access token and new refresh token if issued.
+4. Atomically update the token set in the session store.
+5. Proceed with requests only after the new token set is persisted.
+6. Never reuse the old refresh token after successful rotation.
 
-Nếu nhiều request đồng thời cùng phát hiện access token hết hạn, chúng có thể cùng cố refresh. Điều này có thể kích hoạt reuse detection hoặc làm một request thành công nhưng request khác thất bại. BFF cần cơ chế single-flight/lock hoặc điều phối tương đương cho mỗi session/token family.
+If multiple concurrent requests detect an expired access token simultaneously, they could all attempt to refresh. That can trigger reuse detection or cause one request to succeed while others fail. The BFF needs a single-flight/locking or equivalent coordination mechanism per session/token family.
 
-Nếu refresh token bị từ chối hoặc bị phát hiện reuse, BFF nên vô hiệu hóa phiên/credential liên quan và yêu cầu xác thực lại theo chính sách. Không retry vô hạn với refresh token đã bị từ chối.
+If a refresh token is rejected or reuse is detected, the BFF should invalidate the associated session/credentials and prompt re-authentication per policy. Never retry indefinitely with a rejected refresh token.
 
-### 8.3. Khi không có refresh token
+### 8.3. When No Refresh Token Is Present
 
-Không phải token response nào cũng có refresh token. Nếu không có refresh token hoặc refresh không còn hợp lệ, BFF có thể:
+Not every token response includes a refresh token. If no refresh token exists or refresh fails, the BFF can:
 
-- Dùng lại phiên OP qua một authorization flow mới nếu chính sách cho phép.
-- Chuyển người dùng qua đăng nhập/xác thực lại.
-- Kết thúc phiên BFF nếu không thể tiếp tục an toàn.
+- Leverage an active OP session through a new authorization flow if policy permits.
+- Redirect the user through login/re-authentication.
+- Terminate the BFF session if it cannot safely continue.
 
-BFF không tự kéo dài `exp` của access token hoặc sửa claims để làm token có vẻ còn hạn.
+The BFF must never extend an access token's `exp` or alter claims to make an expired token appear valid.
 
-## 9. CSRF: rủi ro quan trọng khi BFF dùng cookie
+## 9. CSRF: A Key Risk When a BFF Uses Cookies
 
-### 9.1. Cookie được trình duyệt tự động gửi
+### 9.1. Browsers Automatically Send Cookies
 
-Khi BFF dùng cookie phiên, trình duyệt có thể tự động đính kèm cookie theo domain/path/SameSite và ngữ cảnh request. Một website độc hại có thể tìm cách khiến trình duyệt người dùng gửi yêu cầu đến BFF trong khi người dùng đang có phiên đăng nhập.
+When a BFF uses a session cookie, browsers can attach it automatically based on domain/path/`SameSite` and request context. A malicious site may try to induce the user's browser to send requests to the BFF while logged in.
 
-Đây là lý do BFF **không tự động loại bỏ CSRF**. Việc access token được giữ phía máy chủ giúp giảm token exposure ở browser, nhưng cookie phiên tạo ra một bề mặt CSRF cần được bảo vệ.
+This is why a BFF **does not automatically eliminate CSRF**. Keeping access tokens server-side lowers browser token exposure, yet the session cookie creates a CSRF surface that must be defended.
 
-### 9.2. Các lớp phòng chống CSRF
+### 9.2. CSRF Defense Layers
 
-Tùy kiến trúc, BFF có thể kết hợp:
+Depending on architecture, the BFF may combine:
 
-- **CSRF token:** giá trị khó đoán gắn với phiên/giao dịch; yêu cầu trình duyệt gửi lại trong custom header hoặc body và BFF kiểm tra.
-- **SameSite cookie:** chọn `Lax` hoặc `Strict` khi phù hợp; dùng `None; Secure` chỉ khi thực sự cần cross-site cookie.
-- **Origin validation:** với request thay đổi trạng thái, kiểm tra `Origin` có khớp origin frontend đã cấu hình.
-- **Referer validation:** có thể dùng như tín hiệu bổ sung khi phù hợp, không dựa vào nó một cách mù quáng.
-- **Custom request header:** có thể buộc request cross-origin qua preflight trong trình duyệt, nhưng vẫn cần kiểm tra server-side.
-- **HTTP method semantics:** không dùng GET/HEAD cho thao tác thay đổi trạng thái.
+- **CSRF tokens:** unpredictable values bound to the session/transaction; require the browser to return them in a custom header or body for BFF validation.
+- **SameSite cookies:** use `Lax` or `Strict` where suitable; use `None; Secure` only when cross-site cookies are strictly necessary.
+- **Origin validation:** on state-changing requests, check that `Origin` matches the configured frontend origin.
+- **Referer validation:** usable as a supplementary signal when appropriate; never rely on it blindly.
+- **Custom request headers:** can force cross-origin requests through browser preflight, though server-side checks remain mandatory.
+- **HTTP method semantics:** never use `GET`/`HEAD` for state-changing operations.
 
-Không có một biện pháp đơn lẻ phù hợp mọi ứng dụng. Cần xác định threat model, cách cookie được gửi và các endpoint có tác động trạng thái.
+No single measure fits every app. Define your threat model, how cookies are sent, and which endpoints mutate state.
 
-### 9.3. State, nonce và CSRF token của BFF không giống nhau
+### 9.3. BFF State, Nonce, and CSRF Tokens Differ
 
-| Cơ chế | Phạm vi bảo vệ | Thời điểm kiểm tra |
+| Mechanism | Protection Scope | When Checked |
 | --- | --- | --- |
-| OAuth `state` | Liên kết authorization response với giao dịch đăng nhập khởi tạo | OAuth callback |
-| OIDC `nonce` | Liên kết ID token với authentication request | Xác minh ID token |
-| CSRF token của BFF | Bảo vệ các request browser → BFF dùng cookie phiên | Các endpoint BFF có rủi ro CSRF |
-| PKCE | Ràng buộc authorization code với bên giữ verifier | Token endpoint |
+| OAuth `state` | Binds authorization response to initiated login transaction | OAuth callback |
+| OIDC `nonce` | Binds ID token to authentication request | ID token verification |
+| BFF CSRF token | Protects browser → BFF requests using session cookies | BFF endpoints with CSRF risk |
+| PKCE | Binds authorization code to holder of the verifier | Token endpoint |
 
-Không tái sử dụng một giá trị cho tất cả cơ chế hoặc bỏ qua một cơ chế vì đã có cơ chế khác.
+Do not reuse one value across all mechanisms or skip one mechanism because another exists.
 
-## 10. CORS và cùng origin trong mô hình BFF
+## 10. CORS and Same-Origin in the BFF Model
 
-Một lợi ích vận hành của BFF là có thể phục vụ giao diện và endpoint BFF dưới cùng origin:
+An operational advantage of a BFF is serving the frontend and BFF endpoints under the same origin:
 
 ```text
 https://app.example.org/       -> Frontend
 https://app.example.org/bff/*  -> BFF
 ```
 
-Khi browser gọi BFF cùng origin, thường không cần CORS cho đường giao tiếp đó. BFF gọi resource server từ phía máy chủ nên CORS của trình duyệt không áp dụng cho lời gọi server-to-server.
+When the browser calls a same-origin BFF, CORS is normally unnecessary on that hop. Because the BFF calls resource servers server-side, browser CORS does not apply to server-to-server calls.
 
-Nếu frontend và BFF nằm ở origin khác nhau, trình duyệt có thể cần CORS:
+If frontend and BFF sit on different origins, browsers may require CORS:
 
-- Cho phép origin frontend cụ thể.
-- Nếu dùng cookie cross-origin với credentials mode `include`, trả `Access-Control-Allow-Credentials: true` và `Access-Control-Allow-Origin` cụ thể; không dùng wildcard.
-- Cho phép các method và header cần thiết, bao gồm custom CSRF header nếu có.
-- Dùng `Vary: Origin` khi response phụ thuộc origin.
-- Vẫn xác minh CSRF token và session ở BFF.
+- Allow the exact frontend origin.
+- If using cross-origin cookies with credentials mode `include`, return `Access-Control-Allow-Credentials: true` and a specific `Access-Control-Allow-Origin`; never use a wildcard.
+- Permit needed methods and headers, including custom CSRF headers if used.
+- Include `Vary: Origin` when responses depend on origin.
+- Still validate CSRF tokens and sessions at the BFF.
 
-CORS không thay thế CSRF protection. Cho phép origin đọc response không có nghĩa request đã được xác thực hoặc được phép thực hiện nghiệp vụ.
+CORS does not replace CSRF protection. Allowing an origin to read a response does not mean a request is authenticated or authorized to mutate state.
 
-## 11. Đăng xuất và thu hồi token
+## 11. Logout and Token Revocation
 
-### 11.1. Kết thúc phiên BFF
+### 11.1. Ending the BFF Session
 
-Khi người dùng đăng xuất, BFF thường cần:
+When a user logs out, the BFF typically must:
 
-1. Xác định session hiện tại.
-2. Vô hiệu hóa session record ở session store.
-3. Xóa cookie phiên bằng cùng tên và phạm vi cookie.
-4. Xóa hoặc đánh dấu token set không còn được sử dụng.
-5. Nếu có refresh token và AS hỗ trợ, gửi yêu cầu revocation theo chính sách.
-6. Phối hợp logout OIDC/OP nếu ứng dụng yêu cầu đăng xuất cả phiên tại OP.
+1. Identify the current session.
+2. Invalidate the session record in the session store.
+3. Delete the session cookie using the matching name and cookie scope.
+4. Delete or mark the token set unusable.
+5. If a refresh token exists and the AS supports revocation, send a revocation request per policy.
+6. Coordinate OIDC/OP logout if the app requires terminating the OP session as well.
 
-Ví dụ xóa cookie:
+Example cookie deletion:
 
 ```http
 Set-Cookie: __Host-bff_session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 ```
 
-Xóa cookie ở browser mà không vô hiệu hóa session record phía máy chủ là chưa đủ. Attacker còn giữ bản sao cookie có thể tiếp tục sử dụng nếu session record vẫn hoạt động.
+Deleting the browser cookie without invalidating the server-side session record is insufficient. An attacker retaining a copy of the cookie could keep using it while the session record remains active.
 
-### 11.2. Access JWT có thể còn hiệu lực sau logout
+### 11.2. Access JWTs May Remain Valid After Logout
 
-Khi BFF xóa session, BFF không còn sử dụng token set đó cho các request mới. Tuy nhiên, access JWT đã phát hành có thể vẫn được resource server chấp nhận đến `exp` nếu resource server chỉ xác minh chữ ký và claims, không kiểm tra trạng thái thu hồi.
+Once the BFF deletes the session, it stops using that token set for new requests. However, an already issued access JWT may remain accepted by resource servers until `exp` if those resource servers check only signatures and claims without checking revocation state.
 
-Nếu cần thu hồi access token trước hạn, hệ thống có thể dùng:
+If early access token revocation is required, the system can employ:
 
-- Access token thời hạn ngắn.
-- OAuth token revocation nếu AS hỗ trợ và có cơ chế để RS nhận biết.
-- Introspection hoặc denylist.
-- Trạng thái phiên/tài khoản được kiểm tra ở RS.
-- Sender-constrained token và biện pháp giảm thiểu replay.
+- Short-lived access tokens.
+- OAuth token revocation if supported by the AS with a mechanism for RS awareness.
+- Introspection or denylists.
+- Session/account state checks at the RS.
+- Sender-constrained tokens and replay mitigations.
 
-Thu hồi refresh token ngăn việc xin token mới bằng refresh credential đó, nhưng không tự làm mọi access JWT đã phát hành mất hiệu lực ngay lập tức.
+Revoking a refresh token blocks minting new tokens with that credential, yet does not automatically invalidate already-issued access JWTs immediately.
 
-## 12. Bảo vệ BFF và giảm thiểu rủi ro XSS
+## 12. Securing the BFF and Mitigating XSS Risks
 
-### 12.1. BFF giảm token exposure, không loại bỏ XSS
+### 12.1. BFF Reduces Token Exposure Without Eliminating XSS
 
-Nếu access token và refresh token không được trả về browser, mã chạy trong trang khó lấy trực tiếp token hơn. Đây là một lợi ích lớn của BFF. Tuy nhiên, XSS vẫn có thể:
+If access and refresh tokens are never returned to the browser, page scripts have a much harder time extracting raw tokens. This is a major BFF advantage. Nevertheless, XSS can still:
 
-- Đọc dữ liệu mà người dùng được phép xem.
-- Gửi request đến BFF bằng cookie phiên hiện có.
-- Thực hiện hành động thay người dùng trong phạm vi phiên.
-- Đọc response mà frontend được phép nhận.
+- Read data the user is permitted to view.
+- Send requests to the BFF using the active session cookie.
+- Perform actions on behalf of the user within session privileges.
+- Read responses the frontend is permitted to receive.
 
-`HttpOnly` ngăn script đọc trực tiếp session cookie, nhưng không ngăn script độc hại gửi request cùng origin vì trình duyệt tự đính kèm cookie.
+`HttpOnly` prevents scripts from reading the session cookie directly, yet does not stop malicious scripts from sending same-origin requests because the browser attaches the cookie automatically.
 
-Do đó vẫn cần:
+Hence, it remains necessary to:
 
-- Ngăn XSS bằng output encoding, sanitization và chính sách nội dung phù hợp.
-- Hạn chế script bên thứ ba và quyền truy cập của chúng.
-- Dùng Content Security Policy (CSP) theo threat model.
-- Bảo vệ CSRF và kiểm tra quyền ở BFF/API.
-- Giới hạn thời hạn phiên và phát hiện hoạt động bất thường.
+- Prevent XSS via output encoding, sanitization, and proper content policies.
+- Restrict third-party scripts and their access.
+- Deploy Content Security Policy (CSP) per threat model.
+- Enforce CSRF defenses and authorization at the BFF/API.
+- Bound session lifetimes and detect anomalous activity.
 
-### 12.2. BFF là một thành phần có quyền cao
+### 12.2. The BFF Is a High-Privilege Component
 
-BFF nắm giữ token có thể truy cập tài nguyên thay mặt người dùng. Nếu BFF bị chiếm quyền, attacker có thể truy cập session store, token set và các API phía sau. Vì vậy:
+The BFF holds tokens capable of accessing resources on users' behalf. If the BFF is compromised, attackers can access the session store, token sets, and downstream APIs. Therefore:
 
-- Giới hạn quyền mạng và quyền dữ liệu của BFF.
-- Bảo vệ secret client và khóa mã hóa token store.
-- Tách môi trường và credential giữa các ứng dụng/tenant.
-- Kiểm tra quyền của từng endpoint BFF.
-- Không tạo proxy mở cho URL tùy ý do browser cung cấp.
-- Chặn SSRF và giới hạn destination của các lời gọi server-to-server.
-- Giới hạn request size, rate và thời gian xử lý.
-- Giám sát việc sử dụng token và không log token nguyên văn.
+- Restrict the BFF's network and data permissions.
+- Protect client secrets and token-store encryption keys.
+- Isolate environments and credentials across applications/tenants.
+- Enforce authorization on every BFF endpoint.
+- Never build an open proxy for arbitrary browser-supplied URLs.
+- Prevent SSRF and restrict server-to-server call destinations.
+- Cap request sizes, rates, and processing timeouts.
+- Monitor token usage and never log raw tokens.
 
-## 13. Triển khai nhiều instance và quản lý session store
+## 13. Multi-Instance Deployment and Session Store Management
 
-Trong môi trường có nhiều BFF instance, phiên cần được truy cập nhất quán:
+In multi-instance BFF environments, sessions must be accessed consistently:
 
 ```mermaid
 flowchart TD
@@ -464,135 +464,135 @@ flowchart TD
     B3 --> API
 ```
 
-Các yêu cầu vận hành:
+Operational requirements:
 
-- Session store có tính sẵn sàng và kiểm soát truy cập phù hợp.
-- Mỗi session ID tra cứu ra đúng token set và trạng thái.
-- Cập nhật refresh token rotation phải nguyên tử hoặc có cơ chế khóa tương đương.
-- Phiên hết hạn phải được dọn dẹp theo chính sách.
-- Backup/replica không làm lộ token hoặc kéo dài credential đã bị thu hồi.
-- Khi session store không khả dụng, BFF phải xử lý theo hướng an toàn; không bỏ qua xác minh phiên hoặc tự tạo phiên mặc định.
+- Session store availability and proper access controls.
+- Every session ID resolves to the exact token set and state.
+- Refresh token rotation updates must be atomic or protected by equivalent locking.
+- Expired sessions must be purged per policy.
+- Backups/replicas must not leak tokens or resurrect revoked credentials.
+- When the session store is unavailable, the BFF must fail closed; never bypass session verification or synthesize default sessions.
 
-Sticky session có thể giảm một số lần tra cứu nhưng không giải quyết nhất quán, thu hồi và failover. Với nhiều instance, shared store hoặc một cơ chế session distribution được thiết kế rõ ràng thường dễ kiểm soát hơn.
+Sticky sessions may reduce lookups yet do not solve consistency, revocation, and failover. Across multiple instances, a shared store or well-designed distributed session mechanism is typically easier to govern.
 
-## 14. BFF và các mô hình lưu token khác
+## 14. BFF vs. Other Token Storage Models
 
-| Tiêu chí | SPA giữ token ở browser | BFF giữ token phía server |
+| Criterion | SPA Holding Tokens in Browser | BFF Holding Tokens Server-Side |
 | --- | --- | --- |
-| Access/refresh token hiện diện ở browser | Có thể có | Không cần trả cho browser |
-| Credential browser gửi đến backend | Thường là access token trực tiếp đến API | Cookie session đến BFF |
-| API call | Browser gọi resource server | BFF gọi resource server |
-| Rủi ro XSS lấy access token | Cao hơn nếu token có thể đọc từ nơi lưu phía browser | Giảm khả năng lấy trực tiếp token; XSS vẫn có thể thao tác qua phiên |
-| Rủi ro CSRF | Phụ thuộc cách credential được gửi; bearer header do trang chủ động thêm có hành vi khác cookie | Cần bảo vệ vì cookie phiên tự động được gửi |
-| Quản lý refresh token | Phía browser hoặc một backend trung gian | Phía BFF |
-| Hạ tầng | Có thể ít thành phần server hơn | Cần BFF và session/token store |
-| Độ trễ | Browser gọi API trực tiếp | Thêm một hop qua BFF |
-| Kiểm soát API theo giao diện | Phân tán giữa frontend/API | Có thể tập trung endpoint và response tại BFF |
+| Access/refresh tokens present in browser | Possibly yes | No need to return to browser |
+| Credential sent by browser to backend | Usually access token directly to API | Session cookie to BFF |
+| API calls | Browser calls resource server | BFF calls resource server |
+| XSS risk of stealing access token | Higher if token is readable from browser storage | Lower direct token theft risk; XSS can still act via session |
+| CSRF risk | Depends on credential transport; JS-attached bearer headers behave differently from cookies | Requires protection because session cookies auto-send |
+| Refresh token management | Browser-side or an intermediary backend | BFF-side |
+| Infrastructure | Potentially fewer server components | Requires BFF and session/token store |
+| Latency | Browser calls API directly | Adds one hop via BFF |
+| UI-specific API control | Split across frontend/API | Can centralize endpoints and responses at BFF |
 
-Không có mô hình nào phù hợp mọi ứng dụng. BFF thường phù hợp khi muốn giữ OAuth token ở phía server và có backend riêng cho giao diện. SPA gọi API trực tiếp có thể phù hợp với một số hệ thống có threat model, cách lưu credential và cơ chế sender constraint được đánh giá kỹ.
+No single model suits every application. BFF fits well when keeping OAuth tokens server-side with a dedicated frontend backend. SPAs calling APIs directly can fit systems whose threat model, credential storage, and sender-constraint mechanisms have been thoroughly evaluated.
 
-## 15. Khi nào nên dùng BFF?
+## 15. When Should You Use a BFF?
 
-BFF đáng cân nhắc khi:
+A BFF is worth considering when:
 
-1. Ứng dụng web muốn tránh để access/refresh token xuất hiện trong môi trường trình duyệt.
-2. Có thể vận hành một backend riêng và session store an toàn.
-3. Giao diện cần tổng hợp dữ liệu từ nhiều API hoặc cần API chuyên biệt cho frontend.
-4. Muốn tập trung quản lý refresh token và chính sách phiên ở phía máy chủ.
-5. Muốn giảm phụ thuộc của frontend vào cấu trúc nội bộ của access token.
-6. Có khả năng xử lý CSRF, session lifecycle, secret management và vận hành BFF.
+1. A web application wants to keep access/refresh tokens out of the browser environment.
+2. Operating a dedicated backend and secure session store is feasible.
+3. The UI needs to aggregate data from multiple APIs or requires frontend-tailored endpoints.
+4. Centralizing refresh token management and server-side session policy is desired.
+5. Reducing frontend coupling to internal access token structure is desired.
+6. The team can handle CSRF, session lifecycle, secret management, and BFF operations.
 
-BFF có thể không cần thiết hoặc không phù hợp khi:
+A BFF may be unnecessary or ill-suited when:
 
-- Client là ứng dụng native/mobile không có mô hình browser cookie tương tự.
-- Hệ thống chỉ là service-to-service và không có trình duyệt/người dùng tương tác.
-- Không thể vận hành BFF hoặc session store với độ sẵn sàng và bảo mật cần thiết.
-- Thêm một hop server gây ảnh hưởng lớn đến độ trễ mà lợi ích không tương xứng.
-- Backend trở thành proxy tổng quát, mở rộng quyền truy cập không kiểm soát.
+- Clients are native/mobile apps lacking an analogous browser cookie model.
+- Traffic is purely service-to-service without interactive browsers/users.
+- Operating a BFF or session store with required availability and security is impractical.
+- Adding a server hop causes unacceptable latency without commensurate benefit.
+- The backend turns into a generic proxy, widening access without control.
 
-Quyết định nên dựa trên threat model, yêu cầu UX, topology hệ thống, năng lực vận hành và loại client.
+Decisions should rest on threat model, UX needs, system topology, operational capability, and client type.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-1. **Đặt access token vào cookie phiên:** làm lẫn session handle với API credential và có thể mở rộng rủi ro khi cookie bị gửi tự động.
-2. **Trả refresh token về frontend:** phá vỡ mục tiêu giữ refresh credential ở server.
-3. **Tin cookie là bằng chứng người dùng có quyền trên mọi API:** BFF vẫn phải xác minh session và API vẫn phải xác minh access token.
-4. **Không xoay session ID sau đăng nhập:** tạo nguy cơ session fixation.
-5. **Dùng cookie nhưng không có CSRF protection:** cookie tự động được gửi trong các ngữ cảnh phù hợp.
-6. **Cho rằng SameSite thay thế hoàn toàn CSRF token:** SameSite là một lớp phòng vệ, cần đánh giá theo luồng và trình duyệt.
-7. **Cho rằng BFF loại bỏ XSS:** XSS vẫn có thể gọi endpoint BFF và đọc dữ liệu được phép.
-8. **Để nhiều request đồng thời refresh cùng một token:** gây race condition và reuse detection ngoài ý muốn.
-9. **Lưu token nguyên văn trong kho dữ liệu/log:** làm tăng hậu quả khi kho hoặc hệ thống quan sát bị lộ.
-10. **Không thu hồi session phía server khi logout:** cookie cũ có thể tiếp tục dùng.
-11. **Cho rằng logout làm access JWT mất hiệu lực tức thì:** RS có thể chấp nhận token đến `exp` nếu không có kiểm tra trạng thái.
-12. **BFF proxy URL tùy ý:** có thể tạo SSRF hoặc biến BFF thành điểm truy cập nội bộ.
-13. **Bỏ qua xác minh JWT ở resource server vì BFF đã xác thực:** làm mất ranh giới tin cậy API.
-14. **Dùng một session store hoặc khóa chung cho mọi ứng dụng:** mở rộng phạm vi thiệt hại giữa các hệ thống.
+1. **Putting the access token into the session cookie:** conflates the session handle with an API credential and can widen exposure when cookies auto-send.
+2. **Returning the refresh token to the frontend:** defeats keeping refresh credentials server-side.
+3. **Treating cookies as proof of authorization on all APIs:** the BFF must still verify sessions and APIs must still verify access tokens.
+4. **Failing to rotate session IDs after login:** introduces session fixation risk.
+5. **Using cookies without CSRF protection:** cookies are sent automatically in matching contexts.
+6. **Assuming SameSite completely replaces CSRF tokens:** `SameSite` is one defense layer and must be assessed per flow and browser.
+7. **Assuming BFF eliminates XSS:** XSS can still call BFF endpoints and read permitted data.
+8. **Letting concurrent requests refresh the same token:** triggers race conditions and unintended reuse detection.
+9. **Storing plaintext tokens in data stores/logs:** magnifies blast radius if stores or observability systems leak.
+10. **Failing to revoke server sessions on logout:** old cookies can remain usable.
+11. **Assuming logout invalidates access JWTs instantly:** RSs may accept tokens until `exp` without state checks.
+12. **Letting the BFF proxy arbitrary URLs:** can cause SSRF or turn the BFF into an internal pivot.
+13. **Skipping JWT verification at the resource server because BFF authenticated:** breaks API trust boundaries.
+14. **Sharing one session store or key across all apps:** widens compromise impact across systems.
 
-## 17. Checklist bảo mật cho mô hình BFF + JWT
+## 17. Security Checklist for BFF + JWT
 
-### Luồng OAuth/OIDC
+### OAuth/OIDC Flows
 
-- [ ] BFF được đăng ký đúng loại client và dùng Authorization Code Flow.
-- [ ] PKCE được sử dụng; client authentication được thực hiện phía server khi cần.
-- [ ] `state` được kiểm tra tại callback.
-- [ ] `nonce` được kiểm tra khi dùng OIDC.
-- [ ] Redirect URI được đăng ký và so khớp chính xác.
-- [ ] ID token được xác minh theo OIDC trước khi dùng claims.
+- [ ] BFF is registered with the right client type and uses Authorization Code Flow.
+- [ ] PKCE is used; client authentication executes server-side when required.
+- [ ] `state` is verified at the callback.
+- [ ] `nonce` is verified when using OIDC.
+- [ ] Redirect URIs are registered and matched exactly.
+- [ ] ID tokens are verified per OIDC before using claims.
 
-### Phiên và cookie
+### Sessions and Cookies
 
-- [ ] Browser chỉ nhận session ID opaque; không nhận access/refresh token.
-- [ ] Cookie có Secure, HttpOnly và SameSite phù hợp.
-- [ ] Session ID có entropy cao và được rotate sau đăng nhập/nâng quyền.
-- [ ] Có idle timeout, absolute timeout và logout phía server.
-- [ ] Cookie được xóa với đúng tên/path/attributes khi kết thúc phiên.
-- [ ] Session store được bảo vệ và chia sẻ nhất quán giữa các instance.
+- [ ] Browser receives only an opaque session ID; never access/refresh tokens.
+- [ ] Cookies have `Secure`, `HttpOnly`, and appropriate `SameSite`.
+- [ ] Session IDs have high entropy and rotate after login/privilege elevation.
+- [ ] Idle timeouts, absolute timeouts, and server-side logout are implemented.
+- [ ] Cookies are cleared with matching name/path/attributes on session termination.
+- [ ] Session store is secured and shared consistently across instances.
 
-### Token store và refresh
+### Token Store and Refresh
 
-- [ ] Token được lưu phía server, giới hạn quyền truy cập và mã hóa khi phù hợp.
-- [ ] Token không xuất hiện trong log, URL, trace hoặc response browser-facing.
-- [ ] Refresh token rotation được xử lý có khóa/điều phối theo session.
-- [ ] Token set mới được lưu nguyên tử trước khi sử dụng tiếp.
-- [ ] Refresh reuse hoặc refresh failure có quy trình thu hồi/yêu cầu đăng nhập lại.
-- [ ] Logout có xử lý refresh token revocation khi hỗ trợ.
+- [ ] Tokens are stored server-side with restricted access and encryption where appropriate.
+- [ ] Tokens never appear in logs, URLs, traces, or browser-facing responses.
+- [ ] Refresh token rotation is guarded with per-session locking/coordination.
+- [ ] New token sets are persisted atomically before further use.
+- [ ] Refresh reuse or refresh failure triggers revocation/re-login procedures.
+- [ ] Logout triggers refresh token revocation where supported.
 
-### CSRF, XSS và CORS
+### CSRF, XSS, and CORS
 
-- [ ] Các endpoint dùng cookie có CSRF protection phù hợp.
-- [ ] Origin được kiểm tra cho request thay đổi trạng thái khi áp dụng.
-- [ ] SameSite được xem là một lớp phòng vệ, không phải biện pháp duy nhất.
-- [ ] Có biện pháp giảm XSS như output encoding, CSP và kiểm soát script bên thứ ba.
-- [ ] CORS chỉ cho phép origin cần thiết; credentialed CORS không dùng wildcard.
-- [ ] Không cho phép preflight đồng nghĩa với cho phép nghiệp vụ.
+- [ ] Cookie-authenticated endpoints enforce appropriate CSRF protection.
+- [ ] `Origin` is validated on state-changing requests where applicable.
+- [ ] `SameSite` is treated as one defense layer, not the sole defense.
+- [ ] XSS mitigations include output encoding, CSP, and third-party script controls.
+- [ ] CORS permits only necessary origins; credentialed CORS never uses wildcards.
+- [ ] Allowing preflight is never equated with authorizing business access.
 
-### Resource server và vận hành
+### Resource Servers and Operations
 
-- [ ] RS tự xác minh access token theo profile, issuer, audience, chữ ký và thời gian.
-- [ ] RS kiểm tra scope/permission và quyền trên tài nguyên.
-- [ ] Có kế hoạch thu hồi access token trước hạn khi yêu cầu.
-- [ ] BFF chỉ gọi các destination được cho phép và có biện pháp chống SSRF.
-- [ ] Có rate limit, input validation, giám sát và xử lý sự cố.
-- [ ] Khóa ký, secret client và khóa mã hóa token store được quản lý riêng.
+- [ ] RS independently verifies access tokens by profile, issuer, audience, signature, and timestamps.
+- [ ] RS enforces scopes/permissions and resource access rights.
+- [ ] Early access token revocation plan exists if required.
+- [ ] BFF calls only permitted destinations with SSRF protections.
+- [ ] Rate limiting, input validation, monitoring, and incident response are in place.
+- [ ] Signing keys, client secrets, and token-store encryption keys are managed separately.
 
-## 18. Kết luận
+## 18. Conclusion
 
-BFF tạo một ranh giới backend giữa trình duyệt và các API. Trong mô hình phổ biến, trình duyệt giữ cookie chứa session ID opaque; BFF giữ access token và refresh token phía máy chủ; BFF gửi access token đến resource server; resource server vẫn xác minh token và quyết định quyền.
+A BFF establishes a backend boundary between browsers and APIs. In the standard pattern, the browser holds a cookie containing an opaque session ID; the BFF stores access and refresh tokens server-side; the BFF sends access tokens to resource servers; resource servers still verify tokens and enforce permissions.
 
-Mô hình này giúp giảm việc access/refresh token xuất hiện trong môi trường trình duyệt và tập trung quản lý refresh token, nhưng đổi lại cần vận hành session store, bảo vệ BFF, xử lý CSRF, quản lý vòng đời phiên và đồng bộ refresh token rotation. `HttpOnly`, `SameSite` và CORS không tự giải quyết toàn bộ các rủi ro này.
+This pattern keeps access/refresh tokens out of the browser environment and centralizes refresh token management, yet requires operating a session store, securing the BFF, defending against CSRF, managing session lifecycles, and synchronizing refresh token rotation. `HttpOnly`, `SameSite`, and CORS do not automatically solve all these risks.
 
-**JWT và BFF đảm nhiệm hai lớp khác nhau:** JWT là định dạng credential có thể được resource server xác minh; BFF là kiến trúc quyết định credential được giữ và chuyển tiếp qua những ranh giới nào. Thiết kế an toàn cần xác minh access token ở resource server, bảo vệ cookie/session ở BFF và có cơ chế thu hồi phù hợp với yêu cầu nghiệp vụ.
+**JWTs and BFFs serve two distinct layers:** JWT is the credential format verifiable by resource servers; BFF is the architecture deciding where credentials are held and across which boundaries they travel. Secure designs verify access tokens at resource servers, protect cookies/sessions at the BFF, and enforce revocation mechanisms aligned with business requirements.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization code, access token và refresh token.
-- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): ràng buộc authorization code với code verifier.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): khuyến nghị bảo mật OAuth 2.0 hiện hành.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, nonce và xác minh OIDC.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi access token và refresh token.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách truyền bearer access token.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session ID, cookie và vòng đời phiên.
-- [OWASP Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): các biện pháp chống CSRF.
-- [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): giảm thiểu XSS.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): authorization codes, access tokens, and refresh tokens.
+- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): binding authorization codes to code verifiers.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): current OAuth 2.0 security best practices.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens, `nonce`, and OIDC verification.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking access tokens and refresh tokens.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): transmitting bearer access tokens.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session IDs, cookies, and session lifecycles.
+- [OWASP Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF countermeasures.
+- [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): XSS mitigation.

@@ -1,10 +1,10 @@
-# Kiểm tra quyền sở hữu đối tượng và tránh truy cập chéo người dùng
+# Verifying Object Ownership and Preventing Cross-User Access
 
-## 1. Đăng nhập hợp lệ không có nghĩa được đọc dữ liệu của người khác
+## 1. Valid Sign-In Does Not Mean Reading Someone Else's Data
 
-Một hệ thống sử dụng JSON Web Token (JWT) có thể xác minh thành công access token và nhận diện người gọi là một người dùng hợp lệ. Tuy nhiên, điều đó chưa chứng minh người dùng có quyền truy cập mọi hồ sơ, đơn hàng, hóa đơn, tài liệu hoặc tệp trong hệ thống.
+A system using JSON Web Tokens (JWT) can successfully verify an access token and identify the caller as a valid user. However, that still does not prove the user is authorized to access every profile, order, invoice, document, or file in the system.
 
-Ví dụ, một ứng dụng quản lý hồ sơ cá nhân có hai người dùng:
+For example, a personal profile application has two users:
 
 ~~~text
 User A: user-100
@@ -14,39 +14,39 @@ Profile P-A: owner = user-100
 Profile P-B: owner = user-200
 ~~~
 
-User A gửi request:
+User A sends a request:
 
 ~~~http
 GET /profiles/P-A HTTP/1.1
 Authorization: Bearer <token-of-user-A>
 ~~~
 
-API xác minh JWT, đọc claim sub = user-100, tải hồ sơ P-A và kiểm tra chủ sở hữu. Request có thể được cho phép.
+The API verifies the JWT, reads sub = user-100, loads profile P-A, and checks the owner. The request may be allowed.
 
-Nhưng nếu User A thay ID thành P-B:
+However, if User A changes the ID to P-B:
 
 ~~~http
 GET /profiles/P-B HTTP/1.1
 Authorization: Bearer <token-of-user-A>
 ~~~
 
-thì API phải từ chối nếu User A không có quan hệ chia sẻ, vai trò quản lý hoặc quyền đặc biệt đối với hồ sơ P-B. Việc token vẫn hợp lệ không thay đổi chủ sở hữu của hồ sơ.
+the API must deny access unless User A has a valid share relationship, manager role, or special privilege for profile P-B. That the token remains valid does not change who owns the profile.
 
-Đây là bài toán **kiểm tra quyền sở hữu đối tượng (ownership authorization)** và **ngăn truy cập chéo người dùng (cross-user access)**. Mỗi request cần xác minh quan hệ giữa chủ thể đã xác thực và tài nguyên thực tế.
+This is the problem of **ownership authorization** and **preventing cross-user access**. Every request must verify the relationship between the authenticated principal and the actual resource.
 
-> **JWT cho biết token đại diện cho chủ thể nào; dữ liệu tài nguyên và chính sách của ứng dụng mới xác định chủ thể đó có quyền với đối tượng nào.**
+> **A JWT tells you which principal the token represents; the resource data and application policy determine which objects that principal may access.**
 
-Bài học này thuộc phạm vi Security chung của JSON Web Token (JWT), áp dụng cho API và ứng dụng nói chung. Các nguyên tắc không phụ thuộc một ngôn ngữ lập trình hoặc framework cụ thể.
+This lesson falls under general Security for JSON Web Tokens (JWT), applying to APIs and applications in general. The principles are independent of any specific programming language or framework.
 
-## 2. Chủ sở hữu, chủ thể và người thực hiện hành động
+## 2. Owner, Principal, and Actor
 
-Trong một quyết định quyền, cần phân biệt ba vai trò:
+In an authorization decision, distinguish three roles:
 
-- **Principal:** chủ thể đã được xác định từ JWT đã xác minh, ví dụ người dùng hoặc tài khoản dịch vụ.
-- **Owner:** chủ sở hữu hoặc thực thể chịu trách nhiệm đối với tài nguyên theo mô hình nghiệp vụ.
-- **Actor:** chủ thể thực hiện hành động hiện tại. Actor có thể trùng principal hoặc là một dịch vụ/người đại diện thực hiện thay mặt principal.
+- **Principal:** the subject identified from the verified JWT, such as a user or service account.
+- **Owner:** the owner or entity accountable for the resource under the business model.
+- **Actor:** the entity executing the current action. The actor may be the same as the principal or a service/delegate acting on the principal's behalf.
 
-Ví dụ:
+Example:
 
 ~~~text
 Principal: user-100
@@ -56,9 +56,9 @@ Owner: user-100
 Action: document.read
 ~~~
 
-Nếu người dùng A đọc tài liệu của mình, principal và owner có thể trùng nhau.
+When User A reads their own document, principal and owner match.
 
-Trong một trường hợp khác:
+In another case:
 
 ~~~text
 Principal: user-100
@@ -68,13 +68,13 @@ Owner: user-100
 Action: document.read
 ~~~
 
-Một nhân viên hỗ trợ đang thao tác thay mặt user-100. Đây không phải quyền sở hữu của nhân viên hỗ trợ; nó là một quan hệ ủy quyền cần được kiểm tra riêng.
+A support agent is operating on behalf of user-100. This is not the support agent's own ownership; it is a delegation relationship that must be verified separately.
 
-Không nên rút gọn mọi trường hợp thành điều kiện so sánh một ID. Hệ thống cần xác định **ai là chủ thể, ai đang hành động, tài nguyên thuộc về ai và quan hệ nào cho phép hành động đó**.
+Do not reduce all cases to a single ID equality check. The system must identify **who the principal is, who is acting, who owns the resource, and which relationship permits the action**.
 
-### 2.1. Nhận diện chủ thể từ JWT
+### 2.1. Identifying the Principal from a JWT
 
-Một JWT access token có thể chứa:
+A JWT access token may contain:
 
 ~~~json
 {
@@ -86,13 +86,13 @@ Một JWT access token có thể chứa:
 }
 ~~~
 
-Đây là payload minh họa đã giải mã, không phải token hoàn chỉnh có chữ ký thực. Các claim iss, sub, aud và exp có ngữ nghĩa theo JWT; scope phụ thuộc profile/hợp đồng phát hành.
+This is an illustrative decoded payload, not a complete token with a real signature. Claims iss, sub, aud, and exp carry JWT meanings; scope depends on the issuance profile/contract.
 
-Khi ánh xạ chủ thể sang tài khoản nội bộ, nên xét cặp **(iss, sub)** vì subject thường chỉ duy nhất trong không gian định danh của issuer. Không mặc định sub luôn là ID của người dùng trong cơ sở dữ liệu nghiệp vụ.
+When mapping the subject to an internal account, use the **(iss, sub)** pair because subject is typically unique only within an issuer's namespace. Never assume sub is always the database user ID.
 
-### 2.2. Owner ID phải lấy từ tài nguyên đáng tin cậy
+### 2.2. Owner ID Must Come from Authoritative Resource Data
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ~~~json
 {
@@ -101,101 +101,101 @@ Giả sử client gửi:
 }
 ~~~
 
-API không được tin owner_id do client cung cấp để kết luận P-200 thuộc user-100. Server phải tải hồ sơ từ nguồn dữ liệu có thẩm quyền và lấy owner thực tế từ bản ghi.
+The API must never trust the client-supplied owner_id to conclude P-200 belongs to user-100. The server must load the profile from an authoritative data source and read the real owner from the record.
 
-Tương tự, các thuộc tính sau phải được kiểm soát:
+Similarly, the following attributes must be controlled:
 
-- **owner_id:** chủ sở hữu hiện tại.
-- **created_by:** người tạo bản ghi.
-- **tenant_id:** tổ chức sở hữu hoặc quản lý dữ liệu.
-- **shared_with:** danh sách hoặc quan hệ chia sẻ.
-- **delegated_to:** người được ủy quyền.
-- **status:** trạng thái nghiệp vụ ảnh hưởng quyền thao tác.
+- **owner_id:** current owner.
+- **created_by:** record creator.
+- **tenant_id:** owning or managing organization.
+- **shared_with:** sharing list or relationships.
+- **delegated_to:** delegated actor.
+- **status:** business state affecting permitted operations.
 
-Client có thể gửi các giá trị này như dữ liệu đầu vào của một quy trình đặc biệt, nhưng API phải xác minh quyền thay đổi chúng và không được tự động gán chúng vào tài nguyên.
+Clients may supply such values as inputs to specialized workflows, but the API must verify authorization to change them and must never bind them blindly onto resources.
 
-## 3. Ownership authorization khác với authentication và scope
+## 3. How Ownership Authorization Differs from Authentication and Scope
 
-| Lớp | Ý nghĩa | Ví dụ |
+| Layer | Meaning | Example |
 | --- | --- | --- |
-| **Authentication** | Xác minh token và nhận diện chủ thể. | JWT hợp lệ, principal là user-100. |
-| **Endpoint/function authorization** | Kiểm tra chủ thể có thể gọi chức năng hay không. | Token có scope profile:read. |
-| **Ownership authorization** | Kiểm tra quan hệ giữa principal và object. | profile.owner_id = user-100. |
-| **Relationship/exception policy** | Kiểm tra quyền bổ sung ngoài ownership trực tiếp. | Tài liệu được chia sẻ cho user-100 hoặc user-100 là người giám hộ hợp lệ. |
+| **Authentication** | Verify token and identify principal. | Valid JWT, principal is user-100. |
+| **Endpoint/function authorization** | Check whether principal may invoke the capability. | Token has scope profile:read. |
+| **Ownership authorization** | Check relationship between principal and object. | profile.owner_id = user-100. |
+| **Relationship/exception policy** | Check supplemental privileges beyond direct ownership. | Document shared with user-100 or user-100 is an authorized guardian. |
 
-Scope profile:read là điều kiện có thể cần để đọc hồ sơ, nhưng không tự động cho phép đọc hồ sơ của tất cả người dùng. Quyền đọc một loại tài nguyên và quyền đọc một bản ghi cụ thể là hai câu hỏi khác nhau.
+Scope profile:read may be necessary to read profiles, yet it does not grant permission to read everyone's profile. Permission to read a resource type and permission to read a specific record are two separate questions.
 
-Một chính sách đơn giản:
+A simple policy:
 
 ~~~text
-ALLOW profile.read khi:
-    JWT hợp lệ cho Profile API
-    AND token có scope profile:read
-    AND principal được xác định
+ALLOW profile.read when:
+    JWT is valid for Profile API
+    AND token has scope profile:read
+    AND principal is identified
     AND (
         profile.owner_id = principal.id
-        OR có quan hệ chia sẻ còn hiệu lực
-        OR có quyền đại diện/quản trị hợp lệ
+        OR active sharing relationship exists
+        OR valid delegation/admin right exists
     )
 
-Mọi trường hợp khác: DENY
+All other cases: DENY
 ~~~
 
-Nếu API chỉ kiểm tra JWT và scope rồi tải profile theo ID, API có thể mắc lỗi truy cập chéo người dùng.
+If an API only verifies JWT and scope before loading a profile by ID, it is vulnerable to cross-user access.
 
-## 4. IDOR và BOLA trong truy cập chéo người dùng
+## 4. IDOR and BOLA in Cross-User Access
 
-**Insecure Direct Object Reference (IDOR)** mô tả tình huống ứng dụng dùng một định danh trực tiếp do client tham chiếu nhưng không kiểm tra quyền phù hợp trên đối tượng đó.
+**Insecure Direct Object Reference (IDOR)** describes situations where an application uses a client-referenced direct identifier without checking proper authorization on that object.
 
-**Broken Object Level Authorization (BOLA)** là thuật ngữ trong OWASP API Security Top 10 mô tả lỗi API không thực thi đúng quyền của chủ thể đối với object được yêu cầu.
+**Broken Object Level Authorization (BOLA)** is the OWASP API Security Top 10 term for APIs failing to enforce principal permissions on requested objects.
 
-Ví dụ:
+Example:
 
 ~~~text
-User A có token hợp lệ.
-User A có scope order:read.
-API nhận GET /orders/ORDER-200.
-ORDER-200 thuộc User B.
-API chỉ kiểm tra token và scope rồi trả đơn hàng.
+User A has a valid token.
+User A has scope order:read.
+API receives GET /orders/ORDER-200.
+ORDER-200 belongs to User B.
+API only checks token and scope and returns the order.
 ~~~
 
-Đây là lỗi ownership authorization. Việc ID là UUID khó đoán không giải quyết nguyên nhân: người dùng có thể lấy ID từ email, lịch sử trình duyệt, log, liên kết chia sẻ, dữ liệu xuất hoặc một endpoint khác.
+This is an ownership authorization flaw. Using hard-to-guess UUIDs does not fix the root cause: users can still obtain IDs from emails, browser history, logs, share links, exports, or other endpoints.
 
-### 4.1. Các vị trí ID có thể xuất hiện
+### 4.1. Places Where IDs Can Appear
 
-Đừng chỉ kiểm tra ID ở URL path. Object ID có thể được gửi qua:
+Do not check IDs solely in the URL path. Object IDs may be sent via:
 
-- Path parameter: /orders/{orderId}.
-- Query parameter: ?orderId=...
+- Path parameters: /orders/{orderId}.
+- Query parameters: ?orderId=...
 - JSON body: {"order_id":"..."}.
-- Header tùy chỉnh.
-- Danh sách ID trong bulk request.
-- ID cha và ID con trong endpoint lồng nhau.
-- Cursor, export job ID hoặc file ID.
-- GraphQL argument hoặc nested field.
+- Custom headers.
+- ID lists in bulk requests.
+- Parent and child IDs in nested endpoints.
+- Cursors, export job IDs, or file IDs.
+- GraphQL arguments or nested fields.
 
-Mỗi đường truy cập phải đưa ra quyết định quyền trên đúng object.
+Every access path must make an authorization decision on the actual target object.
 
-### 4.2. Thay ID là một phép thử bảo mật cơ bản
+### 4.2. ID Swapping Is a Basic Security Test
 
-Với hai người dùng A và B:
+With two users A and B:
 
 ~~~text
-User A + Resource A -> ALLOW nếu chính sách cho phép
-User A + Resource B -> DENY nếu không có quan hệ bổ sung
-User B + Resource B -> ALLOW nếu chính sách cho phép
-User B + Resource A -> DENY nếu không có quan hệ bổ sung
+User A + Resource A -> ALLOW if policy permits
+User A + Resource B -> DENY unless supplemental relationship exists
+User B + Resource B -> ALLOW if policy permits
+User B + Resource A -> DENY unless supplemental relationship exists
 ~~~
 
-Kiểm thử nên thực hiện cả khi ID tuần tự, UUID, ID được lấy từ response hợp lệ và ID được truyền qua body hoặc query.
+Test with sequential IDs, UUIDs, IDs leaked in valid responses, and IDs passed in body or query.
 
-## 5. Các mô hình quan hệ sở hữu
+## 5. Ownership Relationship Models
 
-Không phải mọi tài nguyên đều có đúng một owner. Mô hình dữ liệu cần phản ánh đúng quan hệ nghiệp vụ.
+Not every resource has exactly one owner. Data models must reflect actual business relationships.
 
-### 5.1. Một owner duy nhất
+### 5.1. Single Owner
 
-Ví dụ hồ sơ cá nhân hoặc ghi chú riêng:
+For example, personal profiles or private notes:
 
 ~~~text
 profile_id | owner_id
@@ -204,17 +204,17 @@ P-100      | user-100
 P-200      | user-200
 ~~~
 
-Chính sách:
+Policy:
 
 ~~~text
-ALLOW profile.read nếu profile.owner_id = principal.id
+ALLOW profile.read if profile.owner_id = principal.id
 ~~~
 
-Mô hình này dễ hiểu, nhưng vẫn cần xác minh loại hành động và trạng thái. Chủ sở hữu có thể được đọc nhưng không được xóa một bản ghi đang bị lưu trữ theo quy định.
+This model is easy to reason about, yet still requires checking action type and state. An owner might be allowed to read a record while forbidden from deleting one under regulatory retention.
 
-### 5.2. Một tài nguyên thuộc về tổ chức
+### 5.2. Organization-Owned Resource
 
-Một hóa đơn có thể thuộc công ty chứ không thuộc một nhân viên:
+An invoice may belong to a company rather than an individual employee:
 
 ~~~text
 invoice_id | tenant_id | created_by
@@ -224,20 +224,20 @@ INV-200    | company-a | user-200
 INV-300    | company-b | user-100
 ~~~
 
-User-100 tạo INV-300 không có nghĩa họ sở hữu hoặc được xem hóa đơn đó. Tư cách thành viên của company-b, quyền theo role và chính sách của tổ chức mới quyết định truy cập.
+That user-100 created INV-300 does not mean they own or may view that invoice. Company-b membership, role permissions, and organization policies govern access.
 
-Phải phân biệt:
+Distinguish:
 
-- **tenant owner:** tổ chức sở hữu dữ liệu.
-- **record creator:** chủ thể đã tạo bản ghi.
-- **business owner:** người chịu trách nhiệm nghiệp vụ.
-- **current assignee:** người đang được giao xử lý.
+- **tenant owner:** the organization owning the data.
+- **record creator:** the principal who created the record.
+- **business owner:** the person accountable in the business process.
+- **current assignee:** the person currently assigned to handle it.
 
-Các trường này không đồng nghĩa. Không dùng created_by thay owner_id nếu nghiệp vụ cho phép chuyển giao hoặc phân công lại.
+These fields are not synonymous. Do not use created_by in place of owner_id when business workflows permit handoffs or reassignment.
 
-### 5.3. Nhiều người cùng sở hữu
+### 5.3. Co-Ownership (Multiple Owners)
 
-Một workspace, dự án hoặc tài khoản chung có thể có nhiều chủ sở hữu:
+A shared workspace, project, or joint account can have multiple owners:
 
 ~~~text
 resource_id | principal_id | relation
@@ -247,11 +247,11 @@ WS-100      | user-200     | owner
 WS-100      | user-300     | editor
 ~~~
 
-Khi đó, ownership là một quan hệ nhiều-nhiều. API phải tra cứu quan hệ và kiểm tra loại quan hệ có đủ cho action hay không. Người là editor không mặc nhiên được xóa workspace hoặc chuyển quyền sở hữu.
+Here, ownership is a many-to-many relationship. The API must query the relationship and check whether the relation type suffices for the action. An editor is not automatically allowed to delete the workspace or transfer ownership.
 
-### 5.4. Chia sẻ và cộng tác
+### 5.4. Sharing and Collaboration
 
-Một tài liệu có thể thuộc user-100 nhưng được chia sẻ cho user-200:
+A document may belong to user-100 while shared with user-200:
 
 ~~~text
 document_id | principal_id | permission
@@ -261,11 +261,11 @@ DOC-100     | user-200     | reader
 DOC-100     | user-300     | editor
 ~~~
 
-User-200 có thể đọc nhờ quan hệ chia sẻ, nhưng không trở thành owner. Khi chia sẻ bị thu hồi, API cần nhận biết trạng thái mới theo yêu cầu thu hồi của hệ thống.
+User-200 can read via the share relationship without becoming the owner. When sharing is revoked, the API must observe the new state per the system's revocation requirements.
 
-### 5.5. Delegation và đại diện
+### 5.5. Delegation and Acting On Behalf Of
 
-Một người có thể được ủy quyền thao tác thay mặt người khác:
+One person may be delegated to act on behalf of another:
 
 ~~~text
 delegator = user-100
@@ -275,96 +275,96 @@ actions   = [account.read, payment.create]
 validity  = 2026-11-01 through 2026-11-30
 ~~~
 
-Ủy quyền cần có phạm vi, action, thời hạn và điều kiện rõ ràng. Việc được ủy quyền không biến delegate thành owner. Khi đánh giá request, cần biết ai là người được đại diện, ai là actor và quyền nào đã được trao.
+Delegation must specify scope, actions, time bounds, and explicit conditions. Being delegated does not turn the delegate into an owner. When evaluating a request, know who is represented, who the actor is, and what privileges were delegated.
 
-## 6. Kiểm tra owner và quan hệ cho từng action
+## 6. Checking Owner and Relationships per Action
 
-Quyền sở hữu không nhất thiết bao gồm mọi hành động. Một chính sách cần định nghĩa riêng:
+Ownership does not necessarily include every action. A policy must define separately:
 
-| Action | Điều kiện ví dụ |
+| Action | Example Conditions |
 | --- | --- |
-| **Read** | Owner hoặc người được chia sẻ có quyền đọc. |
-| **Update** | Owner hoặc editor; chỉ các trường được phép. |
-| **Delete** | Owner có quyền xóa và tài nguyên chưa bị khóa/retention. |
-| **Transfer ownership** | Owner hiện tại hoặc quản trị viên có quyền chuyển giao; người nhận hợp lệ. |
-| **Share** | Owner hoặc người có permission chia sẻ; không được cấp vượt quyền của mình. |
-| **Approve** | Người duyệt được chỉ định, không vi phạm tách nhiệm vụ và trạng thái cho phép. |
-| **Export** | Có quyền đọc tập dữ liệu và quyền xuất dữ liệu theo chính sách. |
+| **Read** | Owner or shared user with read access. |
+| **Update** | Owner or editor; allowed fields only. |
+| **Delete** | Owner with delete rights and resource not locked/retained. |
+| **Transfer ownership** | Current owner or authorized admin; eligible recipient. |
+| **Share** | Owner or principal with share permission; cannot grant above own privileges. |
+| **Approve** | Designated approver, no separation-of-duties violation, allowed state. |
+| **Export** | Read access to dataset and export permission per policy. |
 
-### 6.1. Quyền đọc
+### 6.1. Read Permission
 
-Một user có thể xem tài liệu nếu là owner, được chia sẻ hoặc có quan hệ nghiệp vụ được công nhận. API phải đánh giá quan hệ đó ở thời điểm request theo mức nhất quán yêu cầu.
+A user may view a document if they are the owner, shared on it, or hold a recognized business relationship. The API must evaluate that relationship at request time with required consistency.
 
-### 6.2. Quyền sửa
+### 6.2. Update Permission
 
-Có quyền đọc không có nghĩa có quyền sửa. Người được chia sẻ với vai trò reader không thể cập nhật nội dung hoặc thay owner.
+Read permission does not imply update permission. Someone shared as a reader cannot modify content or change owners.
 
-Ngoài kiểm tra object, API phải lọc trường được phép cập nhật. Ví dụ người dùng có thể đổi title nhưng không thể đổi owner_id, tenant_id, classification hoặc approved.
+Beyond checking the object, the API must filter updatable fields. For example, a user may change title but not owner_id, tenant_id, classification, or approved.
 
-### 6.3. Quyền xóa
+### 6.3. Delete Permission
 
-Xóa có thể cần điều kiện bổ sung:
+Deletion may require extra conditions:
 
-- Chủ sở hữu hiện tại.
-- Tài nguyên chưa bị khóa.
-- Không còn nghĩa vụ lưu trữ.
-- Không có giao dịch liên quan đang xử lý.
-- Không bị policy/legal hold ngăn xóa.
+- Current ownership.
+- Resource not locked.
+- No remaining retention obligation.
+- No in-flight dependent transactions.
+- Not blocked by policy/legal hold.
 
-Không nên coi quyền update tổng quát là quyền delete.
+Never treat generic update permission as delete permission.
 
-### 6.4. Chuyển quyền sở hữu
+### 6.4. Ownership Transfer
 
-Chuyển owner là thao tác nhạy cảm vì nó thay đổi ai có quyền kiểm soát tài nguyên. API cần:
+Transferring ownership is sensitive because it changes who controls the resource. The API must:
 
-1. Xác minh người chuyển là owner hiện tại hoặc actor có quyền quản trị phù hợp.
-2. Xác minh người nhận tồn tại và đủ điều kiện nhận.
-3. Kiểm tra tenant hoặc phạm vi tổ chức có cho phép chuyển giao không.
-4. Xác định quan hệ chia sẻ, delegate và quyền cũ sẽ được giữ, chuyển hay thu hồi.
-5. Thực hiện cập nhật có kiểm soát đồng thời.
-6. Ghi audit về owner cũ, owner mới, actor, lý do và thời điểm.
+1. Verify the initiator is the current owner or an actor with appropriate admin privileges.
+2. Verify the recipient exists and is eligible to receive ownership.
+3. Check whether tenant or organizational boundaries permit the transfer.
+4. Determine whether existing shares, delegations, and prior rights are preserved, transferred, or revoked.
+5. Execute the update with concurrency control.
+6. Audit the old owner, new owner, actor, reason, and timestamp.
 
-Không cho client gửi owner_id mới trong một request cập nhật thông thường rồi tự động ghi vào bản ghi.
+Never let clients submit a new owner_id inside an ordinary update request and write it blindly to the record.
 
-## 7. Tạo tài nguyên: gán owner từ danh tính đã xác minh
+## 7. Resource Creation: Assigning Owner from Verified Identity
 
-Một lỗi phổ biến là tin owner do client gửi:
+A common mistake is trusting client-sent owner fields:
 
 ~~~json
 {
-  "title": "Ghi chú cá nhân",
+  "title": "Personal Note",
   "owner_id": "user-999"
 }
 ~~~
 
-Nếu request được gửi bởi user-100 và API chấp nhận owner_id tùy ý, user-100 có thể tạo tài nguyên dưới danh nghĩa người khác hoặc lợi dụng quy trình để thao túng quyền.
+If the request is sent by user-100 and the API accepts arbitrary owner_id, user-100 can create resources under someone else's name or abuse workflows to manipulate permissions.
 
-Đối với tài nguyên cá nhân, một quy tắc an toàn thường là:
+For personal resources, a standard safe rule is:
 
 ~~~text
 owner_id = verifiedPrincipal.id
 ~~~
 
-Server lấy principal từ JWT đã xác minh và gán owner theo chính sách. Client có thể không cần gửi owner_id.
+The server reads the principal from the verified JWT and assigns ownership per policy. The client may not even need to send owner_id.
 
-Nếu nghiệp vụ cho phép tạo tài nguyên thay mặt người khác, cần một action riêng như resource.create_for_user, kiểm tra quyền ủy quyền và ghi nhận actor cùng subject được đại diện.
+If business logic permits creating resources on behalf of another person, require a dedicated action like resource.create_for_user, verify delegation rights, and record both actor and represented subject.
 
-### 7.1. Không nhầm created_by và owner_id
+### 7.1. Do Not Confuse created_by and owner_id
 
 ~~~text
 created_by = user-100
 owner_id   = user-200
 ~~~
 
-Trạng thái này có thể hợp lệ khi user-100 tạo hồ sơ thay mặt user-200 theo quy trình được ủy quyền. Quyền sở hữu và dấu vết người tạo phải được lưu riêng nếu nghiệp vụ cần cả hai.
+This state can be valid when user-100 creates a record on behalf of user-200 under an authorized workflow. Ownership and creator provenance must be stored separately when the business needs both.
 
-## 8. Chống mass assignment và thay đổi thuộc tính sở hữu
+## 8. Preventing Mass Assignment and Ownership Attribute Tampering
 
-Giả sử API nhận request cập nhật:
+Suppose an API receives an update request:
 
 ~~~json
 {
-  "display_name": "Tài liệu mới",
+  "display_name": "New Document",
   "owner_id": "user-999",
   "tenant_id": "company-b",
   "shared_with": ["user-999"],
@@ -372,31 +372,31 @@ Giả sử API nhận request cập nhật:
 }
 ~~~
 
-Nếu API tự động sao chép tất cả trường vào tài nguyên, client có thể:
+If the API binds all fields onto the resource automatically, the client can:
 
-- Chuyển quyền sở hữu sang tài khoản khác.
-- Chuyển tài nguyên sang tenant khác.
-- Tự chia sẻ với một người dùng.
-- Tự nâng quyền truy cập.
+- Transfer ownership to another account.
+- Move the resource into another tenant.
+- Self-share with another user.
+- Escalate its own access level.
 
-Đây là nhóm lỗi **mass assignment / over-posting**. Quyền cập nhật object không đồng nghĩa quyền sửa mọi thuộc tính.
+This is the **mass assignment / over-posting** vulnerability class. Permission to update an object does not mean permission to update all attributes.
 
-Nên chia trường theo mức tin cậy:
+Categorize fields by trust level:
 
-| Nhóm trường | Ví dụ | Cách xử lý |
+| Field Group | Example | Handling |
 | --- | --- | --- |
-| Client có thể sửa | title, description | Cho phép sau khi kiểm tra update permission. |
-| Server quản lý | owner_id, tenant_id, created_by | Không bind trực tiếp từ payload thông thường. |
-| Quy trình đặc biệt | shared_with, access_level, delegate | Chỉ thay đổi qua action riêng có policy. |
-| Trạng thái nghiệp vụ | approved, paid, archived | Chỉ chuyển qua transition hợp lệ và actor có quyền. |
+| Client-editable | title, description | Allow after verifying update permission. |
+| Server-managed | owner_id, tenant_id, created_by | Never bind directly from ordinary payloads. |
+| Specialized workflows | shared_with, access_level, delegate | Modify only through dedicated policy-enforced actions. |
+| Business state | approved, paid, archived | Transition only through valid transitions and authorized actors. |
 
-Hợp đồng request nên chỉ định rõ trường được chấp nhận. Nếu client gửi trường nhạy cảm không được hỗ trợ, API có thể từ chối request hoặc bỏ qua theo một quy tắc được công bố; không được âm thầm gán trường đó vào tài nguyên.
+Request contracts should explicitly specify accepted fields. If a client sends unsupported sensitive fields, the API can reject the request or ignore them per published rule; never silently bind them onto the resource.
 
-## 9. Truy vấn tài nguyên trong phạm vi người dùng
+## 9. Querying Resources Within User Scope
 
-Kiểm tra quyền sau khi tải object có thể đúng nếu được thực hiện đầy đủ, nhưng truy vấn ngay trong phạm vi principal thường giúp giảm nguy cơ trả nhầm object và giảm việc tải dữ liệu ngoài quyền.
+Checking permissions after loading an object can be correct if done thoroughly, yet querying directly within the principal's scope reduces the chance of accidentally returning unauthorized objects and avoids fetching out-of-scope data.
 
-### 9.1. Mẫu truy vấn nguy hiểm
+### 9.1. Dangerous Query Pattern
 
 ~~~sql
 SELECT *
@@ -404,9 +404,9 @@ FROM documents
 WHERE document_id = :document_id;
 ~~~
 
-Truy vấn chỉ tìm theo ID. Nếu code phía sau quên kiểm tra owner hoặc relationship, object của người khác có thể bị trả về.
+This query searches solely by ID. If downstream code omits owner or relationship checks, someone else's object can be returned.
 
-### 9.2. Giới hạn theo owner
+### 9.2. Scoping by Owner
 
 ~~~sql
 SELECT *
@@ -415,11 +415,11 @@ WHERE document_id = :document_id
   AND owner_id = :verified_principal_id;
 ~~~
 
-verified_principal_id phải được ánh xạ từ principal đã xác minh. Không lấy giá trị này từ request body.
+verified_principal_id must come from the verified principal, never from the request body.
 
-### 9.3. Giới hạn theo quan hệ
+### 9.3. Scoping by Relationship
 
-Với mô hình có chia sẻ, truy vấn cần xét quan hệ được phép:
+In sharing models, queries must account for authorized relationships:
 
 ~~~sql
 SELECT d.*
@@ -438,88 +438,88 @@ WHERE d.document_id = :document_id
   );
 ~~~
 
-Đây là ví dụ truy vấn minh họa. Quyền thực tế cần phân biệt reader/editor và action cụ thể; truy vấn cho phép đọc không tự cho phép cập nhật hoặc xóa.
+This is an illustrative query. Real authorization must distinguish reader/editor and specific actions; a query permitting reads does not automatically permit updates or deletions.
 
-### 9.4. Danh sách tài nguyên
+### 9.4. Resource Listings
 
-Một endpoint:
+An endpoint:
 
 ~~~http
 GET /my/documents?page=1
 Authorization: Bearer <access-token>
 ~~~
 
-nên xác định tập tài nguyên mà principal được phép xem trước khi áp dụng pagination:
+must resolve the set of resources the principal is authorized to view before applying pagination:
 
 ~~~text
-1. Xác minh principal.
-2. Xác định tài nguyên do principal sở hữu hoặc được chia sẻ hợp lệ.
-3. Áp dụng bộ lọc tìm kiếm trên tập được phép.
-4. Tính total và phân trang trên tập đó.
-5. Trả metadata chỉ phản ánh tài nguyên được phép.
+1. Verify principal.
+2. Determine resources owned by or validly shared with principal.
+3. Apply search filters within that authorized set.
+4. Compute totals and paginate over that set.
+5. Return metadata reflecting only authorized resources.
 ~~~
 
-Nếu tải toàn bộ tài liệu rồi lọc sau khi phân trang, hệ thống có thể làm lộ total, thứ tự, cursor hoặc tạo các trang rỗng bất thường.
+Loading all documents and filtering after pagination can leak totals, ordering, cursors, or produce abnormal empty pages.
 
-## 10. Quyền sở hữu trong các tình huống đặc biệt
+## 10. Ownership in Special Scenarios
 
-### 10.1. Tài khoản gia đình hoặc nhóm
+### 10.1. Family or Group Accounts
 
-Một tài khoản gia đình có thể có chủ tài khoản, thành viên, người giám hộ và trẻ phụ thuộc. Quan hệ không thể được rút gọn thành owner ID duy nhất.
+A family account may include account holders, members, guardians, and dependent minors. Relationships cannot be reduced to a single owner ID.
 
-Chính sách cần định nghĩa:
+Policies must define:
 
-- Ai có thể xem dữ liệu của ai.
-- Quan hệ nào cho phép xem, sửa hoặc quản lý.
-- Có cần xác minh độ tuổi hoặc quyền giám hộ theo nghiệp vụ không.
-- Quan hệ có hiệu lực trong khoảng thời gian nào.
-- Điều gì xảy ra khi thành viên rời nhóm.
+- Who can view whose data.
+- Which relationships allow viewing, editing, or managing.
+- Whether business rules require age or guardianship verification.
+- Time intervals during which relationships are active.
+- What happens when a member leaves the group.
 
-### 10.2. Tài khoản tổ chức
+### 10.2. Organizational Accounts
 
-Một nhân viên có thể tạo dữ liệu trong tenant nhưng không sở hữu dữ liệu đó. Khi nhân viên rời tổ chức, dữ liệu vẫn có thể thuộc công ty; quyền truy cập của nhân viên cần bị thu hồi theo membership và role hiện hành.
+An employee may create data inside a tenant without personally owning it. When the employee leaves the organization, the data usually stays with the company; the employee's access must be revoked per current membership and roles.
 
-Không tự động xóa dữ liệu chỉ vì người tạo đã rời tổ chức. Ownership phải phản ánh quy tắc nghiệp vụ, không chỉ lịch sử tạo.
+Do not automatically delete data simply because its creator left the organization. Ownership must reflect business rules, not merely creation history.
 
-### 10.3. Dịch vụ tự động
+### 10.3. Automated Services
 
-Một service principal có thể tạo báo cáo hoặc bản sao dữ liệu. Tài nguyên có thể thuộc tổ chức hoặc người dùng mà job đại diện. Cần lưu riêng:
+A service principal may generate reports or data copies. The resource may belong to the organization or user on whose behalf the job ran. Record separately:
 
-- Service/actor thực hiện.
-- Subject hoặc tenant được đại diện.
-- Phạm vi ủy quyền.
-- Chủ sở hữu nghiệp vụ của tài nguyên.
+- Executing service/actor.
+- Represented subject or tenant.
+- Authorization scope.
+- Business owner of the resource.
 
-Không gán owner là service chỉ vì service đã ghi bản ghi nếu nghiệp vụ quy định tài nguyên thuộc về user hoặc tenant.
+Do not assign ownership to the service merely because the service wrote the record when business rules designate the user or tenant as owner.
 
-### 10.4. Tài nguyên công khai hoặc chia sẻ bằng liên kết
+### 10.4. Public Resources or Share-by-Link
 
-Một số ứng dụng cho phép công khai tài liệu hoặc tạo liên kết chia sẻ. Khi đó quyền truy cập không nhất thiết dựa trên owner trực tiếp, nhưng vẫn phải là một policy rõ ràng:
+Some applications allow making documents public or creating share links. Access is then not strictly tied to direct ownership, yet still requires an explicit policy:
 
-- Chủ sở hữu có quyền bật/tắt chia sẻ.
-- Liên kết có phạm vi action (read/download/edit).
-- Liên kết có thời hạn và có thể thu hồi.
-- Có thể yêu cầu secret/token riêng hoặc xác minh bổ sung.
-- Không để link công khai vượt qua tenant, classification hoặc chính sách dữ liệu.
+- Owners can enable/disable sharing.
+- Links specify permitted actions (read/download/edit).
+- Links have expiration times and can be revoked.
+- Links may require a separate secret/token or additional verification.
+- Public links must never bypass tenant, classification, or data policies.
 
-Một URL khó đoán không tự trở thành cơ chế authorization đủ mạnh. Nếu liên kết là bearer capability, người sở hữu liên kết có thể sử dụng nó; cần xem xét vòng đời, khả năng thu hồi và nguy cơ rò rỉ.
+An unguessable URL is not by itself sufficient authorization. If a link acts as a bearer capability, anyone possessing it can use it; consider lifecycle, revocability, and leakage risks.
 
-## 11. Cache và dữ liệu quyền sở hữu
+## 11. Caching and Ownership Data
 
-Cache có thể làm rò dữ liệu chéo người dùng nếu không gắn ngữ cảnh quyền.
+Caching can leak data across users if authorization context is omitted.
 
-Ví dụ cache nguy hiểm:
+Dangerous cache example:
 
 ~~~text
 cache key = document_id
 value = document response
 ~~~
 
-User A tải DOC-100 hợp lệ, response được lưu theo document ID. User B gọi cùng ID và nhận response từ cache mà không chạy kiểm tra quyền.
+User A validly loads DOC-100, and the response is cached by document ID. User B requests the same ID and receives the cached response without running authorization checks.
 
-### 11.1. Cache key phải có ngữ cảnh phù hợp
+### 11.1. Cache Keys Must Include Relevant Context
 
-Tùy mô hình, cache key có thể cần xét:
+Depending on the model, cache keys may need:
 
 ~~~text
 issuer
@@ -531,68 +531,68 @@ authorization_version
 representation/field policy
 ~~~
 
-Không phải mọi cache đều phải chứa mọi trường trên, nhưng cache chứa dữ liệu hoặc quyết định authorization phải phân vùng theo những thuộc tính làm thay đổi kết quả. Cách an toàn hơn trong một số trường hợp là cache dữ liệu thô ở tầng nội bộ và áp dụng policy/field projection riêng cho mỗi request trước khi trả response.
+Not every cache needs all of these fields, yet caches storing data or authorization decisions must partition on every attribute that alters the outcome. A safer pattern in some cases is caching raw internal data and applying policy and field projections per request before responding.
 
-### 11.2. Thu hồi chia sẻ và thay đổi owner
+### 11.2. Share Revocation and Ownership Changes
 
-Khi owner thay đổi hoặc một share bị thu hồi:
+When ownership changes or a share is revoked:
 
-- Invalidate cache dữ liệu/quyết định liên quan.
-- Đảm bảo các API và vùng triển khai nhận thay đổi trong giới hạn thời gian chấp nhận.
-- Không dùng response đã cache từ principal trước để phục vụ principal khác.
-- Cân nhắc version quan hệ hoặc policy để phát hiện cache cũ.
+- Invalidate relevant data/decision caches.
+- Ensure APIs and deployment regions receive the update within acceptable time bounds.
+- Never serve a cached response from a prior principal to a different principal.
+- Consider relationship or policy versions to detect stale caches.
 
-Đối với dữ liệu nhạy cảm, cache ALLOW lâu có thể tạo cửa sổ truy cập sau khi quyền đã bị thu hồi.
+For sensitive data, long-lived ALLOW caches create an access window after permissions are revoked.
 
-## 12. Tệp, export và background job
+## 12. Files, Exports, and Background Jobs
 
-Kiểm tra owner trên API metadata nhưng quên bảo vệ đường truy cập gián tiếp vẫn có thể dẫn tới cross-user access.
+Checking ownership on metadata APIs while neglecting indirect access paths still causes cross-user access.
 
-### 12.1. File download
+### 12.1. File Downloads
 
-Một user có thể có quyền đọc metadata nhưng không có quyền tải nội dung tệp. API cần kiểm tra quyền trước khi cấp URL tải và ràng buộc URL vào đúng file, hành động và thời hạn.
+A user may be allowed to read metadata without being allowed to download file contents. The API must check permissions before issuing a download URL and bind the URL to the exact file, action, and expiration.
 
-Nếu URL ký số tồn tại 24 giờ nhưng share bị thu hồi sau 1 phút, người giữ URL có thể vẫn tải file trong thời gian còn lại tùy cơ chế storage. Khi cần thu hồi nhanh, cân nhắc proxy qua API hoặc kiểm tra trạng thái tại storage gateway.
+If a signed URL lasts 24 hours while a share is revoked after 1 minute, anyone holding the URL could still download the file during the remaining window depending on storage behavior. When rapid revocation is needed, consider proxying through the API or checking state at the storage gateway.
 
-### 12.2. Export job
+### 12.2. Export Jobs
 
-Một người dùng yêu cầu export tài liệu của mình. Job chạy sau vài phút:
+A user requests an export of their documents, and the job runs minutes later:
 
 ~~~text
-T0: User tạo export job khi có quyền.
-T1: Quyền truy cập tài liệu bị thu hồi.
-T2: Background worker bắt đầu chạy.
-T3: File export được tạo.
-T4: User hoặc người khác tải file.
+T0: User creates export job while authorized.
+T1: Document access permission is revoked.
+T2: Background worker begins running.
+T3: Export file is generated.
+T4: User or someone else downloads the file.
 ~~~
 
-Hệ thống cần định nghĩa quyền được kiểm tra ở thời điểm nào:
+The system must define when permissions are verified:
 
-- Khi tạo job.
-- Khi job thực thi và đọc từng tài nguyên.
-- Khi file kết quả được tải.
+- When creating the job.
+- When the job executes and reads each resource.
+- When the output file is downloaded.
 
-Đối với dữ liệu nhạy cảm, kiểm tra lại quyền khi job chạy và khi tải kết quả giúp tránh việc một quyền cũ tạo ra bản sao có thể truy cập lâu dài.
+For sensitive data, re-checking permissions at job execution and download prevents stale rights from producing long-lived accessible copies.
 
-### 12.3. Job ID cũng là object reference
+### 12.3. Job IDs Are Also Object References
 
-Không cho phép người dùng tải kết quả chỉ vì họ biết job_id. Cần xác minh job thuộc principal/tenant hoặc được chia sẻ hợp lệ, đồng thời kiểm tra quyền trên dữ liệu kết quả.
+Never let a user download results simply because they know job_id. Verify the job belongs to the principal/tenant or is validly shared, and check permissions on the output data.
 
-## 13. Delegation, support access và break-glass
+## 13. Delegation, Support Access, and Break-Glass
 
-Một số nghiệp vụ cần người khác truy cập tài nguyên thay mặt owner:
+Some workflows require someone else to access resources on an owner's behalf:
 
-- Nhân viên hỗ trợ xử lý yêu cầu khách hàng.
-- Người quản lý được xem hồ sơ của nhân viên trong nhóm.
-- Người giám hộ quản lý tài khoản phụ thuộc.
-- Nhân viên thay thế xử lý công việc khi người phụ trách vắng mặt.
-- Quản trị viên thực hiện thao tác khẩn cấp theo quy trình break-glass.
+- Support staff handling a customer ticket.
+- Managers viewing records of direct reports.
+- Guardians managing dependent accounts.
+- Substitutes covering tasks while an assignee is away.
+- Administrators performing emergency break-glass operations.
 
-Đây là các ngoại lệ có kiểm soát, không phải lý do để bỏ kiểm tra owner.
+These are controlled exceptions, never excuses to skip ownership checks.
 
-### 13.1. Quy tắc delegation
+### 13.1. Delegation Rules
 
-Một bản ghi ủy quyền nên xác định:
+A delegation record should specify:
 
 ~~~text
 delegator
@@ -605,18 +605,18 @@ status
 reason
 ~~~
 
-API phải kiểm tra:
+The API must verify:
 
-1. Delegation được tạo bởi chủ thể có quyền.
-2. Delegate đúng là người thực hiện request.
-3. Resource nằm trong phạm vi ủy quyền.
-4. Action nằm trong tập được cấp.
-5. Ủy quyền còn hiệu lực và chưa bị thu hồi.
-6. Không vượt qua các giới hạn khác như tenant, classification hoặc trạng thái tài nguyên.
+1. The delegation was created by an authorized principal.
+2. The delegate matches the actor making the request.
+3. The resource lies within the delegated scope.
+4. The action is in the granted set.
+5. The delegation is active and unrevoked.
+6. No other limits such as tenant, classification, or resource state are violated.
 
-### 13.2. Không nâng quyền qua delegation
+### 13.2. No Privilege Escalation via Delegation
 
-Nếu owner chỉ có quyền đọc, owner không thể cấp cho delegate quyền xóa hoặc quản trị rộng hơn quyền mà chính sách cho phép. Quy tắc thường là:
+If an owner only holds read access, the owner cannot grant a delegate delete or admin rights beyond what policy permits. The typical rule is:
 
 ~~~text
 Delegated permissions
@@ -624,24 +624,24 @@ Delegated permissions
 Permissions that delegator is allowed to delegate
 ~~~
 
-Một số hệ thống cho phép quản trị viên cấp quyền độc lập với owner; khi đó đây là một luồng quản trị riêng, cần audit và kiểm soát rõ.
+Some systems let administrators grant access independently of owners; that is a separate administrative flow requiring explicit auditing and controls.
 
-### 13.3. Support access và break-glass
+### 13.3. Support Access and Break-Glass
 
-Quyền hỗ trợ hoặc khẩn cấp nên có:
+Support or emergency access should include:
 
-- Lý do và ticket/case liên quan.
-- Phạm vi tài nguyên cụ thể.
-- Thời hạn ngắn.
-- Action được phép.
-- Xác thực tăng cường nếu phù hợp.
-- Audit đầy đủ và khả năng rà soát sau sự kiện.
+- Reason and linked ticket/case.
+- Specific resource scope.
+- Short duration.
+- Permitted actions.
+- Step-up authentication where appropriate.
+- Comprehensive auditing and post-incident review.
 
-Không dùng một role support hoặc admin toàn cục để mặc nhiên đọc mọi dữ liệu người dùng trong mọi tình huống.
+Never use a global support or admin role to implicitly read all user data in every circumstance.
 
-## 14. Pseudocode: kiểm tra quyền sở hữu một tài liệu
+## 14. Pseudocode: Verifying Document Ownership
 
-Ví dụ dưới đây mô tả một API đọc tài liệu. Hàm xác minh JWT phải kiểm tra chữ ký, issuer, audience, thời gian và mục đích access token trước khi claims được tin cậy.
+The example below illustrates a document-reading API. The JWT verification function must check signature, issuer, audience, timestamps, and access token purpose before trusting claims.
 
 ~~~text
 function readDocument(request):
@@ -683,9 +683,9 @@ function readDocument(request):
     return HTTP 200 with permittedDocumentFields(document, principal)
 ~~~
 
-Đây là pseudocode minh họa. Trong hệ thống multi-tenant, cần thêm kiểm tra tenant và membership. Với dữ liệu nhạy cảm, quan hệ và delegation phải lấy từ nguồn hiện hành hoặc cache có giới hạn độ trễ được chấp nhận.
+This is illustrative pseudocode. In multi-tenant systems, add tenant and membership checks. For sensitive data, relationships and delegations must come from live sources or caches with acceptable staleness bounds.
 
-## 15. Pseudocode: chuyển quyền sở hữu an toàn
+## 15. Pseudocode: Safe Ownership Transfer
 
 ~~~text
 function transferOwnership(request):
@@ -721,117 +721,117 @@ function transferOwnership(request):
     return HTTP 200
 ~~~
 
-Trong triển khai thực tế, kiểm tra quyền và cập nhật owner cần có cơ chế giao dịch hoặc version để tránh hai lần chuyển giao đồng thời. Chính sách cũng phải xác định quan hệ chia sẻ, delegate và quyền cũ được giữ hay thu hồi sau khi chuyển.
+In production implementations, checking permissions and updating the owner require transactions or versioning to prevent concurrent duplicate transfers. Policies must also define whether existing shares, delegations, and old rights are kept or revoked after transfer.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách phòng tránh |
+| Mistake | Risk | Prevention |
 | --- | --- | --- |
-| Chỉ xác minh JWT và scope | User A có thể đọc object của User B. | Kiểm tra ownership/relationship trên từng object. |
-| Tin owner_id từ request | Client tự nhận quyền sở hữu hoặc chuyển object. | Lấy owner từ nguồn dữ liệu tin cậy. |
-| Dùng created_by thay owner_id | Dữ liệu được tạo thay mặt người khác bị phân quyền sai. | Phân biệt creator, owner, tenant owner và assignee. |
-| Coi UUID là cơ chế bảo mật | ID vẫn có thể bị lộ và sử dụng lại. | Authorization phải được kiểm tra dù ID khó đoán. |
-| Cho owner mọi action | Chủ sở hữu có thể xóa, chuyển hoặc duyệt ngoài quy tắc. | Định nghĩa permission riêng cho từng action. |
-| Không kiểm tra share/delegation hết hạn | Người đã mất quyền vẫn truy cập. | Kiểm tra trạng thái và thời hạn quan hệ. |
-| Cho phép cập nhật owner bằng payload chung | Mass assignment có thể chuyển tài nguyên cho người khác. | Dùng action transfer riêng và kiểm tra quyền. |
-| Cache chỉ theo resource ID | Response của User A có thể trả cho User B. | Cache theo ngữ cảnh quyền hoặc kiểm tra lại trước khi trả. |
-| Kiểm tra quyền sau pagination | Total, cursor hoặc thứ tự có thể làm lộ dữ liệu. | Lọc theo quyền trước count và pagination. |
-| Bảo vệ API nhưng quên file/job | Link tải hoặc export vẫn truy cập được sau khi quyền bị thu hồi. | Kiểm tra quyền ở mọi đường truy cập và vòng đời kết quả. |
-| Delegation cấp quyền rộng hơn người ủy quyền | Delegate vượt quá quyền có thể trao. | Giới hạn quyền được ủy quyền theo chính sách. |
-| Không ghi audit chuyển owner | Khó điều tra thay đổi quyền sở hữu trái phép. | Ghi actor, owner cũ/mới, resource, thời điểm và lý do. |
+| Verifying only JWT and scope | User A can read User B's objects. | Verify ownership/relationships per object. |
+| Trusting owner_id from request | Clients claim ownership or transfer objects. | Read owner from a trusted data source. |
+| Using created_by instead of owner_id | Records created on someone else's behalf get misauthorized. | Separate creator, owner, tenant owner, and assignee. |
+| Treating UUIDs as security | IDs still leak and get replayed. | Enforce authorization even for hard-to-guess IDs. |
+| Granting owners every action | Owners delete, transfer, or approve against rules. | Define separate permissions per action. |
+| Not checking share/delegation expiration | Users who lost access continue accessing resources. | Check relationship status and validity intervals. |
+| Allowing owner updates in generic payloads | Mass assignment transfers resources to others. | Use a dedicated transfer action with policy checks. |
+| Keying cache solely by resource ID | User A's response served to User B. | Key caches by authorization context or re-check before returning. |
+| Checking permissions after pagination | Totals, cursors, or ordering leak data. | Filter by authorization before count and pagination. |
+| Protecting API while forgetting files/jobs | Download links or exports remain accessible after revocation. | Enforce permissions on every access path and output lifecycle. |
+| Delegation granting broader rights than delegator | Delegates exceed delegable privileges. | Cap delegated permissions per policy. |
+| Not auditing ownership transfers | Hard to investigate unauthorized ownership changes. | Log actor, old/new owner, resource, timestamp, and reason. |
 
-## 17. Kiểm thử tránh truy cập chéo người dùng
+## 17. Testing to Prevent Cross-User Access
 
-Kiểm thử cần tạo nhiều principal, nhiều object và nhiều loại quan hệ. Mục tiêu là chứng minh API không chỉ hoạt động cho owner mà còn từ chối đúng các request ngoài phạm vi.
+Tests should create multiple principals, multiple objects, and multiple relationship types. The goal is proving the API not only works for owners but also properly rejects out-of-scope requests.
 
-### 17.1. Ma trận owner cơ bản
+### 17.1. Basic Owner Matrix
 
 | Principal | Resource A (owner A) | Resource B (owner B) |
 | --- | --- | --- |
-| User A | ALLOW theo policy | DENY nếu không có quan hệ khác |
-| User B | DENY nếu không có quan hệ khác | ALLOW theo policy |
+| User A | ALLOW per policy | DENY unless other relationship exists |
+| User B | DENY unless other relationship exists | ALLOW per policy |
 | User C | DENY | DENY |
 
-### 17.2. Ma trận quan hệ chia sẻ
+### 17.2. Sharing Relationship Matrix
 
-| Quan hệ của User B với Resource A | Read | Update | Delete | Transfer owner |
+| User B's Relationship to Resource A | Read | Update | Delete | Transfer Owner |
 | --- | :---: | :---: | :---: | :---: |
-| Không có quan hệ | DENY | DENY | DENY | DENY |
-| Reader còn hiệu lực | ALLOW | DENY | DENY | DENY |
-| Editor còn hiệu lực | ALLOW | ALLOW theo field policy | DENY | DENY |
-| Share đã bị thu hồi | DENY | DENY | DENY | DENY |
-| Delegation chỉ cho read | ALLOW | DENY | DENY | DENY |
+| No relationship | DENY | DENY | DENY | DENY |
+| Active reader | ALLOW | DENY | DENY | DENY |
+| Active editor | ALLOW | ALLOW per field policy | DENY | DENY |
+| Revoked share | DENY | DENY | DENY | DENY |
+| Read-only delegation | ALLOW | DENY | DENY | DENY |
 
-Đây là ma trận ví dụ; quyền thật cần theo hợp đồng nghiệp vụ.
+This is an example matrix; real permissions must follow the business contract.
 
-### 17.3. Kiểm thử IDOR/BOLA
+### 17.3. IDOR/BOLA Tests
 
-- Thay ID trong path.
-- Thay ID trong query.
-- Thay ID trong body.
-- Dùng ID lấy từ response của user khác.
-- Dùng ID tuần tự và UUID.
-- Ghép parent ID hợp lệ với child ID của object khác.
-- Gửi danh sách object ID có cả object được phép và không được phép.
+- Swap ID in path.
+- Swap ID in query.
+- Swap ID in body.
+- Use ID obtained from another user's response.
+- Test both sequential IDs and UUIDs.
+- Combine valid parent ID with another object's child ID.
+- Submit an object ID list containing both authorized and unauthorized objects.
 
-### 17.4. Kiểm thử ownership mutation
+### 17.4. Ownership Mutation Tests
 
-- Gửi owner_id khác trong request create.
-- Gửi owner_id mới trong request update thông thường.
-- Gửi tenant_id khác.
-- Tự thêm shared_with hoặc access_level.
-- Chuyển owner sang người không hợp lệ.
-- Chuyển owner hai lần đồng thời.
-- Xác minh share và delegation cũ sau khi owner thay đổi.
+- Send a different owner_id in create requests.
+- Send a new owner_id in ordinary update requests.
+- Send a different tenant_id.
+- Self-add shared_with or access_level.
+- Transfer owner to an ineligible recipient.
+- Run two concurrent ownership transfers.
+- Verify prior shares and delegations after owner changes.
 
-### 17.5. Kiểm thử cache, file và background job
+### 17.5. Cache, File, and Background Job Tests
 
-- User A tải object, sau đó User B yêu cầu cùng object qua cache.
-- Share bị thu hồi nhưng cache chưa invalidated.
-- User bị thu hồi quyền trước khi export job chạy.
-- Job hoàn tất khi owner thay đổi; người tải kết quả phải được xác minh lại.
-- URL ký số hết hạn hoặc bị thu hồi theo chính sách.
-- Download và preview không vượt qua quyền trên tài liệu gốc.
+- User A loads an object, then User B requests the same object via cache.
+- Share is revoked while cache has not invalidated yet.
+- User's access is revoked before an export job executes.
+- Job completes when owner changes; downloader must be re-verified.
+- Signed URLs expire or revoke per policy.
+- Downloads and previews never exceed permissions on the source document.
 
-### 17.6. Kiểm thử không có side effect
+### 17.6. Zero Side-Effect Tests
 
-Khi request bị từ chối, xác minh:
+When a request is denied, verify:
 
-- Không có dữ liệu bị cập nhật/xóa.
-- Không tạo file hoặc export job ngoài quyền.
-- Không gửi notification tiết lộ thông tin người khác.
-- Không thay đổi owner, share hoặc delegation.
-- Không trả metadata nhạy cảm trong lỗi.
+- No data is updated or deleted.
+- No files or export jobs are created outside scope.
+- No notifications are sent leaking someone else's data.
+- No owner, share, or delegation is modified.
+- No sensitive metadata is returned in errors.
 
-Kiểm thử nên gọi endpoint thực tế, không chỉ kiểm tra một hàm so sánh owner ID.
+Tests should call actual endpoints rather than only unit-testing an owner-ID comparison helper.
 
-## 18. Checklist thiết kế ownership authorization
+## 18. Ownership Authorization Design Checklist
 
-Trước khi đưa một loại tài nguyên vào sử dụng, hãy xác định:
+Before releasing a resource type, define:
 
-1. **Principal:** JWT được xác minh thế nào và ánh xạ (iss, sub) ra sao?
-2. **Owner:** tài nguyên thuộc cá nhân, tenant, tổ chức hay nhiều chủ thể?
-3. **Creator và assignee:** có khác owner không; khi chuyển giao thì trường nào thay đổi?
-4. **Relationships:** có share, group, manager, guardian hoặc delegation không?
-5. **Actions:** read, update, delete, transfer, share, approve và export có quyền riêng không?
-6. **Ownership source:** owner/tenant/relationship lấy từ nguồn dữ liệu nào?
-7. **Create/update:** server gán owner thế nào; các trường nhạy cảm có bị mass assignment không?
-8. **Queries:** truy vấn và pagination có giới hạn theo principal/relationship trước khi trả dữ liệu không?
-9. **Indirect access:** file, export, job, cache, search và preview có áp dụng cùng chính sách không?
-10. **Revocation:** share/delegation/ownership thay đổi có hiệu lực trong bao lâu?
-11. **Concurrency:** chuyển owner và thao tác ghi có chống race condition không?
-12. **Audit:** có ghi lại actor, owner cũ/mới, resource, action và lý do cần thiết không?
-13. **Testing:** có thử chéo user, IDOR, mass assignment, cache, bulk và delegation không?
+1. **Principal:** how is the JWT verified and (iss, sub) mapped?
+2. **Owner:** does the resource belong to an individual, tenant, organization, or multiple principals?
+3. **Creator and assignee:** do they differ from owner; which fields change upon handoff?
+4. **Relationships:** are there shares, groups, managers, guardians, or delegations?
+5. **Actions:** do read, update, delete, transfer, share, approve, and export have separate permissions?
+6. **Ownership source:** from which data source are owner, tenant, and relationships read?
+7. **Create/update:** how does the server assign owner; are sensitive fields protected from mass assignment?
+8. **Queries:** are queries and pagination restricted by principal/relationship before returning data?
+9. **Indirect access:** do files, exports, jobs, caches, search, and previews enforce the same policy?
+10. **Revocation:** how quickly do share, delegation, and ownership changes take effect?
+11. **Concurrency:** are ownership transfers and writes protected against race conditions?
+12. **Audit:** are actor, old/new owner, resource, action, and necessary reason logged?
+13. **Testing:** have you tested cross-user, IDOR, mass assignment, caching, bulk, and delegation?
 
-## 19. Ghi nhớ trọng tâm
+## 19. Key Takeaways
 
-- JWT xác minh danh tính/chủ thể; nó không tự chứng minh quyền sở hữu một object.
-- **Owner**, **creator**, **tenant owner**, **assignee**, **principal** và **actor** có thể là những thực thể khác nhau.
-- Không tin owner ID hoặc tenant ID do client gửi; lấy thuộc tính sở hữu từ nguồn dữ liệu có thẩm quyền.
-- Kiểm tra riêng từng action; quyền đọc không tự bao gồm quyền sửa, xóa, chia sẻ hoặc chuyển ownership.
-- Chia sẻ và delegation là quan hệ quyền có phạm vi, thời hạn và khả năng thu hồi; chúng không biến người được cấp quyền thành owner.
-- Chống IDOR/BOLA bằng kiểm tra quan hệ trên từng object, không dựa vào ID khó đoán.
-- Bảo vệ cả list, pagination, cache, file download, export job và mọi đường truy cập gián tiếp.
-- Thay đổi owner hoặc quan hệ quyền phải được kiểm soát đồng thời và ghi audit.
+- A JWT verifies identity/principal; it does not by itself prove ownership of an object.
+- **Owner**, **creator**, **tenant owner**, **assignee**, **principal**, and **actor** can all be distinct entities.
+- Never trust client-sent owner IDs or tenant IDs; fetch ownership attributes from an authoritative data source.
+- Check each action separately; read permission does not automatically include update, delete, share, or ownership transfer.
+- Shares and delegations are scoped, time-bounded, revocable permission relationships; they do not make the grantee an owner.
+- Prevent IDOR/BOLA via per-object relationship checks rather than relying on unguessable IDs.
+- Protect lists, pagination, caches, file downloads, export jobs, and all indirect access paths.
+- Ownership or permission-relationship changes must be concurrency-controlled and audited.
 
-**Tài liệu tham khảo kỹ thuật:** OWASP API Security Top 10 (2023), API1: Broken Object Level Authorization; OWASP Authorization Cheat Sheet; CWE-639 (Authorization Bypass Through User-Controlled Key); CWE-862 (Missing Authorization); NIST SP 800-162 (Guide to Attribute Based Access Control). Các tài liệu này bổ sung hướng dẫn về kiểm soát truy cập và thuộc tính; mô hình ownership, chia sẻ và delegation cụ thể vẫn phải được định nghĩa theo nghiệp vụ của ứng dụng.
+**Technical references:** OWASP API Security Top 10 (2023), API1: Broken Object Level Authorization; OWASP Authorization Cheat Sheet; CWE-639 (Authorization Bypass Through User-Controlled Key); CWE-862 (Missing Authorization); NIST SP 800-162 (Guide to Attribute Based Access Control). These references supplement guidance on access control and attributes; concrete ownership, sharing, and delegation models must still be defined around each application's business rules.

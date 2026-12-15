@@ -1,293 +1,293 @@
-# Xác định trường bắt buộc
+# Determining Mandatory Fields
 
-> **Chương:** Thu thập dữ liệu  
-> **Phạm vi:** Xác định những trường dữ liệu cá nhân thật sự phải cung cấp để thực hiện một mục đích cụ thể; phân biệt bắt buộc theo nghiệp vụ, theo điều kiện và theo quy định áp dụng với trường tùy chọn. Bài học kết nối thu thập với giới hạn mục đích, tối thiểu hóa dữ liệu, Privacy by Design/Default, thông báo minh bạch, quản lý đồng ý và lựa chọn, quyền của chủ thể, chia sẻ, lưu giữ, xóa và đánh giá rủi ro quyền riêng tư.
+> **Chapter:** Data Collection  
+> **Scope:** Determining which personal data fields truly must be provided to fulfill a specific purpose; distinguishing business-mandatory, conditional, and regulatorily mandated fields from optional fields. This lesson connects collection to purpose limitation, data minimization, Privacy by Design/Default, transparent notice, consent and choice management, subject rights, sharing, retention, erasure, and privacy risk assessment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **trường bắt buộc (required/mandatory field)** trong bối cảnh quyền riêng tư, phân biệt với `NOT NULL` trong cơ sở dữ liệu hoặc ô có dấu `*` trên giao diện.
-2. Phân loại trường thành **bắt buộc cho mục đích chính**, **bắt buộc theo một điều kiện**, **tùy chọn cho mục đích độc lập**, **được tạo nội bộ**, **cần xác minh thêm** hoặc **không cần thu**.
-3. Sử dụng **bài kiểm tra tính cần thiết** để chứng minh từng trường có liên hệ với một mục đích cụ thể và xem các phương án ít xâm lấn hơn.
-4. Thiết kế biểu mẫu, API và dữ liệu lưu trữ sao cho chỉ yêu cầu trường ở **đúng bước, đúng độ chính xác và đúng phạm vi người dùng**.
-5. Phân biệt **yêu cầu nhập dữ liệu**, **căn cứ xử lý**, **sự đồng ý**, **chấp nhận điều khoản hợp đồng** và **quyền thiết bị**; không dùng một checkbox để hợp thức hóa mọi mục đích.
-6. Xây dựng ma trận `purpose → field → requirement → alternative → retention → recipient` và giao trách nhiệm cho Data Owner, Product, Privacy/Legal và Engineering.
-7. Viết validation minh họa bằng **Java 17/Spring Boot**, ràng buộc có điều kiện bằng **PostgreSQL**, chính sách thu thập bằng YAML và kiểm thử JUnit.
-8. Phát hiện những “trường bắt buộc ẩn” từ SDK, telemetry, log, cookie, nhà cung cấp và các luồng dữ liệu gián tiếp.
-9. Đánh giá lại tính bắt buộc khi sản phẩm thay đổi, thực hiện quyền của chủ thể hoặc bổ sung mục đích và bên nhận mới.
+1. Explain **mandatory/required fields** in a privacy context, distinguishing them from `NOT NULL` in a database or an asterisk `*` in the UI.
+2. Classify fields as **required for the primary purpose**, **conditionally required**, **optional for an independent purpose**, **internally generated**, **needing further verification**, or **unnecessary to collect**.
+3. Use the **necessity test** to prove each field connects to a specific purpose and examine less intrusive alternatives.
+4. Design forms, APIs, and storage so fields are requested only at the **right step, right precision, and right user scope**.
+5. Distinguish **input requirements**, **processing basis**, **consent**, **contract acceptance**, and **device permissions**; avoid using one checkbox to legitimize every purpose.
+6. Build a `purpose → field → requirement → alternative → retention → recipient` matrix and assign responsibilities across Data Owner, Product, Privacy/Legal, and Engineering.
+7. Write illustrative validation in **Java 17/Spring Boot**, conditional constraints in **PostgreSQL**, collection policies in YAML, and JUnit tests.
+8. Detect "hidden mandatory fields" from SDKs, telemetry, logs, cookies, providers, and indirect data flows.
+9. Re-evaluate mandatory status when products change, subjects exercise rights, or new purposes and recipients are added.
 
-## 1. Vì sao dấu * trên biểu mẫu không chứng minh một trường là cần thiết?
+## 1. Why Does an Asterisk (`*`) on a Form Not Prove a Field Is Necessary?
 
-Một hệ thống đăng ký hội thảo yêu cầu người tham dự nhập:
+An event registration system asks attendees to enter:
 
-- Email để nhận vé điện tử.
-- Họ tên đầy đủ.
-- Số điện thoại.
-- Ngày sinh.
-- Địa chỉ nhà.
-- Ảnh giấy tờ định danh.
-- Tọa độ GPS.
-- Tên công ty và chức danh.
-- Tùy chọn nhận bản tin.
+- Email to receive the e-ticket.
+- Full name.
+- Phone number.
+- Date of birth.
+- Home address.
+- Identity document photo.
+- GPS coordinates.
+- Company name and job title.
+- Newsletter opt-in.
 
-Lập trình viên có thể dễ dàng đặt `required` cho mọi ô để biểu mẫu luôn có dữ liệu. Nhưng người dùng chỉ muốn **nhận vé qua email**. Việc bắt họ cung cấp GPS hoặc ảnh giấy tờ có thể không cần cho nhiệm vụ đó, tăng rủi ro theo dõi, định danh, chia sẻ và lưu trữ không cần thiết.
+Developers can easily set `required` on every box so the form always gets populated. Yet the user only wants to **receive a ticket via email**. Forcing them to provide GPS or an ID photo may be unnecessary for that task, increasing tracking, identification, sharing, and unnecessary storage risks.
 
-**Câu hỏi cốt lõi không phải “chúng ta có muốn dữ liệu này không?” mà là “nếu không thu trường này, hoạt động đã xác định có thật sự không thực hiện được một cách hợp lý không?”**
+**The core question is not "do we want this data?" but "without collecting this field, can the specified activity genuinely not be reasonably performed?"**
 
-### 1.1. Định nghĩa thực hành
+### 1.1. Operational Definition
 
-**Trường bắt buộc** là trường có lý do và điều kiện rõ ràng để người dùng phải cung cấp hoặc hệ thống phải có nhằm thực hiện **một hoạt động xử lý xác định**, sau khi đã xem xét mục đích, căn cứ/điều kiện pháp lý, nhu cầu nghiệp vụ và phương án ít dữ liệu hơn.
+A **mandatory field** is a field with a clear reason and condition requiring the user to provide it—or the system to possess it—to perform **a defined processing activity**, after considering purpose, legal basis/conditions, business need, and lower-data alternatives.
 
-Từ “bắt buộc” **luôn có ngữ cảnh**:
+The word "mandatory" is **always contextual**:
 
-- Bắt buộc **cho mục đích nào**?
-- Với **nhóm người dùng và hành trình nào**?
-- Trong **trường hợp nào**?
-- Theo **căn cứ hoặc yêu cầu nào**?
-- Tại **bước nào** phải có dữ liệu?
-- Dữ liệu cần **đầy đủ hay có thể xác minh bằng tín hiệu ít chi tiết hơn**?
-- Nếu không cung cấp, **hậu quả nào là hợp lý và được giải thích rõ**?
+- Mandatory **for which purpose**?
+- For **which user group and journey**?
+- Under **which conditions**?
+- Under **which basis or requirement**?
+- At **which step** must the data exist?
+- Does the data need to be **complete, or can it be verified using a less detailed signal**?
+- If not provided, **what consequence is reasonable and clearly explained**?
 
-Không có trạng thái “field này bắt buộc cho toàn bộ công ty” chỉ vì một bộ phận từng cần nó.
+There is no status of "this field is mandatory for the entire company" simply because one department once needed it.
 
-### 1.2. Bắt buộc không đồng nghĩa có thể sử dụng vô hạn
+### 1.2. Mandatory Does Not Mean Unlimited Use
 
-Ngay cả khi một trường là cần thiết để giao dịch diễn ra, việc đó không tự cho phép:
+Even when a field is needed for a transaction to occur, that does not automatically permit:
 
-- Dùng trường cho quảng cáo hoặc huấn luyện mô hình khác mục đích.
-- Cho mọi nhân viên xem.
-- Đồng bộ sang mọi đối tác.
-- Giữ vô thời hạn.
-- Công khai cho người khác.
-- Bỏ qua yêu cầu truy cập, sửa, xóa hoặc hạn chế xử lý trong phạm vi pháp luật áp dụng.
+- Using the field for ads or model training for another purpose.
+- Allowing every employee to view it.
+- Syncing it to every partner.
+- Keeping it indefinitely.
+- Disclosing it publicly to others.
+- Ignoring access, rectification, erasure, or restriction requests within applicable law.
 
-**Tính cần thiết phải được chứng minh theo từng mục đích và suốt vòng đời**, không chỉ tại lúc nhấn nút Đăng ký.
+**Necessity must be proven per purpose and across the entire lifecycle**, not just when clicking Register.
 
-## 2. Sáu nhóm trường nên phân biệt
+## 2. Six Field Categories to Distinguish
 
-| Nhóm | Ý nghĩa | Ví dụ trong hệ thống đăng ký sự kiện | Quy tắc |
+| Category | Meaning | Example in Event Registration | Rule |
 | --- | --- | --- | --- |
-| **Bắt buộc cho chức năng đã chọn** | Thiếu trường sẽ không thể thực hiện chức năng theo phương án hợp lý đã xác định | Email khi vé chỉ được gửi qua email | Chỉ thu sau khi có purpose/căn cứ phù hợp và thông tin rõ |
-| **Bắt buộc có điều kiện** | Chỉ cần khi người dùng chọn một cách thực hiện hoặc khi hoàn cảnh thực tế phát sinh | Địa chỉ giao nhận nếu chọn vé bản cứng | Chỉ hỏi khi chọn giao nhận; không bắt với vé điện tử |
-| **Tùy chọn cho mục đích riêng** | Có thể không tham gia mà vẫn dùng dịch vụ chính | Số điện thoại để nhận SMS tùy chọn; nhận bản tin quảng cáo | Không biến từ chối thành lỗi của luồng chính |
-| **Dữ liệu nội bộ tạo/suy ra** | Hệ thống tạo thay vì yêu cầu người dùng nhập | `registration_id`, `created_at`, trạng thái giao dịch | Đánh giá dữ liệu cá nhân và mục đích dù không có trên form |
-| **Cần xác minh lý do** | Có người đề xuất bắt buộc nhưng chưa có bằng chứng | Ngày sinh để “phân tích khách hàng” | Không thu mặc định; yêu cầu owner làm rõ |
-| **Không cần/ngoài phạm vi** | Không có mục đích hợp lệ hoặc phương án hiện tại không cần | GPS liên tục cho vé điện tử | Bỏ khỏi form, API, SDK và persistence |
+| **Required for chosen function** | Without it, the function cannot operate via the defined reasonable approach | Email when tickets are delivered only via email | Collect only after appropriate purpose/basis and clear notice |
+| **Conditionally required** | Needed only if user chooses a delivery method or a specific circumstance arises | Shipping address if selecting printed ticket | Ask only when delivery is chosen; never require for e-tickets |
+| **Optional for separate purpose** | Can skip while still using the core service | Phone number for optional SMS reminders; promo newsletter | Never turn refusal into an error on the core flow |
+| **Internally generated/derived** | System creates it instead of asking the user to type | `registration_id`, `created_at`, transaction state | Assess personal data and purpose even if absent from form |
+| **Needs justification review** | Someone proposed making it required without evidence | Date of birth for "customer analytics" | Do not collect by default; require owner clarification |
+| **Unnecessary/out of scope** | Lacks valid purpose or current approach does not need it | Continuous GPS for e-tickets | Remove from form, API, SDK, and persistence |
 
-Một trường có thể đổi nhóm **theo hoàn cảnh**. Địa chỉ nhận có thể bắt buộc cho giao vé vật lý nhưng không bắt buộc cho người nhận vé điện tử. Số điện thoại có thể cần trong một phương thức liên hệ cụ thể nhưng không đương nhiên cần cho mọi người.
+A field can change categories **by circumstance**. A shipping address may be mandatory for physical ticket delivery yet optional/uncollected for e-ticket recipients. A phone number may be needed for one specific contact method yet not automatically needed for everyone.
 
-### 2.1. “Tùy chọn” phải là tùy chọn thật
+### 2.1. "Optional" Must Be Genuinely Optional
 
-Nếu biểu mẫu ghi `(không bắt buộc)` nhưng server từ chối khi người dùng không nhập, đó là **mâu thuẫn thiết kế**.
+If a form says `(optional)` while the server rejects empty submissions, that is a **design contradiction**.
 
-Nếu người dùng từ chối cung cấp số điện thoại cho nhắc SMS và hệ thống không cho họ đăng ký vé điện tử, phải xem liệu từ chối dịch vụ chính có lý do hợp lệ không; không được gọi trường đó là “tùy chọn” chỉ trên giao diện.
+If a user declines providing a phone number for SMS reminders and the system blocks them from registering for an e-ticket, verify whether refusing the core service has a valid reason; never call a field "optional" on the UI alone.
 
-Nếu một dịch vụ có **nhiều phương thức tương đương**, nên kiểm tra có thể yêu cầu “ít nhất một kênh liên lạc” thay vì bắt cả email và điện thoại.
+If a service has **multiple equivalent channels**, check whether "at least one contact channel" can be required instead of forcing both email and phone.
 
-## 3. Phân biệt bốn nghĩa thường bị trộn của từ “required”
+## 3. Distinguishing Four Commonly Conflated Meanings of "Required"
 
-| Thuật ngữ | Cái gì thực sự được yêu cầu? | Ai phải chứng minh? |
+| Term | What Is Actually Required? | Who Must Justify It? |
 | --- | --- | --- |
-| **Business-required** | Trường cần để hoàn thành một mục đích/nghiệp vụ cụ thể | Product/Processing Owner và Data Owner |
-| **Legally-required** | Một quy định hoặc thủ tục pháp lý áp dụng thật sự yêu cầu thu/ghi trường hoặc nhóm thông tin | Legal/Privacy/Records kiểm tra luật, bối cảnh, thời điểm |
-| **Technically-required** | Một API, thư viện, database schema hoặc thuật toán hiện tại không chạy nếu thiếu | Engineering giải thích thiết kế; không được mặc định biến thành yêu cầu của người dùng |
-| **Conditionally-required** | Trường chỉ cần trong một nhánh hoặc khi có lựa chọn thực tế | Product, Data Owner, Privacy và Engineering đồng xác định điều kiện |
+| **Business-required** | Field needed to fulfill a specific purpose/business task | Product/Processing Owner and Data Owner |
+| **Legally-required** | An applicable statutory rule or legal procedure genuinely requires collecting/recording the field or info group | Legal/Privacy/Records checking law, context, timing |
+| **Technically-required** | A current API, library, database schema, or algorithm fails if absent | Engineering explains design; must not blindly turn into a user requirement |
+| **Conditionally-required** | Field needed only on one branch or when an actual choice applies | Product, Data Owner, Privacy, and Engineering jointly define condition |
 
-**Không thể lấy `@NotNull` hoặc `NOT NULL` làm bằng chứng pháp lý.** Ràng buộc DB thường phản ánh **cách dữ liệu được mô hình hóa**, không xác định điều gì nên thu từ người dùng.
+**`@NotNull` or `NOT NULL` cannot serve as legal proof.** DB constraints typically reflect **how data is modeled**, not what should be collected from users.
 
-Ngược lại, một nghĩa vụ pháp luật thực tế có thể yêu cầu lưu thông tin dù UI không trực tiếp hỏi trường đó. Cần phân biệt **thông tin do chủ thể nhập**, dữ liệu từ nguồn đáng tin cậy và dữ liệu được tạo trong giao dịch.
+Conversely, an actual legal obligation may require storing info even if the UI does not directly ask for that field. Distinguish **subject-entered info**, data from trusted sources, and data generated during the transaction.
 
-### 3.1. Điều kiện “luật yêu cầu” phải cụ thể
+### 3.1. "Legally Required" Conditions Must Be Specific
 
-Một yêu cầu có thể có căn cứ trong lĩnh vực tài chính, y tế, lao động, chứng từ giao dịch, xác minh tuổi hoặc định danh. Nhưng câu nói “pháp luật yêu cầu” chưa đủ.
+A requirement may have a basis in finance, healthcare, employment, transaction records, age verification, or identity verification. Still, saying "the law requires it" is not enough.
 
-Trước khi đánh dấu trường là bắt buộc theo luật, cần ghi:
+Before marking a field legally mandatory, document:
 
-1. **Quy định/điều kiện áp dụng** và thời điểm có hiệu lực đã được kiểm tra.
-2. **Loại hoạt động**: ai phải thu, trong tình huống nào?
-3. **Loại dữ liệu chính xác**: có thực sự cần ngày sinh đầy đủ hay chỉ xác nhận đủ tuổi?
-4. **Đối tượng và ngoại lệ**: người nào không thuộc phạm vi? Có cơ chế thay thế?
-5. **Vòng đời và người nhận**: trường phải lưu/chia sẻ trong giới hạn nào?
-6. **Owner và hồ sơ review**: ai xác minh, khi nào đánh giá lại?
+1. **Applicable regulation/condition** and verified effective date.
+2. **Activity type**: who must collect it, under what circumstances?
+3. **Exact data type**: is full date of birth truly required, or just age-threshold confirmation?
+4. **Scope and exceptions**: who is excluded? Are there alternative mechanisms?
+5. **Lifecycle and recipients**: within what limits must the field be stored/shared?
+6. **Owner and review record**: who verified it, and when is it re-assessed?
 
-Bài học không đưa ra danh sách số trường bắt buộc theo luật cho mọi quốc gia/ngành, bởi nghĩa vụ **phụ thuộc pháp luật áp dụng, lĩnh vực, thời điểm và tình huống xử lý**.
+This lesson does not provide a list of legally mandatory fields across all countries/sectors, because obligations **depend on applicable law, industry, timing, and processing context**.
 
-## 4. Quy trình bảy bước xác định một trường bắt buộc
+## 4. Seven-Step Process to Determine a Mandatory Field
 
-### Bước 1 — Viết mục đích cụ thể trước khi chọn field
+### Step 1 — Write a Specific Purpose Before Picking Fields
 
-Không bắt đầu từ “database đang có những cột nào”. Hãy mô tả một hành động:
+Do not start from "what columns exist in the database." Describe an action:
 
-> “Gửi một vé điện tử đến kênh liên lạc mà người đăng ký đã chọn sau khi hoàn tất đăng ký.”
+> "Send an e-ticket to the registrant's chosen contact channel after registration completes."
 
-Tốt hơn:
+Better:
 
 - `deliver_e_ticket`
 - `ship_physical_ticket`
 - `optional_sms_reminder`
 - `verify_age_threshold_when_required`
 
-Kém hơn:
+Worse:
 
 - `improve_business`
 - `collect_customer_data`
 - `analytics_all`
 
-Mục đích cụ thể giúp đặt được câu hỏi **nếu bỏ trường thì tác vụ còn hoàn thành không**.
+Specific purposes make it possible to ask **whether dropping the field prevents completing the task**.
 
-### Bước 2 — Mô tả kết quả tối thiểu
+### Step 2 — Describe the Minimal Outcome
 
-Ví dụ với vé điện tử, kết quả có thể là:
+For e-tickets, outcomes might be:
 
-- Người tham dự nhận được vé hợp lệ.
-- Có khả năng tra cứu trạng thái đăng ký.
-- Dữ liệu xác nhận đăng ký được bảo vệ đúng phạm vi.
+- Attendee receives a valid ticket.
+- Ability to look up registration status.
+- Registration confirmation data is protected within scope.
 
-Đó là **kết quả cần đạt**, không phải danh sách các trường hiện có. Những yêu cầu như “phải có địa chỉ nhà để CRM được đầy đủ” thường là **phương án kỹ thuật/nội bộ**, chưa phải nhu cầu người dùng.
+That is the **desired outcome**, not a list of existing fields. Demands like "we must have home address so the CRM is complete" are usually **internal/technical preferences**, not user needs.
 
-### Bước 3 — Thử loại bỏ hoặc giảm độ chi tiết
+### Step 3 — Try Removing or Reducing Granularity
 
-Đặt từng câu hỏi:
+Ask each question:
 
-- Nếu không có trường, nhiệm vụ thất bại ở bước nào?
-- Có thể dùng dữ liệu người dùng **đã cung cấp đúng mục đích** thay vì hỏi lại?
-- Có thể dùng **chỉ số có/không** thay vì chi tiết? Ví dụ `isAboveRequiredAge` thay ngày sinh đầy đủ khi phù hợp.
-- Có thể dùng **mã khu vực** thay địa chỉ hoặc GPS chính xác?
-- Có thể để người dùng chọn **một trong nhiều kênh** thay vì bắt hai kênh?
-- Có thể tạo ID nội bộ thay vì yêu cầu số định danh của cá nhân?
-- Có thể dùng tổng hợp cho báo cáo thay vì bảng định danh?
-- Có thể chỉ thu ở bước người dùng **thực sự bật tính năng**?
+- Without this field, at which step does the task fail?
+- Can data the user **already provided for the right purpose** be reused instead of asking again?
+- Can a **boolean/threshold indicator** replace details? E.g., `isAboveRequiredAge` instead of full DOB when appropriate.
+- Can a **region code** replace exact address or precise GPS?
+- Can users choose **one of several channels** instead of mandating two channels?
+- Can an internal ID be generated instead of asking for a government ID number?
+- Can aggregated reporting replace identifiable tables?
+- Can collection happen only when the user **actually enables the feature**?
 
-Nếu có phương án ít dữ liệu vẫn đạt mục tiêu và không tạo tác động bất hợp lý khác, cần giải thích vì sao không chọn nó trước khi gắn `required=true`.
+If a lower-data alternative still achieves the goal without unreasonable side effects, explain why it was not chosen before setting `required=true`.
 
-### Bước 4 — Kiểm tra điều kiện pháp lý và privacy
+### Step 4 — Check Legal and Privacy Conditions
 
-Data Owner giải thích nhu cầu. Privacy/Legal xác định các điều kiện xử lý áp dụng, bao gồm việc có cần:
+Data Owner explains the business need. Privacy/Legal determines applicable processing conditions, including whether there is a need for:
 
-- Thông báo minh bạch tại điểm thu hoặc theo cách khác.
-- Sự đồng ý hợp lệ cho một mục đích cụ thể.
-- Điều kiện riêng cho dữ liệu nhạy cảm, trẻ em hoặc lĩnh vực đặc thù.
-- Bản đánh giá tác động quyền riêng tư khi rủi ro hoặc luật yêu cầu.
-- Kiểm soát chia sẻ, chuyển dữ liệu và lưu giữ.
+- Transparent notice at the point of collection or elsewhere.
+- Valid consent for a specific purpose.
+- Special conditions for sensitive data, children, or regulated sectors.
+- A privacy impact assessment when risk or law requires.
+- Sharing, transfer, and retention controls.
 
-**Không suy rằng “trường bắt buộc” là một căn cứ xử lý độc lập.** Nhu cầu kỹ thuật cũng không tự biến thành cơ sở pháp lý.
+**Never infer that a "mandatory field" is an independent processing basis.** Technical need also does not turn into a legal basis on its own.
 
-### Bước 5 — Xác định đúng nhóm người và điều kiện kích hoạt
+### Step 5 — Define Exact User Groups and Activation Triggers
 
-Ví dụ:
+Example:
 
-- Vé điện tử: không yêu cầu địa chỉ giao.
-- Vé bản cứng: yêu cầu địa chỉ phù hợp để giao.
-- Người không dùng SMS: không yêu cầu số điện thoại cho SMS.
-- Người dùng trong tình huống phải xác minh tuổi: chỉ yêu cầu mức xác nhận cần và phương thức phù hợp đã được review.
-- Người dùng đã có thông tin xác thực đủ: không tự bắt tải lại giấy tờ nếu không có lý do.
+- E-ticket: do not require shipping address.
+- Physical ticket: require appropriate delivery address.
+- Non-SMS users: do not require phone number for SMS.
+- Users in scenarios requiring age verification: require only the needed verification level and a reviewed method.
+- Users with sufficient existing verification: do not force re-uploading ID documents without reason.
 
-Một trường có thể bắt buộc với **nhánh nghiệp vụ A** và **không được thu trong nhánh B**.
+A field may be mandatory in **business branch A** and **not collected in branch B**.
 
-### Bước 6 — Thiết kế thời điểm thu, validation, lưu giữ và chia sẻ
+### Step 6 — Design Collection Timing, Validation, Retention, and Sharing
 
-Trường bắt buộc chỉ nên xuất hiện **khi cần**; sau khi thu, cần xác định:
+Mandatory fields should appear **only when needed**; after collection, determine:
 
-- Validate ở frontend và backend ra sao?
-- Có thể chấp nhận định dạng/địa chỉ/kiểu liên hệ khác không?
-- Có được lưu nguyên bản hay chỉ cần xác nhận kết quả?
-- Ai được truy cập và hệ thống/đối tác nào được nhận?
-- Thời gian giữ và sự kiện xóa hoặc sửa?
-- Có nguy cơ phát sinh bản sao trong log, queue, cache, backup không?
+- How to validate on frontend and backend?
+- Can alternative formats/addresses/contact types be accepted?
+- Should raw input be stored or only the verification outcome?
+- Who gets access and which systems/partners receive it?
+- Retention duration and deletion or modification events?
+- Any risk of duplicate copies in logs, queues, caches, or backups?
 
-### Bước 7 — Ghi quyết định và xem lại sau thay đổi
+### Step 7 — Document Decisions and Re-Review After Changes
 
-Mỗi field nên có metadata: `purpose_id`, `requirement_type`, `condition`, `reason`, `alternatives_considered`, `owner`, `review_reference`, `retention`, `recipients`.
+Each field should carry metadata: `purpose_id`, `requirement_type`, `condition`, `reason`, `alternatives_considered`, `owner`, `review_reference`, `retention`, `recipients`.
 
-Khi phát sinh mục đích mới, thay hệ thống hoặc thêm vendor, **đánh giá lại**. Một trường từng cần cho giao hàng không tự trở thành bắt buộc cho khóa học online.
+When new purposes arise, systems change, or vendors are added, **re-evaluate**. A field once needed for physical delivery does not automatically become mandatory for an online course.
 
-## 5. Lưu đồ quyết định cho từng field
+## 5. Decision Flowchart for Each Field
 
 ```mermaid
 flowchart TD
-    START[Đề xuất thu field] --> PURPOSE{Mục đích đã cụ thể và có owner?}
-    PURPOSE -->|Chưa| REVIEW[Chưa thu; yêu cầu làm rõ mục đích]
-    PURPOSE -->|Rồi| LEGAL[Đánh giá căn cứ và điều kiện pháp luật]
-    LEGAL --> NEED{Thiếu field thì mục đích có thực hiện hợp lý được không?}
-    NEED -->|Có thể không cần| DROP[Bỏ field hoặc chuyển thành tùy chọn nếu có mục đích riêng]
-    NEED -->|Thực sự cần| LESS{Có cách ít dữ liệu hơn?}
-    LESS -->|Có| REDUCE[Giảm độ chi tiết hoặc xác minh bằng chứng ít dữ liệu]
-    LESS -->|Không| COND{Chỉ cần ở nhánh/tình huống nào?}
+    START[Propose collecting field] --> PURPOSE{Purpose specific and has owner?}
+    PURPOSE -->|No| REVIEW[Do not collect yet; clarify purpose]
+    PURPOSE -->|Yes| LEGAL[Assess legal basis and statutory conditions]
+    LEGAL --> NEED{Can purpose reasonably proceed without field?}
+    NEED -->|Potentially unnecessary| DROP[Drop field or make optional for separate purpose]
+    NEED -->|Genuinely needed| LESS{Is there a lower-data approach?}
+    LESS -->|Yes| REDUCE[Reduce granularity or verify with minimal evidence]
+    LESS -->|No| COND{Needed only in specific branches/scenarios?}
     REDUCE --> COND
-    COND -->|Theo nhánh| CONDITIONAL[Conditional required tại điểm phát sinh]
-    COND -->|Mọi người trong chức năng đó| REQUIRED[Required cho đúng chức năng]
-    DROP --> CHECK[Review thông báo, quyền và retention]
+    COND -->|Branch-specific| CONDITIONAL[Conditionally required at point of occurrence]
+    COND -->|Everyone in that function| REQUIRED[Required for that specific function]
+    DROP --> CHECK[Review notice, rights, and retention]
     CONDITIONAL --> CHECK
     REQUIRED --> CHECK
     CHECK --> DESIGN[UI + API + Storage + Access + Sharing]
-    DESIGN --> TEST[Kiểm thử bỏ field, từ chối tùy chọn và data flow]
-    TEST --> RECORD[Phê duyệt có phạm vi và trigger rà soát]
+    DESIGN --> TEST[Test omitting field, declining optionals, and data flow]
+    TEST --> RECORD[Scoped approval and review triggers]
 ```
 
-Lưu đồ này chỉ là **cách tổ chức quyết định**, không xác định tự động điều kiện pháp lý. Ví dụ một trường có thể vẫn phải thu vì yêu cầu chuyên ngành ngay cả khi có phương án kỹ thuật thay thế; điều đó phải được kiểm chứng bởi đúng người có thẩm quyền.
+This flowchart is simply a **way to organize decisions**; it does not automatically determine legal conditions. For instance, a field might still need to be collected due to a sectoral regulation even if a technical workaround exists; that must be verified by the appropriate authority.
 
-## 6. Case study: đăng ký sự kiện với vé điện tử và vé bản cứng
+## 6. Case Study: Event Registration with E-Tickets and Physical Tickets
 
-Giả sử sản phẩm hỗ trợ hai phương thức:
+Assume a product supports two methods:
 
-1. **Vé điện tử:** gửi qua email.
-2. **Vé bản cứng:** gửi qua đơn vị vận chuyển.
+1. **E-ticket:** sent via email.
+2. **Physical ticket:** shipped via courier.
 
-Ngoài ra người dùng có thể bật SMS nhắc lịch và đăng ký bản tin marketing.
+Additionally, users can enable SMS reminders and subscribe to a marketing newsletter.
 
-### 6.1. Ma trận yêu cầu tối thiểu
+### 6.1. Minimal Requirement Matrix
 
-| Field | Vé điện tử | Vé bản cứng | SMS nhắc lịch | Bản tin | Giải thích |
+| Field | E-Ticket | Physical Ticket | SMS Reminder | Newsletter | Explanation |
 | --- | --- | --- | --- | --- | --- |
-| `eventId` | Cần | Cần | Đã có từ đăng ký | Không nhất thiết | Chọn sự kiện |
-| `email` | Cần nếu giao vé qua email | Tùy phương thức gửi xác nhận đã thiết kế | Không bắt vì SMS | Có thể cần nếu chọn email marketing | Không tự tái sử dụng chéo mục đích |
-| `recipientName` | Chỉ nếu tên là yêu cầu thực sự cho vé | Có thể cần giao đúng người | Không bắt cho SMS | Không bắt | Phải kiểm tra quy trình thật |
-| `postalAddress` | Không thu | Có điều kiện: chỉ khi chọn giao nhận | Không liên quan | Không liên quan | Cần cho giao vật lý |
-| `phone` | Không tự bắt | Chỉ khi giao nhận thực sự cần và không có phương án ít dữ liệu hơn | Có điều kiện nếu dùng SMS | Không tự bắt | Không lấy số vì “vendor thích có” |
-| `dateOfBirth` | Không tự bắt | Không tự bắt | Không tự bắt | Không tự bắt | Nếu có điều kiện tuổi thực sự, thiết kế riêng |
-| `idDocumentImage` | Không tự bắt | Không tự bắt | Không tự bắt | Không tự bắt | Chỉ cân nhắc khi nghĩa vụ thực tế cần |
-| `gpsHistory` | Không cần | Không cần lịch sử liên tục | Không cần | Không cần | Không đồng nhất địa chỉ giao với theo dõi vị trí |
-| `newsletterChoice` | Không bắt để nhận vé | Không bắt để nhận vé | Độc lập | Chỉ xử lý nếu cơ sở/điều kiện đáp ứng | Không mặc định cấp đồng ý |
+| `eventId` | Needed | Needed | Already from registration | Not necessarily | Selects event |
+| `email` | Needed if ticket sent by email | Depends on designed confirmation method | Not required for SMS | Needed if email marketing chosen | Do not auto-reuse across purposes |
+| `recipientName` | Only if name is truly required on ticket | Possibly needed for courier delivery | Not required for SMS | Not required | Must verify actual workflow |
+| `postalAddress` | Do not collect | Conditional: only when courier delivery chosen | Irrelevant | Irrelevant | Needed for physical delivery |
+| `phone` | Do not force | Only if carrier truly needs it and no lower-data option exists | Conditional if SMS enabled | Do not force | Never take phone because "vendor likes having it" |
+| `dateOfBirth` | Do not force | Do not force | Do not force | Do not force | If real age condition exists, design separately |
+| `idDocumentImage` | Do not force | Do not force | Do not force | Do not force | Consider only when actual obligation requires |
+| `gpsHistory` | Unneeded | Continuous history unneeded | Unneeded | Unneeded | Do not equate shipping address with location tracking |
+| `newsletterChoice` | Do not force to get ticket | Do not force to get ticket | Independent | Process only if basis/conditions met | Never default to consented |
 
-Đây là **ma trận giả định để học**, không tuyên bố mọi sự kiện đều yêu cầu email hoặc mọi hãng vận chuyển đều không cần điện thoại. Nhu cầu thực tế phải được kiểm chứng với dịch vụ đã chọn và điều kiện áp dụng.
+This is a **hypothetical learning matrix**, not a claim that every event requires email or that no courier needs a phone number. Real needs must be verified with the selected service and applicable conditions.
 
-### 6.2. Trường “không cung cấp” không nhất thiết là lỗi
+### 6.2. "Not Provided" Is Not Necessarily an Error
 
-Nếu người dùng chọn vé điện tử và không nhập địa chỉ, đó là **hành vi hợp lệ**.
+If a user selects an e-ticket and does not enter an address, that is **valid behavior**.
 
-Nếu người dùng chọn vé bản cứng mà không nhập địa chỉ nhận, ứng dụng có thể báo lỗi có hướng dẫn. Nhưng nếu có cơ chế nhận trực tiếp tại quầy, cần cân nhắc cung cấp **lựa chọn nhận tại quầy** thay vì bắt địa chỉ cho tất cả.
+If a user selects a physical ticket without entering a shipping address, the app can show a helpful error. Yet if venue pickup is supported, consider offering a **pickup option** instead of forcing an address for everyone.
 
-### 6.3. Thử thay mục tiêu để thấy sự khác biệt
+### 6.3. Test Changing the Goal to See the Difference
 
-Nếu tổ chức bỏ vé vật lý và chỉ gửi vé điện tử, `postalAddress` không còn lý do bắt buộc trong hành trình mới. Không được giữ `required=true` chỉ để tương thích schema cũ.
+If the organization discontinues physical tickets and sends only e-tickets, `postalAddress` loses its mandatory justification in the new flow. Do not keep `required=true` merely for legacy schema compatibility.
 
-Ngược lại, nếu một chức năng mới có điều kiện xác minh tuổi, **bài toán là chứng minh đạt ngưỡng**, không tự động quyết định phải lưu ngày sinh đầy đủ.
+Conversely, if a new feature requires age verification, **the problem is proving the threshold**, not automatically deciding to store full dates of birth.
 
-## 7. Ma trận purpose-to-field có thể kiểm tra
+## 7. Auditable Purpose-to-Field Matrix
 
-Một bảng governance nên liên kết quyết định “required” với câu hỏi “có cần thiết và có cơ sở không?”.
+A governance table should link "required" decisions to "is it necessary and does it have a basis?".
 
-| Metadata | Ví dụ | Ý nghĩa |
+| Metadata | Example | Meaning |
 | --- | --- | --- |
-| `field_id` | `postal_address` | ID ổn định, không phụ thuộc nhãn UI |
-| `processing_activity_id` | `ship_physical_ticket` | Hoạt động xử lý |
-| `purpose_id` | `deliver_selected_physical_ticket` | Mục đích cụ thể |
-| `requirement_type` | `CONDITIONAL` | Nhóm yêu cầu |
-| `trigger` | `delivery_method = POSTAL` | Điều kiện xuất hiện |
-| `necessity_reason` | Cần điểm nhận cho đơn được giao | Lý do kiểm chứng được |
-| `alternative` | Nhận tại quầy nếu có hỗ trợ | Phương án khác |
-| `lawful_basis_review_ref` | Tham chiếu review | Không bịa căn cứ từ tên field |
-| `notice_ref` | Thông báo giao hàng | Minh bạch tại điểm thu |
-| `data_owner` | Event Operations | Ai giải thích nhu cầu |
-| `technical_custodian` | Event Platform | Ai triển khai |
-| `recipient_scope` | Carrier assigned to that delivery | Ai thực sự cần |
-| `retention_ref` | Lịch lưu đã duyệt cho đơn | Thời gian và điều kiện disposition |
-| `review_trigger` | Đổi phương thức giao, vendor hoặc field | Khi nào xem lại |
+| `field_id` | `postal_address` | Stable ID independent of UI label |
+| `processing_activity_id` | `ship_physical_ticket` | Processing activity |
+| `purpose_id` | `deliver_selected_physical_ticket` | Specific purpose |
+| `requirement_type` | `CONDITIONAL` | Requirement group |
+| `trigger` | `delivery_method = POSTAL` | Trigger condition |
+| `necessity_reason` | Needs delivery destination for shipped order | Verifiable rationale |
+| `alternative` | Venue pickup if supported | Alternative option |
+| `lawful_basis_review_ref` | Review reference | Never invent basis from field name |
+| `notice_ref` | Delivery notice | Transparency at point of collection |
+| `data_owner` | Event Operations | Who justifies the need |
+| `technical_custodian` | Event Platform | Who implements it |
+| `recipient_scope` | Carrier assigned to that delivery | Who genuinely needs it |
+| `retention_ref` | Approved schedule for orders | Duration and disposition condition |
+| `review_trigger` | Change in delivery method, vendor, or field | When to re-review |
 
-Không nhất thiết phải tạo 14 cột trong một bảng duy nhất, nhưng phải có **nơi truy vết đáng tin cậy**. Nếu không biết người đề xuất trường là ai và lý do là gì, yêu cầu bắt buộc có nguy cơ trở thành thói quen lâu dài.
+You do not strictly need 14 columns in one table, but you must have a **reliable place of traceability**. Without knowing who proposed a field and why, mandatory requirements risk becoming permanent habits.
 
-### 7.1. Mẫu YAML minh họa
+### 7.1. Illustrative YAML Example
 
 ```yaml
 field_policy_id: physical-ticket-address
@@ -318,49 +318,49 @@ review_triggers:
   - legal_requirement_change
 ```
 
-**Đây là cấu trúc giảng dạy chưa phê duyệt.** Các giá trị `PENDING` và `DRAFT` cố ý chỉ ra phần cần xem xét; không được đưa vào sản xuất và coi như đã chứng minh điều kiện pháp lý hay thông báo.
+**This is an unapproved teaching structure.** `PENDING` and `DRAFT` values intentionally highlight parts needing review; never deploy to production and treat as having proven legal conditions or notices.
 
-## 8. Required theo ngữ cảnh: một field không có một trạng thái toàn cục
+## 8. Contextually Required: A Field Has No Single Global State
 
-Thiết kế biểu mẫu thường gặp:
+Common form design:
 
 ```text
 User
-  ├── Chọn vé điện tử
-  │     └── Chỉ yêu cầu thông tin cần gửi vé
-  ├── Chọn giao bản cứng
-  │     └── Yêu cầu thông tin giao nhận phù hợp
-  └── Bật SMS nhắc lịch
-        └── Yêu cầu số nhận SMS, nhưng không buộc bật SMS
+  ├── Selects e-ticket
+  │     └── Request only info needed to send ticket
+  ├── Selects physical delivery
+  │     └── Request appropriate shipping info
+  └── Enables SMS reminder
+        └── Request SMS number, without forcing SMS on
 ```
 
-### 8.1. Đừng yêu cầu dữ liệu sớm hơn nhu cầu
+### 8.1. Do Not Ask for Data Earlier Than Needed
 
-Một màn hình tạo tài khoản mới không nên hỏi địa chỉ nhà chỉ vì một ngày nào đó người dùng **có thể** mua vé bản cứng.
+A new-account signup screen should not ask for home address simply because one day the user **might** buy a physical ticket.
 
-Cách triển khai phù hợp là **progressive collection**: thu khi người dùng bước vào một hành trình có nhu cầu thực. Mức độ bất tiện của việc hỏi thêm cần được cân bằng với quyền riêng tư; không nên tạo hàng chục popup vô nghĩa.
+The right approach is **progressive collection**: collect when the user enters a journey with an actual need. The friction of asking later must be balanced against privacy; avoid dozens of pointless popups.
 
-### 8.2. Tách quyết định chọn chức năng và dữ liệu chức năng cần
+### 8.2. Separate Choosing a Feature from the Data the Feature Needs
 
-Người dùng có thể chọn nhận SMS; khi đó số điện thoại có thể cần cho **chức năng SMS đã được chọn**. Nhưng điều đó không chứng minh việc nhận SMS là **bắt buộc để tham gia sự kiện**.
+A user may choose SMS reminders; then a phone number may be needed for **the selected SMS feature**. Yet that does not make receiving SMS **mandatory to attend the event**.
 
-Nên mô tả hai trạng thái khác nhau:
+Model two distinct states:
 
-- `smsReminderEnabled`: người dùng muốn bật tính năng nhắc SMS trong phạm vi và điều kiện phù hợp.
-- `smsPhone`: số cần dùng khi gửi SMS.
+- `smsReminderEnabled`: user wants to enable SMS reminders within appropriate scope and conditions.
+- `smsPhone`: number used when sending SMS.
 
-Không bắt `smsPhone` khi `smsReminderEnabled=false`. Nếu một số điện thoại dùng cho nhiều mục đích, vẫn cần **phân biệt các mục đích** và các điều kiện xử lý tương ứng.
+Do not require `smsPhone` when `smsReminderEnabled=false`. If one phone number serves multiple purposes, still **separate purposes** and corresponding processing conditions.
 
-## 9. Form UX: “bắt buộc” phải dễ hiểu, không gây áp lực sai
+## 9. Form UX: "Mandatory" Must Be Clear Without Undue Pressure
 
-Một biểu mẫu tốt không chỉ có validation, mà còn **giải thích vì sao** dữ liệu được yêu cầu.
+A good form does not just validate—it **explains why** data is requested.
 
-### 9.1. Ví dụ HTML dành cho vé điện tử
+### 9.1. HTML Example for E-Tickets
 
 ```html
 <form method="post" action="/event-registrations">
   <label for="email">
-    Email nhận vé <span aria-hidden="true">*</span>
+    Ticket delivery email <span aria-hidden="true">*</span>
   </label>
   <input id="email"
          name="email"
@@ -369,107 +369,107 @@ Một biểu mẫu tốt không chỉ có validation, mà còn **giải thích v
          aria-describedby="email-help"
          required>
   <p id="email-help">
-    Dùng để gửi vé điện tử và thông tin liên quan đến
-    đăng ký này. Xem thông báo quyền riêng tư.
+    Used to send your e-ticket and information related to
+    this registration. See the privacy notice.
   </p>
 
   <fieldset>
-    <legend>Nhận nhắc lịch qua SMS (tùy chọn)</legend>
+    <legend>Receive SMS reminders (optional)</legend>
     <label for="sms-enabled">
       <input id="sms-enabled" type="checkbox"
              name="smsReminderEnabled">
-      Tôi muốn nhận SMS nhắc lịch.
+      I want to receive SMS reminders.
     </label>
-    <!-- Chỉ hiện trường số điện thoại khi chức năng này được chọn.
-         Backend vẫn phải kiểm tra điều kiện tương ứng. -->
+    <!-- Show phone field only when this feature is selected.
+         Backend must still check corresponding conditions. -->
   </fieldset>
 
-  <button type="submit">Đăng ký</button>
+  <button type="submit">Register</button>
 </form>
 ```
 
-Giải pháp hỗ trợ accessibility cần chỉ rõ trường bắt buộc **bằng chữ hoặc thuộc tính**, không chỉ bằng màu/biểu tượng. Thông báo phải đúng luồng dữ liệu thật; việc hiển thị một đoạn giải thích **không tự tạo đồng ý** nếu hoạt động đòi sự đồng ý hợp lệ.
+Accessibility solutions must indicate mandatory fields **in text or attributes**, not solely by color/icon. Notices must match real data flows; displaying an explanation **does not create consent** if the activity requires valid consent.
 
-### 9.2. Lỗi nên mô tả hành động khắc phục
+### 9.2. Errors Should Describe Corrective Action
 
-**Không tốt:** “Bad request. Field missing.”
+**Poor:** "Bad request. Field missing."
 
-**Tốt hơn:** “Bạn đã chọn giao vé bản cứng. Vui lòng nhập địa chỉ nhận hoặc đổi sang vé điện tử nếu phù hợp.”
+**Better:** "You selected physical ticket delivery. Please enter a shipping address or switch to an e-ticket if preferred."
 
-**Không tốt:** “Số điện thoại là bắt buộc” khi checkbox SMS đang tắt.
+**Poor:** "Phone number is required" when the SMS checkbox is unchecked.
 
-**Tốt hơn:** “Số điện thoại chỉ cần khi bạn bật tính năng nhắc lịch qua SMS.”
+**Better:** "Phone number is only needed when you turn on SMS reminders."
 
-Tránh phản hồi lỗi chứa **toàn bộ request JSON, giấy tờ cá nhân hoặc token** trong giao diện, log và APM. Cần cho người dùng biết cách sửa mà không làm rò rỉ dữ liệu đã nhập.
+Avoid error responses containing **full request JSON, personal documents, or tokens** in UI, logs, and APM. Tell users how to fix the issue without leaking entered data.
 
-### 9.3. Tránh dark patterns
+### 9.3. Avoid Dark Patterns
 
-| Kiểu thiết kế | Rủi ro | Hướng sửa |
+| Design Pattern | Risk | Fix |
 | --- | --- | --- |
-| Đánh dấu sẵn ô đăng ký tiếp thị | Suy đồng ý từ mặc định | Không chọn sẵn đối với hoạt động cần lựa chọn chủ động |
-| Bắt nhập số điện thoại cho dịch vụ không dùng SMS | Thu quá mức | Bỏ hoặc chỉ yêu cầu khi chọn SMS |
-| Dùng một checkbox “đồng ý mọi điều khoản và mọi quảng cáo” | Gộp những mục đích khác nhau | Tách xác nhận điều kiện sử dụng và lựa chọn marketing khi áp dụng |
-| Ẩn nút tiếp tục nếu không cung cấp dữ liệu tùy chọn | Làm tùy chọn trở thành bắt buộc | Cho phép hoàn tất chức năng chính nếu đủ điều kiện |
-| Hiển thị `optional` nhưng backend bắt `NOT NULL` | Trải nghiệm sai và thu thừa | Sửa schema/validation theo ngữ cảnh |
-| Bắt ảnh giấy tờ “để bảo mật” khi không có đánh giá | Tăng dữ liệu nhạy cảm và rủi ro | Xem cơ chế xác minh tối thiểu phù hợp |
+| Pre-checking marketing opt-in box | Infers consent from default | Leave unchecked for activities needing active choice |
+| Forcing phone number for non-SMS service | Over-collection | Drop or request only when SMS selected |
+| Single checkbox "agree to all terms and all ads" | Bundles disparate purposes | Separate service terms acceptance and marketing choice where applicable |
+| Hiding continue button unless optional data entered | Turns optional into mandatory | Allow completing core function when eligible |
+| Labeling `optional` while backend enforces `NOT NULL` | Misleading UX and excess collection | Fix schema/validation contextually |
+| Requiring ID photo "for security" without assessment | Increases sensitive data and risk | Evaluate proportionate minimal verification |
 
-## 10. Giá trị rỗng, null, false và not-provided mang nghĩa khác nhau
+## 10. Empty, Null, False, and Not-Provided Mean Different Things
 
-Một lỗi thiết kế phổ biến là gộp mọi “không có giá trị” thành một trạng thái.
+A common design flaw is collapsing every "no value" case into one state.
 
-| Giá trị | Có thể có nghĩa | Cần chú ý |
+| Value | Possible Meaning | Attention Needed |
 | --- | --- | --- |
-| Không có thuộc tính trong JSON | Client không gửi field | Không suy đồng ý hoặc từ chối chủ động |
-| `null` | Chưa có giá trị hoặc chủ động xóa tùy API | Phải định nghĩa hợp đồng rõ |
-| `""` | Chuỗi rỗng | Có thể không phải giá trị hợp lệ cho field required |
-| `"   "` | Chuỗi toàn khoảng trắng | `@NotNull` vẫn có thể chấp nhận; cân nhắc `@NotBlank` |
-| `false` | Có thể là lựa chọn không bật, khác `null` | Không coi false là missing tùy tiện |
-| `0` | Giá trị số hợp lệ trong nhiều bài toán | Không dùng truthy/falsy để thay rule nghiệp vụ |
-| `[]` | Danh sách rỗng | Không nhất thiết thiếu; xem mục đích |
-| `NOT_ASKED` | Chưa thu lựa chọn | Không suy thành `GRANTED` |
-| `WITHDRAWN` | Đã rút lựa chọn trước đó | Phải ngừng hành vi tương ứng khi áp dụng |
+| Property absent in JSON | Client did not send field | Do not infer active consent or refusal |
+| `null` | No value yet or actively cleared depending on API | Define clear API contract |
+| `""` | Empty string | May be invalid for a required field |
+| `"   "` | Whitespace-only string | `@NotNull` may still pass; consider `@NotBlank` |
+| `false` | Can be an explicit opt-out choice, distinct from `null` | Never treat `false` as missing arbitrarily |
+| `0` | Valid numeric value in many domains | Never use truthy/falsy checks instead of business rules |
+| `[]` | Empty list | Not necessarily missing; examine purpose |
+| `NOT_ASKED` | Choice not yet collected | Never infer as `GRANTED` |
+| `WITHDRAWN` | Previously withdrawn choice | Must halt corresponding behavior where applicable |
 
-Với consent, `NOT_ASKED` và `DENIED` có thể đều khiến một luồng tùy chọn không được chạy, nhưng **bằng chứng và ý nghĩa khác nhau**. Với địa chỉ giao hàng, `null` có thể hợp lệ khi `deliveryMethod=DIGITAL`.
+For consent, `NOT_ASKED` and `DENIED` might both keep an optional flow off, yet **their evidence and meaning differ**. For shipping address, `null` may be valid when `deliveryMethod=DIGITAL`.
 
-### 10.1. Một schema duy nhất cho mọi nhánh thường là nguyên nhân
+### 10.1. A Single Schema for Every Branch Is Often the Root Cause
 
-Khi DB có:
+When a DB has:
 
 ```sql
 postal_address TEXT NOT NULL
 ```
 
-…nhưng sản phẩm hỗ trợ vé điện tử không có địa chỉ, đội dev có thể buộc người dùng nhập `"N/A"`, `"-"` hoặc địa chỉ giả. Đây là **mô hình dữ liệu sai**, dẫn đến chất lượng dữ liệu kém và thu thừa.
+...yet the product supports e-tickets with no address, developers may force users to type `"N/A"`, `"-"`, or a fake address. This is a **broken data model**, causing poor data quality and over-collection.
 
-Giải pháp có thể là phân biệt theo loại giao, bảng địa chỉ giao riêng hoặc ràng buộc có điều kiện.
+Solutions include branching by delivery type, a separate delivery-address table, or conditional constraints.
 
-## 11. Validation nhiều lớp: frontend, backend, database và tích hợp
+## 11. Multi-Layer Validation: Frontend, Backend, Database, and Integrations
 
-**HTML `required` chỉ hỗ trợ trải nghiệm; không phải rào chắn bảo mật hoặc quyền riêng tư.** Client có thể gửi request thủ công. Mỗi lớp có trách nhiệm riêng:
+**HTML `required` only aids UX; it is not a security or privacy barrier.** Clients can craft raw requests. Each layer has its own duty:
 
-| Lớp | Trách nhiệm | Điều không được suy |
+| Layer | Responsibility | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Frontend** | Hiển thị đúng trường cần cho ngữ cảnh, trợ giúp và lỗi dễ hiểu | Không chứng minh client không thể gửi trường khác |
-| **API/Backend** | Validate điều kiện nghiệp vụ, auth, ownership, purpose, reject field dư khi phù hợp | Không tự tạo căn cứ pháp lý chỉ vì DTO hợp lệ |
-| **Database** | Bảo đảm toàn vẹn dữ liệu, ràng buộc trạng thái có điều kiện | `NOT NULL` không chứng minh trường bắt buộc với mọi người |
-| **Service-to-service** | Data contract theo consumer, field allowlist, recipient scope | Thành công HTTP không chứng minh được chia sẻ hợp lệ |
-| **Worker/Queue** | Đọc dữ liệu vừa đủ, kiểm tra quyền/lựa chọn hiệu lực tại thời điểm dùng khi cần | Job cũ không tự được phép sau khi điều kiện thay đổi |
-| **QA/Monitoring** | Kiểm chứng người dùng không nhập vẫn hoàn thành nhánh hợp lệ, phát hiện data flow thừa | Không chỉ kiểm tra “tất cả ô nhập đủ” |
+| **Frontend** | Show right fields for context, help text, and readable errors | Does not prove client cannot send other fields |
+| **API/Backend** | Validate business rules, auth, ownership, purpose, reject excess fields when appropriate | Valid DTO does not create a legal basis |
+| **Database** | Ensure data integrity, conditional state constraints | `NOT NULL` does not prove a field is mandatory for everyone |
+| **Service-to-service** | Per-consumer data contract, field allowlist, recipient scope | HTTP success does not prove sharing is valid |
+| **Worker/Queue** | Read minimal needed data, re-check active permission/choice at execution time when needed | Old jobs are not automatically permitted after conditions change |
+| **QA/Monitoring** | Verify users omitting optionals still finish valid branches, detect excess data flows | Do not test only "all inputs filled" |
 
-### 11.1. Kiểm tra thiếu trường và trường thừa
+### 11.1. Checking Both Missing Fields and Excess Fields
 
-Với mục đích **thu tối thiểu**, có hai loại lỗi:
+For **minimal collection**, there are two error types:
 
-1. **Thiếu dữ liệu thật sự cần:** yêu cầu chưa thể hoàn thành, cần báo chính xác.
-2. **Dữ liệu thừa ngoài mục đích:** nếu server nhận rồi tự lưu, log, chia sẻ thì có thể tạo nguy cơ quyền riêng tư dù request không lỗi.
+1. **Missing genuinely needed data:** request cannot complete; report accurately.
+2. **Excess out-of-purpose data:** if the server accepts and silently stores, logs, or shares it, privacy risk arises even without a request error.
 
-Một thiết kế an toàn có thể **từ chối dữ liệu không thuộc hợp đồng API** thay vì im lặng cất vào database. Với schema tiến hóa, phải quy định hành vi khi xuất hiện field mới; không dùng phản hồi lỗi để log lại nguyên payload.
+A safe design may **reject data outside the API contract** rather than quietly storing it in the database. With evolving schemas, define behavior for new fields; never log raw payloads inside error responses.
 
-## 12. Java 17/Spring Boot: DTO cho trường bắt buộc theo điều kiện
+## 12. Java 17/Spring Boot: DTOs for Conditionally Required Fields
 
-Ví dụ này hỗ trợ **hai phương thức vé**. Để đơn giản, email được giả định là cần cho tài khoản và thông tin xác nhận trong cả hai nhánh của sản phẩm minh họa. Trong sản phẩm có kênh xác nhận khác, cần đánh giá lại thay vì ép email cho mọi trường hợp.
+This example supports **two ticket methods**. For simplicity, email is assumed necessary for account and confirmation info in both branches of the illustrative product. In products with alternative confirmation channels, re-evaluate rather than forcing email in every case.
 
-### 12.1. Enum và request DTO
+### 12.1. Enum and Request DTO
 
 ```java
 public enum DeliveryMethod {
@@ -492,16 +492,16 @@ public record CreateRegistrationRequest(
 ) {}
 ```
 
-Ở đây:
+Here:
 
-- `eventId` và `email` được yêu cầu trong **ngữ cảnh API minh họa**.
-- `deliveryMethod` cần có để xác định nhánh.
-- `recipientName` và `postalAddress` **không đặt `@NotBlank` toàn cục** vì vé điện tử không cần giao nhận.
-- Validation của `POSTAL` phải được thực hiện **theo điều kiện**.
+- `eventId` and `email` are required within this **illustrative API context**.
+- `deliveryMethod` is needed to determine the branch.
+- `recipientName` and `postalAddress` **do not carry global `@NotBlank`** because e-tickets do not need physical shipping.
+- Validation for `POSTAL` must run **conditionally**.
 
-Đây là mã minh họa, không phải kết luận mọi sự kiện cần thu họ tên. Nếu bên vận chuyển thực tế có cách giao khác hoặc người dùng chọn nhận tại quầy, phải bổ sung nhánh đúng thay vì bịa dữ liệu.
+This is sample code, not a conclusion that every event needs full names. If the actual carrier operates differently or users select venue pickup, add the proper branch instead of fabricating data.
 
-### 12.2. Rule theo điều kiện
+### 12.2. Conditional Rules
 
 ```java
 public final class RegistrationFieldRules {
@@ -520,7 +520,7 @@ public final class RegistrationFieldRules {
         }
 
         if (request.deliveryMethod() == DeliveryMethod.DIGITAL) {
-            // Từ chối trường không cần, tránh vô tình lưu/log thêm.
+            // Reject unneeded fields to avoid accidental extra storage/logging.
             if (hasText(request.postalAddress())
                     || hasText(request.recipientName())) {
                 throw new IllegalArgumentException(
@@ -542,11 +542,11 @@ public final class RegistrationFieldRules {
 }
 ```
 
-**Điểm thiết kế:** Validation theo nhánh không phải chứng minh luật, mà là **thực thi những yêu cầu nghiệp vụ đã được phê duyệt**. Nếu sản phẩm cho phép tên hiển thị trên vé điện tử, logic trên cần một mục đích mới được đánh giá rồi cập nhật, không tự thu thông tin vì đã có trường.
+**Design note:** Branch validation is not legal justification; it **enforces approved business requirements**. If the product later allows display names on e-tickets, that logic needs a newly assessed purpose before updating—never collect info just because the field exists.
 
-Trong sản xuất, nên chuyển lỗi sang **structured validation errors** phù hợp, không dùng thông điệp exception thô để hiển thị, kiểm tra chuỗi trắng, chuẩn hóa địa chỉ và định dạng theo nhu cầu thực. Không log toàn bộ request khi validation thất bại.
+In production, translate errors into appropriate **structured validation errors**, avoid exposing raw exception messages, check whitespace strings, and normalize addresses/formats per actual need. Never log the full request on validation failure.
 
-### 12.3. Service chỉ lưu trường cần cho nhánh
+### 12.3. Service Stores Only Branch-Needed Fields
 
 ```java
 import java.util.UUID;
@@ -573,8 +573,8 @@ public class EventRegistrationService {
 
         fieldRules.validate(request);
 
-        // Phải kiểm tra sự kiện đang mở, quyền đăng ký
-        // và các điều kiện nghiệp vụ trước khi ghi.
+        // Must verify event is open, registration eligibility,
+        // and business conditions before writing.
         if (request.deliveryMethod() == DeliveryMethod.DIGITAL) {
             return repository.createDigital(
                 authenticatedSubjectId,
@@ -592,16 +592,16 @@ public class EventRegistrationService {
 }
 ```
 
-`RegistrationRepository` là interface ứng dụng giả định, chưa được định nghĩa. Ví dụ không bao gồm payment, xử lý lỗi trùng đăng ký, authz, chống abuse, chính sách chia sẻ hay lưu giữ. Khi triển khai thật cần:
+`RegistrationRepository` is an undefined hypothetical application interface. The example omits payment, duplicate registration handling, authz, anti-abuse, sharing policies, or retention. Production implementations must:
 
-- Lấy `authenticatedSubjectId` từ nguồn đã xác thực, không tin ID tùy ý từ client.
-- Không dùng request DTO làm entity DB hoặc payload gửi vendor.
-- Có field allowlist khác nhau cho sender email và đối tác giao nhận.
-- Có transaction/idempotency phù hợp, đặc biệt khi gửi tới hệ thống ngoài.
-- Không mặc định trường địa chỉ được dùng cho analytics hoặc quảng cáo.
-- Có cấu hình retention riêng cho dữ liệu giao nhận và giao dịch.
+- Obtain `authenticatedSubjectId` from an authenticated source, never trusting an arbitrary client-supplied ID.
+- Never reuse request DTOs as DB entities or outbound vendor payloads.
+- Maintain separate field allowlists for email senders and delivery carriers.
+- Ensure proper transactions/idempotency, especially when calling external systems.
+- Never assume the address field may be used for analytics or ads.
+- Configure separate retention for delivery data vs. transaction records.
 
-### 12.4. Controller bật Bean Validation
+### 12.4. Controller Enabling Bean Validation
 
 ```java
 import jakarta.validation.Valid;
@@ -627,13 +627,13 @@ public class EventRegistrationController {
 }
 ```
 
-`@CurrentSubject` và `AuthenticatedSubject` là kiểu/annotation giả định của hệ thống. `@Valid` sẽ kiểm tra những constraint được khai báo khi có hạ tầng validation, nhưng **không tự động biết các điều kiện giữa hai field**; vì vậy service gọi `fieldRules.validate()`.
+`@CurrentSubject` and `AuthenticatedSubject` are hypothetical system types/annotations. `@Valid` checks declared constraints when validation infrastructure is active, yet **does not automatically understand cross-field conditions**; hence the service calls `fieldRules.validate()`.
 
-Một thiết kế khác có thể dùng class-level custom constraint, validation groups hoặc các DTO khác nhau cho từng loại giao; chọn cách dễ hiểu, dễ kiểm thử và không tạo trường bắt buộc không cần.
+Alternative designs include class-level custom constraints, validation groups, or separate DTOs per delivery type; pick whichever is clearest, most testable, and creates no unneeded mandatory fields.
 
-## 13. PostgreSQL: constraint theo phương thức giao
+## 13. PostgreSQL: Constraints by Delivery Method
 
-Ví dụ một bảng có thể ghi nhánh giao dịch mà không bắt địa chỉ cho vé điện tử:
+Example table recording transaction branches without forcing an address for e-tickets:
 
 ```sql
 CREATE TABLE event_registration (
@@ -664,25 +664,25 @@ CREATE TABLE event_registration (
 );
 ```
 
-Ràng buộc thể hiện **ngữ cảnh mẫu**: vé điện tử không lưu dữ liệu giao nhận; vé bản cứng cần tên và địa chỉ giao phù hợp. Nếu sản phẩm hỗ trợ giao tại quầy, mã pickup hoặc nhiều kênh liên hệ, cần thay schema và rule theo quyết định mới.
+The constraint expresses the **sample context**: e-tickets store no shipping data; physical tickets need valid recipient name and shipping address. If the product adds venue pickup, pickup codes, or multiple contact channels, update the schema and rules per the new decision.
 
-**Những giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- `confirmation_email TEXT NOT NULL` vẫn chấp nhận chuỗi trắng nếu không có validation khác; backend cần kiểm tra.
-- Check constraint bảo đảm tính toàn vẹn, **không kiểm chứng được địa chỉ có đúng, mục đích hợp pháp, người dùng đã được thông báo hay không**.
-- Không tự gắn `NOT NULL` cho các trường chỉ dùng bởi một nhánh.
-- Dữ liệu cá nhân trong index, backup và log DB vẫn cần lifecycle và quyền tương ứng.
-- Nếu dùng bảng riêng cho `postal_delivery`, có thể giảm khả năng trường giao nhận bị truy cập bởi những luồng chỉ cần vé điện tử.
+- `confirmation_email TEXT NOT NULL` still accepts whitespace-only strings unless validated elsewhere; backend must check.
+- Check constraints enforce structural integrity; they **cannot verify whether an address is accurate, purpose is lawful, or the user was notified**.
+- Never slap `NOT NULL` onto fields used by only one branch.
+- Personal data in indexes, backups, and DB logs still requires lifecycle and access controls.
+- Using a separate `postal_delivery` table can reduce the chance of shipping fields being accessed by e-ticket-only flows.
 
-### 13.1. Database `NOT NULL` không được dùng thay cho policy
+### 13.1. Database `NOT NULL` Must Not Substitute for Policy
 
-Giả sử một schema cũ bắt `phone NOT NULL` vì hệ thống gọi điện xác nhận. Khi sản phẩm chuyển sang xác nhận qua email, giữ constraint và tiếp tục hỏi phone chỉ để “khỏi sửa database” là **nợ thiết kế gây thu thừa**.
+Suppose a legacy schema required `phone NOT NULL` because the system confirmed orders by phone call. When the product switches to email confirmation, keeping the constraint and still asking for a phone number just "to avoid altering the database" is **design debt causing over-collection**.
 
-Cần migration có kiểm soát: thay API/validation, rà soát dữ liệu cũ, phân quyền, lịch lưu và các consumer đang phụ thuộc trường.
+Run a controlled migration: update API/validation, audit legacy data, review permissions, retention schedules, and consumers depending on the field.
 
-## 14. Kiểm thử bắt buộc, không bắt và trường thừa
+## 14. Testing Mandatory, Optional, and Excess Fields
 
-### 14.1. JUnit cho conditional fields
+### 14.1. JUnit for Conditional Fields
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -706,7 +706,7 @@ class RegistrationFieldRulesTest {
     void postalDeliveryRequiresPostalAddress() {
         var request = new CreateRegistrationRequest(
             "event-1", "attendee@example.test",
-            DeliveryMethod.POSTAL, "Người nhận", null);
+            DeliveryMethod.POSTAL, "Recipient", null);
 
         assertThrows(IllegalArgumentException.class,
             () -> rules.validate(request));
@@ -717,7 +717,7 @@ class RegistrationFieldRulesTest {
         var request = new CreateRegistrationRequest(
             "event-1", "attendee@example.test",
             DeliveryMethod.DIGITAL,
-            null, "Địa chỉ không cần");
+            null, "Unneeded address");
 
         assertThrows(IllegalArgumentException.class,
             () -> rules.validate(request));
@@ -727,7 +727,7 @@ class RegistrationFieldRulesTest {
     void postalDeliveryRequiresNonBlankRecipient() {
         var request = new CreateRegistrationRequest(
             "event-1", "attendee@example.test",
-            DeliveryMethod.POSTAL, "   ", "Địa chỉ giao");
+            DeliveryMethod.POSTAL, "   ", "Delivery address");
 
         assertThrows(IllegalArgumentException.class,
             () -> rules.validate(request));
@@ -735,202 +735,202 @@ class RegistrationFieldRulesTest {
 }
 ```
 
-Unit test chỉ kiểm tra rule trong code. Để kiểm thử đầy đủ cần kết hợp Bean Validation, endpoint HTTP, authentication, DB constraints, serialization, field allowlist của vendor và UI.
+Unit tests only check code rules. Full verification requires combining Bean Validation, HTTP endpoints, authentication, DB constraints, serialization, vendor field allowlists, and UI.
 
-### 14.2. Ma trận kiểm thử theo hành trình
+### 14.2. Journey-Based Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Vé điện tử, không có address | Thành công nếu đủ điều kiện nghiệp vụ |
-| Vé điện tử, request kèm address | Không tự lưu/đưa sang nhà vận chuyển; xử lý field dư theo API contract |
-| Vé bản cứng, thiếu địa chỉ | Lỗi dễ hiểu; không tạo đơn giao sai |
-| Vé bản cứng, chỉ có khoảng trắng | Không chấp nhận |
-| Người không chọn SMS | Không yêu cầu số điện thoại cho SMS |
-| Người không đăng ký bản tin | Không tự cấp consent hay gửi bản tin |
-| Client tự thêm `dateOfBirth` | Không tự đưa field không thuộc DTO vào persistence/log |
-| User A sửa `registrationId` của B | Không được tạo/xem dữ liệu của B |
-| Hãng giao nhận mới yêu cầu extra field | Không tự mở trường; trigger review |
-| Schema entity được thêm `medicalNote` | Response/vendor payload không tự xuất trường mới |
-| Consent service lỗi | Không tự bật mục đích phụ cần consent |
-| Người dùng rút SMS/marketing | Tác vụ nền không dùng lựa chọn cũ ngoài phạm vi cho phép |
-| Xóa dữ liệu giao nhận sau khi hết cần | Job/đối tác xử lý theo chính sách đã duyệt |
-| Restore backup | Không phục hồi dữ liệu đã xóa/đã hạn chế vào luồng hoạt động ngoài phạm vi |
+| E-ticket, no address | Succeeds if business conditions met |
+| E-ticket, request includes address | Not saved/sent to carrier; excess field handled per API contract |
+| Physical ticket, missing address | Understandable error; no faulty shipping order created |
+| Physical ticket, whitespace only | Rejected |
+| User declines SMS | Phone number not required for SMS |
+| User does not subscribe to newsletter | No consent granted or newsletters sent |
+| Client injects `dateOfBirth` | Out-of-DTO field never enters persistence/logs |
+| User A modifies B's `registrationId` | Cannot create/view B's data |
+| New courier asks for extra field | Do not auto-open field; trigger review |
+| Entity schema gains `medicalNote` | API responses/vendor payloads do not auto-expose new field |
+| Consent service errors out | Do not fail-open secondary consent-dependent purposes |
+| User withdraws SMS/marketing | Background tasks do not use stale preferences out of scope |
+| Delete shipping data when no longer needed | Jobs/partners process per approved policy |
+| Backup restore | Does not restore deleted/restricted data into active out-of-scope flows |
 
-### 14.3. Không biến test tối thiểu thành test quá hạn chế
+### 14.3. Do Not Turn Minimal Tests into Over-Restrictive Tests
 
-Nếu chính sách đã cho phép hai kênh liên lạc thay thế, bài test chỉ chấp nhận email sẽ vô tình **biến một phương án kỹ thuật thành nghĩa vụ nhập email**. Do đó test phải dựa trên quyết định đã được duyệt, không tự tạo yêu cầu mới.
+If policy allows two alternative contact channels, a test accepting only email inadvertently **turns a technical choice into an email-entry requirement**. Tests must reflect approved decisions, not invent new mandates.
 
-## 15. Trường “bắt buộc” không nhất thiết phải do người dùng tự nhập
+## 15. "Mandatory" Fields Do Not Necessarily Need User Input
 
-Một số thông tin cần cho giao dịch nhưng **không nên yêu cầu người dùng nhập**:
+Some info is required for a transaction yet **should not be typed by users**:
 
-- `createdAt`: hệ thống tạo.
-- `registrationId`: hệ thống cấp mã.
-- `authenticatedSubjectId`: lấy từ session/token được xác thực.
-- `serverCalculatedPrice`: server tính từ điều kiện giao dịch đáng tin cậy.
-- `isAdultForRestrictedService`: có thể xác minh bằng cơ chế phù hợp mà không nhất thiết giữ ngày sinh.
-- `assignedDeliveryProviderId`: backend quyết định theo tuyến giao.
-- `transactionStatus`: hệ thống ghi nhận từ quy trình.
+- `createdAt`: system-generated.
+- `registrationId`: system-assigned ID.
+- `authenticatedSubjectId`: taken from verified session/token.
+- `serverCalculatedPrice`: server-computed from trusted transaction rules.
+- `isAdultForRestrictedService`: verifiable via suitable mechanisms without necessarily storing birth date.
+- `assignedDeliveryProviderId`: backend-chosen per shipping route.
+- `transactionStatus`: recorded by system workflow.
 
-Những trường này vẫn có thể là dữ liệu cá nhân hoặc liên kết về cá nhân và cần **mục đích, giới hạn truy cập, thời hạn lưu và quyền**. Nhưng việc chúng cần cho hệ thống không có nghĩa phải thêm ô nhập cho người dùng.
+These fields can still be personal data or linkable to individuals and require **purpose, access limits, retention, and rights**. Needing them internally does not justify adding form inputs for users.
 
-### 15.1. Đừng tin field bảo mật từ client
+### 15.1. Do Not Trust Security Fields from the Client
 
-Không cho client tự gửi `subjectId` để nhận vé của người khác hoặc `isVerified=true` thay cho xác minh thật. Đây vừa là vấn đề security vừa là privacy.
+Never allow clients to pass `subjectId` to claim someone else's ticket or `isVerified=true` instead of genuine verification. This is both a security and a privacy issue.
 
-Một bộ máy dựa trên `customerId` lấy từ URL nhưng không kiểm tra sở hữu có thể vô tình xem/sửa dữ liệu người khác, dù form chỉ có một trường bắt buộc.
+A flow relying on `customerId` from a URL without ownership checks can expose or modify another person's data even if the form has just one mandatory field.
 
-## 16. Chọn phương án thay thế ít xâm lấn
+## 16. Choosing Less Intrusive Alternatives
 
-Khi một nhóm nói “bắt buộc phải thu trường X”, hãy xem liệu **kết quả** có thể đạt bằng cách khác.
+When a team claims "field X is mandatory," test if the **outcome** can be achieved another way.
 
-| Mục tiêu | Cách thu rộng dễ thấy | Phương án có thể ít dữ liệu hơn |
+| Goal | Common Broad-Collection Approach | Potentially Lower-Data Option |
 | --- | --- | --- |
-| Xác minh đủ tuổi | Ngày sinh đầy đủ hoặc ảnh giấy tờ cho mọi người | Xác nhận đạt ngưỡng bằng phương pháp hợp lệ, lưu chứng cứ tối thiểu |
-| Tìm cửa hàng gần nhất | GPS chính xác liên tục và lịch sử di chuyển | Mã khu vực/người dùng chọn khu vực; vị trí tức thời nếu thật sự cần |
-| Nhắc lịch | Email và số điện thoại của mọi người | Một kênh do người dùng chọn |
-| Phân tích số lượng đăng ký | Xuất nguyên bảng người đăng ký | Tổng hợp số lượng theo sự kiện/ngày |
-| Ngăn đăng ký trùng | Thu ảnh giấy tờ của mọi người | Mã đăng ký/token hoặc cơ chế giảm dữ liệu phù hợp |
-| Hỗ trợ giao hàng | Toàn bộ hồ sơ tài khoản | Địa chỉ/đầu mối chỉ cho đơn đang giao |
-| Cá nhân hóa nội dung | Thu mọi click và định danh lâu dài | Preference cục bộ, phân nhóm ít chi tiết, mô hình giảm định danh |
-| Báo cáo tuổi trung bình | Ngày sinh đầy đủ, giữ vô thời hạn | Nhóm tuổi có độ chi tiết phù hợp khi đủ mục đích |
+| Age verification | Full date of birth or ID photo for everyone | Validated threshold check, store minimal proof |
+| Find nearest store | Continuous precise GPS and location history | Region code / user-selected area; one-time location if genuinely needed |
+| Reminders | Both email and phone number for everyone | Single user-chosen channel |
+| Registration count analytics | Export full registrant table | Aggregate counts by event/day |
+| Prevent duplicate signups | Collect ID photos from everyone | Registration code/token or proportionate data-minimized check |
+| Delivery support | Full account profile | Address/contact scoped strictly to active delivery |
+| Content personalization | Log all clicks and long-term IDs | Local preferences, coarse segments, reduced-identifiability models |
+| Average age reporting | Full DOB kept indefinitely | Age bands at appropriate granularity when sufficient |
 
-**Không phải phương án giảm dữ liệu nào cũng đáp ứng mọi yêu cầu.** Ví dụ trong một lĩnh vực được luật yêu cầu xác minh danh tính đầy đủ, chỉ hỏi “bạn đủ tuổi chưa?” có thể không đủ. Quyết định phải có căn cứ và phương án kiểm chứng tương ứng.
+**Not every data-reduction method fits every obligation.** For instance, in a sector legally requiring full identity verification, asking "are you old enough?" may be insufficient. Decisions require solid justification and matching verification.
 
-### 16.1. Tối thiểu hóa không được làm tăng phân biệt đối xử
+### 16.1. Minimization Must Not Increase Discrimination
 
-Một kênh xác minh chỉ chấp nhận SMS có thể làm khó người không có số điện thoại hoặc ở nơi kết nối kém. Nếu mục đích có thể đáp ứng bằng lựa chọn khác, nên thiết kế phương án thay thế phù hợp thay vì coi số điện thoại là bắt buộc toàn cục.
+A verification flow accepting only SMS excludes users without phone numbers or with poor reception. If the goal can be met via alternative options, design suitable alternatives rather than making phone numbers globally mandatory.
 
-Tối thiểu hóa cần xem **quyền tiếp cận dịch vụ**, tính khả dụng và khả năng phục hồi sai sót, không chỉ giảm số cột.
+Minimization must consider **service accessibility**, usability, and error recovery—not just fewer columns.
 
-## 17. Dữ liệu nhạy cảm và trẻ em: mức thận trọng cao hơn
+## 17. Sensitive Data and Children: Higher Caution
 
-Dữ liệu sức khỏe, thông tin sinh trắc, dữ liệu trẻ em hoặc các nhóm dữ liệu đặc biệt theo pháp luật áp dụng có thể yêu cầu **điều kiện xử lý bổ sung và kiểm soát rủi ro**.
+Health data, biometric data, children's data, or special categories under applicable law may require **additional processing conditions and risk controls**.
 
-Ví dụ:
+Examples:
 
-- Ứng dụng học tập không nên yêu cầu ảnh giấy tờ và thông tin sức khỏe cho mọi học viên chỉ để lưu tiến độ.
-- Ứng dụng sức khỏe có thể cần một số dữ liệu y tế thật sự phục vụ chăm sóc, nhưng không vì vậy gửi chúng sang SDK quảng cáo.
-- Dịch vụ phục vụ người chưa thành niên cần xem quyền đại diện, ngôn ngữ minh bạch và mức bảo vệ phù hợp.
-- Hệ thống nhận dạng sinh trắc có thể tạo rủi ro đặc thù; phải cân nhắc phương án ít xâm lấn và các điều kiện pháp lý, kỹ thuật phù hợp.
+- A learning app should not demand ID photos and health details from every learner just to save progress.
+- A health app may genuinely need certain medical data for care, yet must not send it to an ad SDK.
+- Services for minors must address representative authority, clear language, and appropriate protections.
+- Biometric recognition systems create unique risks; consider less intrusive alternatives and meet legal and technical requirements.
 
-### 17.1. Câu hỏi bổ sung trước khi gắn required
+### 17.1. Additional Questions Before Marking Required
 
-1. Có thực sự cần **thông tin định danh chính xác** hay chỉ kết quả xác nhận?
-2. Có phương pháp ít nhạy cảm hơn để thực hiện mục đích không?
-3. Người dùng có quyền lựa chọn thực tế không?
-4. Dữ liệu có thể gây kỳ thị, theo dõi hoặc rủi ro an toàn khi bị lộ không?
-5. Có bên nhận bên ngoài, thầu phụ hoặc vùng xử lý mới không?
-6. Phải thực hiện PIA/DPIA hay đánh giá tương đương theo luật/rủi ro không?
-7. Khi mục đích kết thúc, cách xóa hoặc giới hạn lưu ra sao?
+1. Is **exact identifying info** truly needed, or just a verification outcome?
+2. Is there a less sensitive way to fulfill the purpose?
+3. Do users have a genuine choice?
+4. Could the data cause stigma, tracking, or safety risks if exposed?
+5. Are there external recipients, subcontractors, or new processing regions?
+6. Is a PIA/DPIA or equivalent assessment required by law/risk?
+7. When the purpose ends, how will it be deleted or restricted?
 
-Không có nguyên tắc rằng “dữ liệu nhạy cảm luôn không được thu”. Trọng tâm là **thu đúng khi cần và đáp ứng điều kiện, giới hạn và bảo vệ thích hợp**.
+There is no absolute rule that "sensitive data can never be collected." The focus is **collecting appropriately when needed while meeting conditions, limits, and safeguards**.
 
-## 18. Privacy notice và sự đồng ý không phải một điều
+## 18. Privacy Notice and Consent Are Not the Same Thing
 
-Một form có thể cần email để giao vé; một mục đích khác có thể yêu cầu **lựa chọn nhận bản tin**. Hai vấn đề khác nhau:
+A form may need an email to deliver a ticket; a separate purpose may require **newsletter preference**. These are distinct:
 
-- **Privacy notice:** giải thích dữ liệu nào được xử lý, vì sao, bên nhận, thời hạn/tiêu chí, quyền và liên hệ theo nghĩa vụ áp dụng.
-- **Consent/lựa chọn:** cơ chế người dùng biểu thị quyết định cho hoạt động cần sự đồng ý hoặc lựa chọn theo quy định.
-- **Trường bắt buộc:** điều kiện cần cho một chức năng/mục đích cụ thể; không tự là cơ sở pháp lý.
-- **Chấp nhận điều khoản dịch vụ:** quan hệ với điều kiện cung cấp dịch vụ, không mặc nhiên đồng nhất với consent cho quảng cáo hoặc profiling.
+- **Privacy notice:** explains what data is processed, why, recipients, retention/criteria, rights, and contacts per applicable obligations.
+- **Consent/choice:** mechanism for users to indicate decisions for activities needing consent or choice under law.
+- **Mandatory field:** prerequisite for a specific function/purpose; not itself a legal basis.
+- **Terms of service acceptance:** pertains to conditions of service provision, not automatically equivalent to consent for ads or profiling.
 
-### 18.1. Anti-pattern: đồng ý quảng cáo là trường bắt buộc
+### 18.1. Anti-Pattern: Making Ad Consent a Mandatory Field
 
 ```html
-<!-- Thiết kế cần xem xét lại: buộc consent mục đích phụ. -->
+<!-- Design needing revision: forcing secondary-purpose consent. -->
 <label>
   <input type="checkbox" name="marketingConsent" required>
-  Tôi đồng ý nhận mọi quảng cáo để được đăng ký vé.
+  I agree to receive all advertisements in order to register for a ticket.
 </label>
 ```
 
-Nếu nhận quảng cáo là **mục đích độc lập và dựa vào đồng ý**, việc ép chọn `true` để dùng dịch vụ không liên quan có thể tạo vấn đề về tính tự nguyện và điều kiện pháp lý. Cần đánh giá căn cứ, phạm vi và cơ chế lựa chọn theo luật, thay vì dùng HTML `required` để suy rằng hợp lệ.
+If receiving ads is an **independent purpose relying on consent**, forcing `true` to access an unrelated service raises voluntariness and legal validity concerns. Assess basis, scope, and choice mechanisms under law rather than relying on HTML `required` to imply validity.
 
-Không áp dụng công thức “mọi xử lý đều phải có checkbox đồng ý”. Có hoạt động có căn cứ độc lập; quan trọng là phân loại **từng mục đích** và kiểm tra điều kiện thật.
+Do not apply a blanket rule "every processing activity needs a consent checkbox." Some activities have independent bases; classify **each purpose** and verify actual conditions.
 
-### 18.2. Không biến “đã đọc privacy notice” thành consent
+### 18.2. Do Not Turn "Read Privacy Notice" into Consent
 
-Một người xác nhận đã nhìn thấy thông tin không nhất thiết đồng ý với mọi xử lý. Dữ liệu về phiên bản notice có ích cho minh bạch/bằng chứng nhưng **không chứng minh lựa chọn hợp lệ** nếu thiếu các yếu tố tương ứng.
+Confirming one saw an information notice does not necessarily mean consenting to all processing. Recording notice versions aids transparency/evidence, yet **does not prove valid choice** where required elements are missing.
 
-## 19. Những trường bắt buộc ẩn ngoài biểu mẫu
+## 19. Hidden Mandatory Fields Outside the Form
 
-Ngay cả khi form chỉ hỏi email, sản phẩm vẫn có thể thu thêm qua:
+Even when a form asks only for email, a product can still collect via:
 
-- **Web SDK:** định danh thiết bị, URL, sự kiện click, thuộc tính tài khoản.
-- **Mobile SDK:** advertising ID, GPS hoặc metadata thiết bị.
-- **Cookie/storage:** ID bền vững hoặc liên kết phiên.
-- **Backend logs:** IP, request headers, body hoặc token.
-- **APM/tracing:** URL chứa thông tin cá nhân, stack trace kèm payload.
-- **Queue/DLQ:** bản sao event chứa toàn bộ entity.
-- **Fraud detection:** đặc trưng suy luận và fingerprint thiết bị.
-- **Third-party enrichment:** thông tin được mua/nhận thêm sau đăng ký.
-- **Uploaded files:** EXIF, metadata, dữ liệu trong file không cần cho chức năng.
-- **Backups/exports:** bản sao dữ liệu lâu hơn vòng đời nghiệp vụ.
+- **Web SDKs:** device identifiers, URLs, click events, account attributes.
+- **Mobile SDKs:** advertising ID, GPS, or device metadata.
+- **Cookies/storage:** persistent or cross-session IDs.
+- **Backend logs:** IP, request headers, body, or tokens.
+- **APM/tracing:** URLs with personal info, stack traces with payloads.
+- **Queues/DLQs:** event copies containing entire entities.
+- **Fraud detection:** inferred features and device fingerprints.
+- **Third-party enrichment:** extra info bought/received post-signup.
+- **Uploaded files:** EXIF, metadata, unneeded file contents.
+- **Backups/exports:** data copies outliving the business lifecycle.
 
-**Đây cũng là thu thập hoặc tạo/nhận dữ liệu cần đánh giá**, dù người dùng không nhìn thấy một ô nhập có dấu `*`.
+**These also constitute collection or data generation/receipt requiring evaluation**, even without a visible `*` input box.
 
-### 19.1. Ví dụ: analytics SDK không được tự coi là thành phần thiết yếu
+### 19.1. Example: Analytics SDK Cannot Declare Itself Essential
 
-Một SDK có thể tuyên bố các field “required by SDK”. Nhưng nếu mục đích phân tích là tùy chọn và dữ liệu không cần cho chức năng chính, **yêu cầu của SDK không biến chúng thành trường bắt buộc với người dùng**.
+An SDK may declare certain fields "required by SDK." Yet if analytics is optional and the data is unneeded for the core function, **an SDK's requirement does not make those fields mandatory for the user**.
 
-Thay SDK, giảm event, cấu hình tắt định danh hoặc bỏ hẳn chức năng phụ có thể là cách đúng hơn so với ép thu thông tin.
+Replacing the SDK, reducing events, disabling identifiers, or dropping the optional feature may be better than forcing data collection.
 
-### 19.2. Tự động logging cũng cần minimization
+### 19.2. Automatic Logging Also Needs Minimization
 
 ```java
-// Không nên khi request có dữ liệu cá nhân:
+// Avoid when request contains personal data:
 log.info("registration={}", request);
 
-// Có thể dùng metadata được duyệt:
+// Prefer approved metadata:
 log.info("registrationResult={} correlationRef={}",
          "CREATED", safeCorrelationReference);
 ```
 
-`safeCorrelationReference` vẫn có thể liên kết về người, nên cần quyền và retention tương ứng. Khi validation thất bại, tránh log **toàn bộ request body chứa email/địa chỉ/giấy tờ** để debug.
+`safeCorrelationReference` may still link to a person, so apply corresponding access and retention rules. On validation failures, avoid logging **full request bodies containing emails/addresses/documents** to debug.
 
-## 20. Thu thập gián tiếp và dữ liệu được suy luận
+## 20. Indirect Collection and Inferred Data
 
-Một field có thể “không bắt người dùng nhập” nhưng vẫn được tổ chức nhận từ nguồn khác hoặc suy luận.
+A field may not be "asked of the user" yet still be obtained from another source or inferred.
 
-Ví dụ:
+Examples:
 
-- API enrichment bổ sung công ty, chức danh và khu vực của người dùng.
-- CRM ghép số điện thoại từ hồ sơ đối tác.
-- Mô hình phân tích tạo `dropoutRiskScore` từ tiến độ học.
-- Thiết bị sinh fingerprint không hiển thị trên form.
-- Hệ thống chấm điểm gian lận tạo nhãn từ hoạt động đăng nhập.
+- Enrichment API adds company, title, and region.
+- CRM merges phone numbers from partner records.
+- Analytics model computes `dropoutRiskScore` from study progress.
+- Device generates fingerprints hidden from forms.
+- Fraud scoring system assigns labels from login activity.
 
-Cần xác định:
+Determine:
 
-1. Nguồn dữ liệu có quyền cung cấp không và dự kiến sử dụng cho mục đích gì?
-2. Tổ chức nhận và kết hợp dựa trên điều kiện nào?
-3. Có cần **toàn bộ thông tin** hay chỉ một xác nhận hạn chế?
-4. Có khả năng liên kết/re-identification hoặc suy ra thuộc tính nhạy cảm không?
-5. Người dùng cần được thông tin thế nào theo quy định áp dụng?
-6. Làm sao sửa dữ liệu sai, đáp ứng quyền và xóa khi hết cần?
+1. Does the source have authority to provide it and for what intended purpose?
+2. Under what conditions does the organization receive and combine it?
+3. Is **all the data** needed, or just a limited confirmation?
+4. Is linkability/re-identification or inference of sensitive attributes possible?
+5. How must users be informed under applicable law?
+6. How to fix wrong data, fulfill rights, and delete when no longer needed?
 
-“Không có ô required” **không đồng nghĩa không thu dữ liệu cá nhân**.
+"No `required` box" **does not mean no personal data is collected**.
 
-## 21. Bảo mật và quyền truy cập theo nhu cầu của từng consumer
+## 21. Security and Access Rights Tailored to Each Consumer
 
-Khi xác định trường bắt buộc, phải hỏi: **Bắt buộc cho ai?** Một field có thể cần trong service giao hàng nhưng không cần ở giao diện nhân viên check-in.
+When defining mandatory fields, ask: **Mandatory for whom?** A field needed in the delivery service is not needed on the check-in staff interface.
 
-| Consumer | Dữ liệu thực sự cần theo ví dụ | Không nên mặc định có |
+| Consumer | Data Actually Needed (Example) | Should Not Have by Default |
 | --- | --- | --- |
-| Người tham dự xem trạng thái vé | ID đăng ký, sự kiện, trạng thái | Địa chỉ giao hàng nếu đang xem vé điện tử |
-| Nhân viên check-in | Mã vé, trạng thái xác nhận | Email, địa chỉ, ngày sinh khi không cần |
-| Nhà cung cấp gửi email vé | Email và nội dung/mã vé | Thông tin thanh toán, số điện thoại, GPS |
-| Nhà vận chuyển được phân công | Thông tin giao nhận cần cho đúng đơn | Danh sách mọi người tham dự |
-| Nhóm báo cáo | Số đăng ký theo ngày/sự kiện | Dữ liệu định danh từng người nếu chỉ cần tổng |
-| Security Operations | Metadata tối thiểu để phát hiện sự cố | Mọi nội dung ticket hỗ trợ nếu không có nhiệm vụ |
-| Công cụ AI ngoài tổ chức | Chỉ dữ liệu thuộc mục đích đã được phê duyệt | Toàn bộ DB production vì API hỗ trợ import |
+| Attendee checking ticket status | Registration ID, event, status | Shipping address when viewing e-ticket |
+| Check-in staff | Ticket code, confirmation status | Email, address, DOB when unneeded |
+| Ticket email sender | Email and ticket content/code | Payment info, phone number, GPS |
+| Assigned courier | Delivery info for that specific order | Roster of all attendees |
+| Reporting team | Daily/event registration counts | Individual identifiable records if totals suffice |
+| Security Operations | Minimal metadata for incident detection | All support ticket text unless tasked |
+| External AI tool | Strictly data within approved purpose | Full production DB just because API supports import |
 
-Data minimization **không dừng ở lúc nhập**. Mỗi query, API response, log, bảng báo cáo và dữ liệu chuyển cho đối tác phải được đánh giá theo nhu cầu riêng.
+Data minimization **does not stop at entry**. Every query, API response, log, report table, and partner transfer must be evaluated for specific need.
 
-### 21.1. DTO theo từng mục đích
+### 21.1. Purpose-Specific DTOs
 
-Một entity nội bộ có thể chứa nhiều field dùng cho nhiều mục đích. Không serialize toàn bộ entity ra ngoài:
+An internal entity may hold fields for multiple purposes. Never serialize the entire entity outward:
 
 ```java
 public record TicketSummaryResponse(
@@ -946,259 +946,259 @@ public record PostalShipmentPayload(
 ) {}
 ```
 
-Các payload là ví dụ; việc bên vận chuyển có cần số liên lạc hoặc thông tin khác phải được xác minh. Mỗi DTO cũng cần object-level authorization, kiểm tra đúng đơn được phân công và giới hạn bản ghi.
+Payloads are examples; whether the courier needs a contact number or other info must be verified. Each DTO also needs object-level authorization, checking assigned orders and limiting records.
 
-## 22. Retention: trường bắt buộc lúc thu không có nghĩa giữ mãi
+## 22. Retention: Mandatory at Collection Does Not Mean Keep Forever
 
-Một số trường cần cho thời điểm thực hiện nhiệm vụ nhưng **có thể không cần sau đó**.
+Some fields are needed while performing a task yet **may become unnecessary afterward**.
 
-Ví dụ `postalAddress` được dùng để giao vé vật lý. Khi việc giao hoàn tất và các nghĩa vụ liên quan được giải quyết, cần xem dữ liệu nào còn mục đích hợp lệ hoặc nghĩa vụ lưu, dữ liệu nào phải xóa/hạn chế và bản sao nào còn tồn tại.
+For instance, `postalAddress` is used to deliver a physical ticket. Once delivery completes and related obligations settle, determine which data retains a valid purpose or retention obligation, which must be deleted/restricted, and which copies remain.
 
-| Loại dữ liệu | Thời điểm cần | Khi nhiệm vụ kết thúc |
+| Data Type | When Needed | When Task Ends |
 | --- | --- | --- |
-| Email gửi vé | Khi gửi và hỗ trợ các bước liên quan | Rà soát mục đích và nghĩa vụ tiếp tục lưu |
-| Địa chỉ giao vé | Khi giao vé vật lý và xử lý vấn đề giao | Xóa/giảm theo retention policy và nghĩa vụ đã xác minh |
-| Số điện thoại SMS tùy chọn | Khi tính năng nhắc SMS còn hiệu lực | Ngừng khi không còn điều kiện và xử lý bản ghi liên quan |
-| ID đăng ký | Theo dõi giao dịch và quyền | Lưu theo purpose/retention thích hợp |
-| Log truy cập | Bảo mật/vận hành trong phạm vi cần | Xóa/giảm theo lịch lưu riêng |
-| Bằng chứng đồng ý hoặc rút lại | Chứng minh trạng thái và bảo đảm hành vi đúng | Quản lý theo nghĩa vụ/bằng chứng và minimization |
-| Chứng từ có nghĩa vụ lưu | Trong phạm vi yêu cầu đã xác minh | Không xóa trái nghĩa vụ, nhưng không mở rộng retention sang dữ liệu khác |
+| Ticket delivery email | During delivery and related support | Review ongoing purpose and retention obligations |
+| Ticket shipping address | During physical delivery and delivery issue handling | Delete/reduce per retention policy and verified obligations |
+| Optional SMS phone number | While SMS reminder feature is active | Stop when condition ends and handle related records |
+| Registration ID | Track transaction and rights | Store per appropriate purpose/retention |
+| Access logs | Security/operations within needed scope | Delete/reduce per separate log retention schedule |
+| Evidence of consent or withdrawal | Prove state and ensure compliant behavior | Manage per obligation/evidence and minimization |
+| Statutory retention records | Within verified requirement scope | Never delete against obligations, yet do not extend retention to unrelated data |
 
-**Không bịa số ngày lưu** khi chưa xem luật và nghiệp vụ áp dụng. Retention nên có tiêu chí, owner, cơ chế thực thi và trigger rà soát.
+**Do not invent retention day counts** without reviewing applicable law and business needs. Retention should have criteria, owners, enforcement mechanisms, and review triggers.
 
-### 22.1. Legal hold và bản sao lưu
+### 22.1. Legal Holds and Backups
 
-Nếu dữ liệu nằm trong legal hold hợp lệ, cần giữ **đúng phạm vi** cho mục đích bảo toàn; không đóng băng toàn bộ hồ sơ chỉ vì một chứng từ liên quan.
+If data falls under a valid legal hold, preserve **only the exact scope** needed; do not freeze entire user profiles just because one transaction document is relevant.
 
-Backup có vòng đời riêng, nhưng không nên trở thành lý do mặc định “không xóa được”. Cần cơ chế kiểm soát bản sao và **tái áp dụng quyết định xóa/hạn chế sau restore** trước khi dữ liệu quay lại luồng sử dụng.
+Backups have separate lifecycles, yet should not become a default excuse that "deletion is impossible." Maintain copy controls and **re-apply deletion/restriction decisions after restore** before data re-enters active flows.
 
-## 23. Quyền chủ thể và việc sửa trường từng được coi là bắt buộc
+## 23. Subject Rights and Modifying Formerly Mandatory Fields
 
-Một trường từng là bắt buộc có thể sai, thay đổi hoặc không còn cần. Data use policy và hệ thống phải hỗ trợ:
+A field once mandatory can be wrong, change, or become obsolete. Data use policies and systems must support:
 
-- **Truy cập/thông tin:** cá nhân biết loại dữ liệu, mục đích, bên nhận và quyền theo luật áp dụng.
-- **Đính chính:** cập nhật địa chỉ hoặc dữ liệu không chính xác trong phạm vi phù hợp, gồm bên nhận đang dùng khi cần.
-- **Xóa:** phân biệt trường hết mục đích với chứng từ phải lưu và ngoại lệ được xem xét.
-- **Rút đồng ý:** dừng hoạt động tương lai dựa trên consent đã rút, không gộp với hoạt động có căn cứ độc lập.
-- **Phản đối/hạn chế:** xác định mục đích nào phải ngừng/hạn chế theo quyền áp dụng.
-- **Di chuyển dữ liệu:** chỉ cung cấp đúng loại và phạm vi quyền, không dump toàn bộ cột nội bộ.
-- **Giải thích quyết định tự động:** xem các điều kiện pháp luật khi dữ liệu được dùng để suy luận hoặc ra quyết định.
+- **Access/information:** individuals know data types, purposes, recipients, and statutory rights.
+- **Rectification:** updating addresses or inaccurate data within appropriate scope, including active recipients when needed.
+- **Erasure:** distinguishing expired-purpose fields from obliged records and reviewed exceptions.
+- **Consent withdrawal:** halting future consent-based activities without conflating them with independent-basis activities.
+- **Objection/restriction:** determining which purposes must pause/restrict under applicable rights.
+- **Data portability:** providing only eligible categories and scope, never dumping internal-only columns.
+- **Automated decision explanations:** check legal conditions when data is used for inference or decisions.
 
-**Không từ chối mọi yêu cầu xóa với lý do “trường này bắt buộc”**. Bắt buộc khi giao hàng không tự đồng nghĩa được giữ toàn bộ địa chỉ mãi mãi. Điều cần đánh giá là **mục đích và điều kiện còn hiệu lực tại thời điểm yêu cầu**.
+**Never reject every erasure request saying "this field is mandatory."** Being mandatory at delivery does not grant permanent retention of addresses. What matters is **whether a valid purpose and condition still exist at the time of the request**.
 
-## 24. RACI: ai xác nhận bắt buộc, ai triển khai?
+## 24. RACI: Who Confirms Necessity, Who Implements?
 
-| Công việc | Product/Processing Owner | Data Owner | Privacy Owner | Legal/Records theo vai trò | Engineering | QA/Security |
+| Task | Product/Processing Owner | Data Owner | Privacy Owner | Legal/Records by Role | Engineering | QA/Security |
 | --- | --- | --- | --- | --- | --- | --- |
-| Xác định chức năng và kết quả cần | **A/R** | C | C | C | C | I |
-| Đề xuất trường và phương án thay thế | R | **A/R** | C | C | C | I |
-| Rà soát căn cứ/điều kiện và dữ liệu đặc biệt | C | C | R điều phối | **C/chuyên môn** theo thẩm quyền | I | C |
-| Đánh giá minimization, privacy by default | C | R | **A/R** quy trình review | C | R | C |
-| Thiết kế điều kiện required/optional | R | **A** nhu cầu | C | C nếu cần | **R** kỹ thuật | C |
-| Thông báo tại điểm thu | R mô tả thực tế | C | **A/R** privacy review | C | R triển khai | R kiểm thử |
-| API/DB validation và phân quyền | C | C | C | I | **A/R** | R kiểm thử |
-| Đánh giá chia sẻ bên nhận | R nghiệp vụ | **A/R** field | R/C privacy | C khi cần | R contract | C |
-| Retention và disposition | C | **A** nhu cầu | C quyền | C nghĩa vụ/ngoại lệ | **R** job và backup | R kiểm tra |
-| Rà soát thay đổi field | **A** release nghiệp vụ | R | R review | C khi cần | R | R kiểm thử |
+| Define function & needed outcome | **A/R** | C | C | C | C | I |
+| Propose fields & alternatives | R | **A/R** | C | C | C | I |
+| Review legal basis/special data | C | C | R coordination | **C/specialist** per authority | I | C |
+| Assess minimization, privacy by default | C | R | **A/R** review process | C | R | C |
+| Design required/optional rules | R | **A** on need | C | C if needed | **R** technical | C |
+| Point-of-collection notice | R actual behavior | C | **A/R** privacy review | C | R implementation | R testing |
+| API/DB validation & authz | C | C | C | I | **A/R** | R testing |
+| Assess recipient sharing | R business | **A/R** field | R/C privacy | C when needed | R contract | C |
+| Retention and disposition | C | **A** on need | C rights | C obligations/exceptions | **R** jobs & backups | R verification |
+| Field change review | **A** business release | R | R review | C when needed | R | R testing |
 
-**Đây là RACI minh họa, không phải sơ đồ quyền pháp lý phổ quát.** Tổ chức phải xác định thẩm quyền quyết định cuối, trách nhiệm controller/processor hoặc các vai trò tương ứng theo luật, chức năng DPO nếu có và cách tránh xung đột lợi ích. Không để người muốn thu dữ liệu tự tuyên bố nó “bắt buộc” mà không có review thích hợp.
+**This RACI is illustrative, not a universal legal authority chart.** Organizations must define final approval authority, controller/processor responsibilities under law, DPO functions where applicable, and conflict-of-interest safeguards. Never let the party wanting to collect data unilaterally declare it "mandatory" without independent review.
 
-### 24.1. Chứng minh lý do khi đề xuất required
+### 24.1. Justifying a "Required" Proposal
 
-Một form request thay đổi field có thể yêu cầu:
+A field change request form may require:
 
-- Mục đích nghiệp vụ và đối tượng.
-- Bước nghiệp vụ thất bại nếu thiếu field.
-- Phương án thay thế đã xem.
-- Loại/độ nhạy dữ liệu và tác động nếu bị lộ/sử dụng sai.
-- Điều kiện pháp luật đã rà soát hoặc đang chờ xác minh.
-- Người nhận, quyền truy cập và retention.
-- Owner, reviewer, phiên bản và ngày hiệu lực.
-- Kế hoạch test các nhánh không cung cấp.
+- Business purpose and target audience.
+- Which business step fails without the field.
+- Alternatives considered.
+- Data category/sensitivity and impact if exposed/misused.
+- Reviewed legal conditions or pending verification status.
+- Recipients, access rights, and retention.
+- Owner, reviewer, version, and effective date.
+- Test plan for omitted-field branches.
 
-Nếu người đề xuất không chỉ ra được **bước nghiệp vụ nào thất bại** khi không thu trường, đó là dấu hiệu cần xem xét lại thay vì mặc định yêu cầu.
+If the proposer cannot point to **which business step fails** without the field, reconsider rather than defaulting to required.
 
-## 25. PIA/DPIA: khi nào yêu cầu trường có thể trở thành vấn đề rủi ro cao?
+## 25. PIA/DPIA: When Can Requiring a Field Become High-Risk?
 
-Việc thêm một trường có vẻ nhỏ nhưng tác động có thể lớn nếu trường đó là dữ liệu nhạy cảm, định danh bền vững, vị trí liên tục hoặc thông tin có thể suy luận về một nhóm dễ bị tổn thương.
+Adding a seemingly small field can have major impact if it involves sensitive data, persistent identifiers, continuous location, or info enabling inferences about a vulnerable group.
 
-Các câu hỏi screening:
+Screening questions:
 
-1. Field có thể nhận diện hoặc liên kết các hồ sơ về một người không?
-2. Có phải thông tin đặc biệt theo khung luật áp dụng không?
-3. Có người chưa thành niên hoặc nhóm dễ bị tổn thương không?
-4. Field có cần cho chức năng đã chọn hay chỉ làm giàu dữ liệu?
-5. Có thể thay bằng kết quả xác nhận hoặc giảm độ chi tiết?
-6. Số người bị ảnh hưởng, tần suất thu và thời gian lưu là bao nhiêu?
-7. Có chia sẻ cho bên nhận mới hoặc chuyển dữ liệu qua biên giới không?
-8. Có nguy cơ theo dõi, profiling, phân biệt đối xử hoặc thiệt hại an toàn không?
-9. Người dùng có được giải thích và có lựa chọn thực tế theo quy định không?
-10. Nếu có sai sót, người dùng có thể sửa/xóa và các bản sao có được cập nhật không?
-11. Control nào có bằng chứng và rủi ro còn lại thế nào?
-12. Có điều kiện pháp luật khiến PIA/DPIA hoặc đánh giá tương ứng bắt buộc không?
+1. Can the field identify or link records to one person?
+2. Is it special-category info under the applicable legal framework?
+3. Are minors or vulnerable groups involved?
+4. Is the field needed for the chosen function or just data enrichment?
+5. Can a verification outcome or reduced granularity replace it?
+6. How many people are affected, how often collected, and how long stored?
+7. Is it shared with new recipients or transferred cross-border?
+8. Are there tracking, profiling, discrimination, or safety risks?
+9. Are users informed and given real choices per rules?
+10. If errors occur, can users rectify/erase and do copies update?
+11. Which controls have evidence and what residual risk remains?
+12. Do legal conditions make a PIA/DPIA or equivalent mandatory?
 
-Không phải mọi field bắt buộc đều phải lập DPIA. Ngược lại, **đã được Product đánh dấu required không phải lý do miễn đánh giá** khi ngưỡng luật/rủi ro đòi hỏi.
+Not every required field triggers a DPIA. Conversely, **Product marking a field required never exempts it from assessment** when statutory/risk thresholds apply.
 
-## 26. Chỉ số để phát hiện việc thu thập quá mức
+## 26. Metrics to Detect Over-Collection
 
-| Chỉ số | Muốn biết gì? | Giới hạn |
+| Metric | What You Want to Know | Limitation |
 | --- | --- | --- |
-| Tỷ lệ field có purpose/owner/necessity reason | Field có lý do cụ thể? | Có metadata không chứng minh tính cần thật |
-| Số field được đánh dấu required nhưng thiếu review | Khoảng trống governance | Phải xem mức rủi ro và trạng thái hoạt động |
-| Tỷ lệ bỏ form tại một trường bắt buộc | Field có tạo cản trở không? | Có thể do UX/validation, không chỉ vì privacy |
-| Tỷ lệ người không dùng tính năng vẫn bị hỏi field | Conditional required hoạt động đúng không? | Cần đối soát UI/API |
-| Số trường dư trong payload hoặc log | Có thu ngoài hợp đồng không? | Test có thể bỏ sót SDK và vendor |
-| Số field thay thế bằng thông tin ít chi tiết hơn | Hiệu quả minimization | Phải xác minh vẫn đạt mục tiêu thật |
-| Tỷ lệ API có DTO/allowlist chính xác | Tránh mở rộng không kiểm soát | DTO không thay object authorization |
-| Số request bị reject vì không nhập dữ liệu optional | Phát hiện mâu thuẫn UI/backend | Cần xác định nhánh và điều kiện |
-| Số field không có retention/recipient mapping | Rủi ro vòng đời | Có mapping chưa chắc job xóa hoạt động |
-| Số SDK/background data flows chưa kiểm kê | Thu thập ẩn | Phải đối chiếu network thực tế |
-| Tỷ lệ DSAR không tìm được bản sao | Mất khả năng thực hiện quyền | Cần inventory/log/vendor review |
+| % of fields with purpose/owner/necessity reason | Does the field have a concrete rationale? | Metadata alone does not prove genuine need |
+| Count of required fields lacking review | Governance gap | Must inspect risk level and live status |
+| Form drop-off rate at a mandatory field | Does the field create friction? | Could reflect UX/validation issues, not only privacy |
+| % of non-feature users still asked for field | Does conditional requirement work? | Must reconcile UI and API |
+| Count of excess fields in payloads or logs | Out-of-contract collection? | Tests might miss SDKs and vendors |
+| Count of fields replaced by lower-detail data | Minimization effectiveness | Must verify core goal still achieved |
+| % of APIs with accurate DTO/allowlists | Prevents uncontrolled expansion | DTOs do not replace object authorization |
+| Rejected requests due to missing optional data | Detects UI/backend mismatch | Must inspect branches and conditions |
+| Fields missing retention/recipient mapping | Lifecycle risk | Mapping alone does not ensure deletion jobs run |
+| Uninventoried SDKs/background data flows | Hidden collection | Must reconcile actual network traffic |
+| % of DSARs unable to locate copies | Loss of rights execution | Requires inventory/log/vendor reviews |
 
-**Không tối ưu số trường ít nhất bằng mọi giá**. Một hệ thống thiếu dữ liệu thiết yếu sẽ làm người dùng không nhận được dịch vụ hoặc ghi nhận sai giao dịch. Thành công là **chỉ thu dữ liệu cần, đủ đúng, trong phạm vi đã xác minh và không xâm lấn quá mức**.
+**Do not minimize field count at all costs.** A system missing essential data breaks user service or misrecords transactions. Success means **collecting only needed data, accurately, within verified scope, and without undue intrusion**.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-| Sai lầm | Hệ quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Database `NOT NULL` nên form phải hỏi” | Ràng buộc kỹ thuật biến thành thu thừa | Xem lại nghiệp vụ, schema và conditional constraint |
-| “Có dấu * tức là hợp pháp” | Nhầm UI với căn cứ xử lý | Đánh giá mục đích và điều kiện luật |
-| “Marketing muốn đầy đủ hồ sơ” | Purpose quá chung và thu vì khả năng dùng sau | Field-to-purpose, phương án bỏ/giảm |
-| Dùng một form cho mọi phương thức | Bắt address dù người dùng chọn vé điện tử | Progressive collection và dynamic validation |
-| Chỉ validate frontend | API có thể nhận payload thừa, sai hoặc do giả mạo | Backend, DB và integration tests |
-| Chỉ dùng `@NotNull` cho string | Chuỗi trắng vẫn hợp lệ | `@NotBlank` và validation theo điều kiện |
-| Dùng `boolean` mặc định false để mô tả “đã từ chối” | Mất phân biệt chưa hỏi và từ chối | Trạng thái lựa chọn rõ và evidence |
-| Dùng checkbox tiếp thị `required` | Gộp mục đích phụ thành điều kiện dịch vụ | Tách hành trình và cơ chế lựa chọn theo luật |
-| Tự hỏi ảnh ID để “chắc ăn” | Thu dữ liệu nhạy cảm không cần | Cơ chế xác minh tối thiểu được review |
-| Thu GPS chính xác cho tìm kiếm theo khu vực | Theo dõi quá mức | Mã khu vực hoặc vị trí tức thời khi cần |
-| Field mới tự xuất trong entity API | Rò rỉ thông tin ngoài consumer scope | DTO allowlist, exact-field tests |
-| SDK thu dữ liệu ngoài form | Ẩn dòng dữ liệu/recipient | Network inspection và SDK gate |
-| Lấy mọi field từ vendor enrichment | Mở rộng nguồn và mục đích không kiểm soát | Đánh giá nguồn, purpose và minimization |
-| Coi hash email là dữ liệu vô danh | Vẫn có khả năng nhận diện lại | Xem liên kết, không tự miễn privacy review |
-| Giữ trường bắt buộc mãi mãi | Tích lũy dữ liệu và bản sao | Retention theo mục đích, disposition |
-| “Cần để giao hàng” nên dùng cho quảng cáo | Purpose creep | Tách mục đích và căn cứ xử lý |
-| Dữ liệu sai, khó sửa vì trường required | Tổn hại quyền và chất lượng | Correction workflow, provenance |
-| Yêu cầu quá nhiều thông tin xác minh người gửi DSAR | Tạo thêm rủi ro trong quy trình quyền | Xác minh tương xứng và retention riêng |
-| Không xem nhóm trẻ em/dữ liệu đặc biệt | Đánh giá thấp rủi ro | Privacy/Legal và PIA/DPIA khi cần |
-| Mỗi lần đổi vendor không xem lại field | Vendor đòi thêm dữ liệu “cho tiện” | Contract/field review và tests |
-| Thay sản phẩm nhưng giữ nguyên schema required | Thu thừa kéo dài | Release trigger và migration chính sách |
+| "Database `NOT NULL` means form must ask" | Technical constraint turns into over-collection | Review business rules, schema, and conditional constraints |
+| "Having `*` means it's lawful" | Confuses UI with processing basis | Assess purpose and legal conditions |
+| "Marketing wants complete profiles" | Overly broad purpose and speculative collection | Field-to-purpose, drop/reduce alternatives |
+| One form for all delivery modes | Forces address even for e-tickets | Progressive collection and dynamic validation |
+| Frontend-only validation | API accepts excess, invalid, or spoofed payloads | Backend, DB, and integration tests |
+| Using only `@NotNull` for strings | Blank whitespace still passes | `@NotBlank` and conditional validation |
+| Default `boolean` false to represent "declined" | Loses distinction between unasked and declined | Clear choice states and evidence |
+| Making marketing checkbox `required` | Bundles secondary purpose into service gate | Separate journeys and lawful choice mechanisms |
+| Asking for ID photo "to be safe" | Collects unneeded sensitive data | Reviewed minimal verification mechanism |
+| Collecting precise GPS for regional search | Excessive tracking | Area codes or on-demand location when needed |
+| New entity fields auto-exposed in APIs | Leaks data beyond consumer scope | DTO allowlists, exact-field tests |
+| SDK collects data outside the form | Hidden data/recipient flows | Network inspection and SDK gates |
+| Pulling all enrichment vendor fields | Uncontrolled source and purpose expansion | Evaluate source, purpose, and minimization |
+| Treating hashed email as anonymous | Remains re-identifiable | Assess linkability; never auto-exempt from privacy review |
+| Keeping required fields forever | Accumulates data and copies | Purpose-bound retention and disposition |
+| "Needed for delivery" so used for ads | Purpose creep | Separate purposes and processing bases |
+| Inaccurate data hard to fix because required | Harms rights and data quality | Correction workflow, provenance |
+| Demanding excessive verification info from DSAR requesters | Creates extra risk in rights process | Proportionate verification and separate retention |
+| Ignoring children/special data categories | Underestimates risk | Privacy/Legal and PIA/DPIA when needed |
+| Skipping field review when changing vendors | Vendor asks for extra data "for convenience" | Contract/field review and tests |
+| Changing product while keeping legacy required schema | Prolonged over-collection | Release triggers and policy migrations |
 
-## 28. Bài tập vận dụng
+## 28. Applied Exercises
 
-### Bài tập 1 — Form đăng ký sự kiện
+### Exercise 1 — Event Registration Form
 
-**Bối cảnh:** Form vé điện tử bắt email, số điện thoại, ngày sinh, địa chỉ và tên công ty. Sản phẩm chỉ gửi vé và mã check-in qua email.
+**Context:** An e-ticket form requires email, phone number, date of birth, address, and company name. The product only sends tickets and check-in codes via email.
 
-**Yêu cầu:** Phân loại từng field theo required/conditional/optional/unnecessary; đề xuất giao diện và giải thích cho người dùng.
+**Task:** Classify each field as required/conditional/optional/unnecessary; propose UI and user explanations.
 
-*Gợi ý:* Bắt đầu từ kết quả gửi vé; email có thể là trường cần theo phương án đã chọn, các trường khác cần lý do độc lập. Không tự mặc định họ tên hoặc số điện thoại đều bắt buộc.
+*Hint:* Start from ticket delivery outcome; email may be needed for the chosen method, while other fields need independent justification. Never assume full name or phone number is automatically mandatory.
 
-### Bài tập 2 — Giao nhận có điều kiện
+### Exercise 2 — Conditional Delivery
 
-**Bối cảnh:** Người dùng được chọn `DIGITAL` hoặc `POSTAL`. Backend dùng `postalAddress NOT NULL` cho mọi bản ghi.
+**Context:** Users select `DIGITAL` or `POSTAL`. Backend uses `postalAddress NOT NULL` on all rows.
 
-**Yêu cầu:** Thiết kế lại dữ liệu/validation có điều kiện, kiểm thử ít nhất bốn kịch bản và giải thích cách tránh lưu giá trị `"N/A"`.
+**Task:** Redesign conditional data/validation, test at least four scenarios, and explain how to avoid storing `"N/A"`.
 
-*Gợi ý:* DTO conditional, DB check theo delivery method, không hỏi địa chỉ khi DIGITAL, xem phương án nhận tại quầy.
+*Hint:* Conditional DTO, DB check per delivery method, do not prompt address for DIGITAL, consider venue pickup.
 
-### Bài tập 3 — “Luật yêu cầu”
+### Exercise 3 — "Law Requires It"
 
-**Bối cảnh:** Một nhóm muốn thu ảnh giấy tờ của mọi người tham dự, tuyên bố “để tuân thủ pháp luật” nhưng không có tham chiếu.
+**Context:** A team wants to collect ID photos from every attendee, claiming "for legal compliance" without citation.
 
-**Yêu cầu:** Liệt kê tài liệu, câu hỏi và trách nhiệm trước khi gắn trường required; đề xuất phương án ít dữ liệu hơn nếu điều kiện cho phép.
+**Task:** List documents, questions, and accountabilities before marking the field required; propose a lower-data option if conditions permit.
 
-*Gợi ý:* Xác minh quy định, đối tượng, mục đích, trường cần, điều kiện riêng, retention, xử lý dữ liệu nhạy cảm và người phê duyệt.
+*Hint:* Verify regulation, subjects, purpose, needed fields, special conditions, retention, sensitive data handling, and approver.
 
-### Bài tập 4 — Kênh xác nhận thay thế
+### Exercise 4 — Alternative Confirmation Channel
 
-**Bối cảnh:** Người dùng chỉ có email hoặc số điện thoại, nhưng form bắt cả hai để gửi xác nhận.
+**Context:** Users may only have an email or a phone number, yet the form requires both for confirmation.
 
-**Yêu cầu:** Đề xuất rule “ít nhất một kênh hợp lệ” và giải thích trade-off về accessibility, security, quyền riêng tư và chống abuse.
+**Task:** Propose an "at least one valid channel" rule and explain trade-offs across accessibility, security, privacy, and anti-abuse.
 
-*Gợi ý:* Chọn một kênh đáp ứng chức năng, lưu cách liên hệ đã chọn, không tự dùng kênh khác cho tiếp thị.
+*Hint:* Select one channel fulfilling the function, store chosen contact method, never auto-use another channel for marketing.
 
-### Bài tập 5 — Thu GPS ẩn qua SDK
+### Exercise 5 — Hidden GPS Collection via SDK
 
-**Bối cảnh:** Form không hỏi vị trí, nhưng một SDK mới nhận GPS và `deviceId` mỗi lần mở app để đo “tương tác”.
+**Context:** The form does not ask for location, yet a new SDK reads GPS and `deviceId` on every app launch to measure "engagement."
 
-**Yêu cầu:** Xác định vì sao đây vẫn là thu dữ liệu, những mục đích/điều kiện cần review, biện pháp giảm và kiểm thử network.
+**Task:** Explain why this is still data collection, which purposes/conditions need review, reduction measures, and network testing.
 
-*Gợi ý:* Không coi “SDK cần” là “người dùng phải cung cấp”; xem vị trí gần đúng, event không định danh và gate phù hợp.
+*Hint:* Do not treat "SDK needs it" as "user must provide it"; evaluate approximate location, non-identifying events, and proper gating.
 
-### Bài tập 6 — Thêm AI recommendation
+### Exercise 6 — Adding AI Recommendations
 
-**Bối cảnh:** Nhóm AI muốn thêm bắt buộc ngày sinh, thu nhập và lịch sử sức khỏe để gợi ý nội dung học, dù hiện có thể gợi ý bằng mục tiêu và tiến độ.
+**Context:** The AI team wants to make birth date, income, and health history mandatory to recommend learning content, even though goals and progress already suffice.
 
-**Yêu cầu:** Viết purpose-to-field map và PIA/DPIA screening; nêu dữ liệu nào phải loại hoặc xem xét đặc biệt.
+**Task:** Build a purpose-to-field map and PIA/DPIA screening; specify which data must be excluded or specially reviewed.
 
-*Gợi ý:* Phương án tiến độ/sở thích, tác hại profiling, điều kiện luật, nhóm dễ bị tổn thương, retention và vendor.
+*Hint:* Progress/interest alternatives, profiling harms, legal conditions, vulnerable groups, retention, and vendors.
 
-### Bài tập 7 — Vendor thay đổi data contract
+### Exercise 7 — Vendor Changes Data Contract
 
-**Bối cảnh:** Nhà vận chuyển mới đề nghị thêm email marketing, mọi địa chỉ cũ và ngày sinh bên cạnh địa chỉ giao của đơn đang xử lý.
+**Context:** A new courier asks for marketing emails, all historical addresses, and date of birth alongside the current order's delivery address.
 
-**Yêu cầu:** Phân biệt trường cần cho giao đơn, trường không được tự gửi và quy trình cập nhật sharing register/notice/contract.
+**Task:** Distinguish fields needed for delivery, fields prohibited from auto-sending, and the workflow to update sharing register/notice/contract.
 
-*Gợi ý:* Data Owner chứng minh từng field, Privacy/Legal rà soát mục đích/căn cứ, Engineering DTO allowlist và quyền theo đơn.
+*Hint:* Data Owner justifies each field, Privacy/Legal reviews purpose/basis, Engineering implements DTO allowlists and per-order authz.
 
-### Bài tập 8 — Request xóa dữ liệu từng bắt buộc
+### Exercise 8 — Erasure Request for Formerly Mandatory Data
 
-**Bối cảnh:** Người dùng yêu cầu xóa địa chỉ giao hàng sau khi đơn đã hoàn tất. Một phần chứng từ có thể còn nghĩa vụ lưu nhưng CRM cũng giữ địa chỉ để dự đoán mua hàng.
+**Context:** A user requests deletion of their shipping address after order completion. Some transaction records may carry retention obligations, while CRM also keeps the address to predict purchases.
 
-**Yêu cầu:** Phân biệt từng mục đích và trường, nêu ai quyết định retention và cách phản hồi trung thực.
+**Task:** Separate each purpose and field, state who decides retention, and explain how to respond truthfully.
 
-*Gợi ý:* Tính bắt buộc lúc giao không tạo quyền giữ vĩnh viễn cho phân tích; xem ngoại lệ cụ thể, bản sao, nhà cung cấp và thời hạn.
+*Hint:* Being mandatory at delivery confers no perpetual right to keep data for analytics; review specific exceptions, copies, providers, and timelines.
 
-### Bài tập 9 — Kiểm thử schema và tương thích ngược
+### Exercise 9 — Schema and Backward Compatibility Testing
 
-**Bối cảnh:** Phiên bản mới bỏ yêu cầu số điện thoại, nhưng database vẫn `NOT NULL`, job ETL vẫn giả định trường có giá trị và API cũ bắt client gửi `"N/A"`.
+**Context:** A new version removes the phone requirement, yet the DB stays `NOT NULL`, ETL jobs assume non-null values, and legacy APIs force clients to send `"N/A"`.
 
-**Yêu cầu:** Lập kế hoạch migration, điều chỉnh consumers, QA, monitoring và rollback an toàn.
+**Task:** Design a migration plan, consumer adjustments, QA, monitoring, and safe rollback.
 
-*Gợi ý:* Thay constraint hợp lý, test các nhánh, thông báo deprecation, không lưu dữ liệu giả để tránh sửa downstream.
+*Hint:* Update constraints sensibly, test all branches, publish deprecation notices, avoid storing dummy data just to dodge fixing downstream.
 
-### Bài tập 10 — Đánh giá toàn bộ màn hình onboarding
+### Exercise 10 — Full Onboarding Screen Review
 
-**Bối cảnh:** Một ứng dụng học tập mới yêu cầu email, họ tên, giới tính, ngày sinh, ảnh đại diện, lớp, vị trí và danh bạ ngay khi mở. Đối tượng có thể gồm học viên nhỏ tuổi.
+**Context:** A new learning app demands email, full name, gender, DOB, profile photo, class, location, and contacts immediately on launch. Users may include young learners.
 
-**Yêu cầu:** Thiết kế lại onboarding tối thiểu, chọn field phải hỏi lúc nào, tạo ma trận purpose, đánh giá rủi ro và viết 5 acceptance criteria.
+**Task:** Redesign minimal onboarding, decide when each field should be asked, build a purpose matrix, assess risks, and write 5 acceptance criteria.
 
-*Gợi ý:* Chỉ thu phục vụ vào học; tính năng hồ sơ và kết nối là nhánh riêng; tránh tự thu vị trí/danh bạ; đánh giá người chưa thành niên và quyền đại diện khi áp dụng.
+*Hint:* Collect only what is needed to start learning; profile and social features are separate branches; avoid auto-collecting location/contacts; assess minors and representative authority where applicable.
 
-## 29. Checklist trước khi đánh dấu một trường là bắt buộc
+## 29. Checklist Before Marking a Field Mandatory
 
-- [ ] Trường có **mục đích cụ thể** chứ không phải “dùng sau này”?
-- [ ] Đã nêu kết quả nghiệp vụ không đạt nếu thiếu trường?
-- [ ] Đã xem phương án **không thu, giảm độ chi tiết, dùng xác nhận tối thiểu hoặc một kênh thay thế**?
-- [ ] Phân loại đúng required, conditional, optional, generated, review hoặc unnecessary?
-- [ ] Phạm vi nhóm chủ thể và thời điểm thu đã được xác định?
-- [ ] Nếu viện yêu cầu pháp luật, có review căn cứ, điều kiện, đối tượng và thời điểm hiệu lực?
-- [ ] Nếu field nhạy cảm hoặc liên quan trẻ em, đã xem điều kiện và rủi ro bổ sung?
-- [ ] Trường có Data Owner và processing owner chịu trách nhiệm giải thích?
-- [ ] Có Privacy/Legal review, notice và cơ chế lựa chọn đúng khi cần?
-- [ ] Không buộc đồng ý mục đích phụ để hoàn thành chức năng độc lập?
-- [ ] Frontend hiển thị đúng trường theo nhánh, có hướng dẫn và lỗi dễ hiểu?
-- [ ] Backend validate điều kiện, auth và data contract, không tin trường tự khai?
-- [ ] DB không bắt giá trị giả `"N/A"` hoặc `"-"` để thỏa `NOT NULL` vô lý?
-- [ ] Schema cho phép trường không cần ở nhánh khác **thật sự vắng mặt**?
-- [ ] API, DTO, GraphQL và export có field allowlist theo consumer?
-- [ ] Không tự chuyển field vừa thêm trên entity sang response hoặc outbound event?
-- [ ] SDK, logging, tracing, cookies, queues và enrichment đã được kiểm kê?
-- [ ] Field có recipient scope, access, retention và chính sách xóa phù hợp?
-- [ ] Có quy trình correction/DSAR và phối hợp với nhà cung cấp khi cần?
-- [ ] Có integration tests cho **không nhập**, **chỉ nhập khi cần**, **trường thừa**, **đổi nhánh**, **thay vendor**?
-- [ ] Có review trigger khi thêm chức năng, mục đích, luật, trường, SDK hoặc nơi nhận?
-- [ ] Tài liệu quyết định phản ánh **hệ thống thật**, không chỉ nội dung trên biểu mẫu?
+- [ ] Does the field have a **specific purpose**, not "for later use"?
+- [ ] Is the business outcome that fails without the field clearly stated?
+- [ ] Were **not collecting, reducing granularity, minimal verification, or alternative channels** evaluated?
+- [ ] Is it accurately classified as required, conditional, optional, generated, review, or unnecessary?
+- [ ] Are the subject scope and collection timing defined?
+- [ ] If legal mandate is cited, have basis, conditions, subjects, and effective dates been reviewed?
+- [ ] If sensitive or involving children, were extra conditions and risks evaluated?
+- [ ] Does the field have an accountable Data Owner and processing owner?
+- [ ] Were Privacy/Legal review, notice, and proper choice mechanisms completed when needed?
+- [ ] Is secondary-purpose consent kept from being forced to complete an unrelated function?
+- [ ] Does frontend display only branch-appropriate fields, with clear guidance and helpful errors?
+- [ ] Does backend validate conditions, auth, and data contracts without trusting client-asserted fields?
+- [ ] Does the DB avoid forcing dummy values like `"N/A"` or `"-"` to satisfy unreasonable `NOT NULL` rules?
+- [ ] Does the schema allow fields unneeded in other branches to be **genuinely absent**?
+- [ ] Do APIs, DTOs, GraphQL, and exports enforce per-consumer field allowlists?
+- [ ] Are newly added entity fields prevented from auto-appearing in responses or outbound events?
+- [ ] Have SDKs, logging, tracing, cookies, queues, and enrichment been inventoried?
+- [ ] Does the field have defined recipient scope, access controls, retention, and deletion policies?
+- [ ] Are correction/DSAR workflows and vendor coordination ready when needed?
+- [ ] Do integration tests cover **omitting**, **providing only when needed**, **excess fields**, **branch switches**, and **vendor changes**?
+- [ ] Are review triggers set for new features, purposes, laws, fields, SDKs, or destinations?
+- [ ] Does decision documentation reflect **the real system**, not just form labels?
 
-## 30. Tổng kết
+## 30. Summary
 
-1. **Trường bắt buộc phải được chứng minh theo mục đích và hoàn cảnh**, không phải theo nhu cầu thu thập tối đa hoặc constraint kỹ thuật có sẵn.
-2. **Required, conditionally required, optional, generated và legally required khác nhau.** Một trường cần cho giao vé bản cứng không tự cần cho vé điện tử.
-3. **Tối thiểu hóa bắt đầu trước biểu mẫu:** hỏi liệu chức năng có thể hoạt động với ít trường, ít chi tiết hoặc kênh thay thế không.
-4. **Cần phân biệt yêu cầu nhập với căn cứ xử lý, thông báo và đồng ý.** Gắn dấu `*` hay thêm checkbox không làm một mục đích mới trở nên hợp lệ.
-5. **Validation phải theo ngữ cảnh ở cả frontend, backend, database và hệ thống tích hợp**, đồng thời kiểm tra trường dư chứ không chỉ trường thiếu.
-6. **Một field bắt buộc tại thời điểm thu không được tự sử dụng và giữ mãi.** Cần giới hạn purpose, actor, recipient, retention và đáp ứng quyền chủ thể theo luật áp dụng.
-7. **Những dòng dữ liệu ẩn qua SDK, log, queue, enrichment và AI cũng cần đánh giá**, dù không có ô nhập ở giao diện.
-8. **Quy tắc chỉ có giá trị khi kiểm chứng được** bằng ma trận purpose-to-field, quyết định có owner, test hành trình, kiểm tra network và đối soát dòng dữ liệu thực tế.
+1. **Mandatory fields must be justified by purpose and context**, not by maximum-collection desires or pre-existing technical constraints.
+2. **Required, conditionally required, optional, generated, and legally required differ.** A field needed for physical ticket delivery is not automatically needed for e-tickets.
+3. **Minimization begins before the form:** ask whether the feature can work with fewer fields, less granularity, or an alternative channel.
+4. **Distinguish input requirements from processing basis, notice, and consent.** Adding `*` or a checkbox does not legitimize a new purpose.
+5. **Validation must be contextual across frontend, backend, database, and integrations**, checking excess fields as well as missing ones.
+6. **A field mandatory at collection cannot be used and kept forever.** Limit purposes, actors, recipients, retention, and fulfill subject rights per applicable law.
+7. **Hidden flows via SDKs, logs, queues, enrichment, and AI also require assessment**, even without a visible UI input.
+8. **Rules only matter when verifiable** through a purpose-to-field matrix, owned decisions, journey tests, network inspection, and real data-flow reconciliation.
 
-> **Câu hỏi design review cốt lõi:** “Nếu người dùng không cung cấp *trường này*, chính xác chức năng hoặc nghĩa vụ nào không thể thực hiện, vì sao phương án ít dữ liệu hơn không đủ, ai đã xác minh điều kiện đó, trường sẽ được dùng ở đâu và đến khi nào — và điều gì trong code, API, database, SDK và kiểm thử bảo đảm rằng chúng ta **không bắt thu nhiều hơn thực sự cần**?”
+> **Core Design Review Question:** "If the user does not provide *this field*, which exact function or obligation fails, why is a lower-data alternative insufficient, who verified that condition, where and until when will the field be used—and what in code, APIs, databases, SDKs, and tests guarantees we **do not force collecting more than genuinely needed**?"

@@ -1,52 +1,52 @@
-# Recovery link single use — Liên kết khôi phục chỉ dùng một lần
+# Recovery link single use
 
-## 1. Dùng một lần là thuộc tính của quyền được cấp
+## 1. Single use is a property of the granted privilege
 
-Một email khôi phục thường chứa URL có token bí mật. Người nhận mở liên kết để chứng minh khả năng truy cập kênh email và tiếp tục quy trình khôi phục tài khoản. Nếu cùng token có thể tiếp tục cấp quyền sau lần sử dụng thành công, người giữ bản sao email hoặc URL có thể phát lại nó để chiếm quyền.
+A recovery email typically contains a URL with a secret token. The recipient opens the link to prove access to the email channel and continue the account recovery process. If the same token could continue granting privileges after a successful use, anyone holding a copy of the email or URL could replay it to take over privileges.
 
-**Single use** có nghĩa là một token chỉ được chấp nhận cho tối đa một lần chuyển trạng thái có cấp quyền theo thiết kế. Hệ thống phải thực thi giới hạn này ở phía máy chủ, kể cả khi hai trình duyệt, hai máy chủ ứng dụng hoặc hai vùng triển khai cùng nhận token trong một thời điểm.
+**Single use** means a token is accepted for at most one privilege-granting state transition per design. The system must enforce this limit server-side, even if two browsers, two application servers, or two deployment regions receive the token at the same moment.
 
-Bài học thuộc phần khôi phục bằng liên kết email của module khôi phục tài khoản an toàn. Liên kết có thể phục vụ đặt lại mật khẩu hoặc làm một bước bằng chứng trong quy trình xử lý mất MFA, passkey hay thiết bị. Xác minh email không tự cấp quyền bỏ mọi yếu tố xác thực; mục đích và mức quyền phải do chính sách khôi phục quyết định.
+This lesson belongs to the email link recovery section of the secure account recovery module. The link may serve password reset or act as a proof step in workflows handling lost MFA, passkey, or device. Email verification does not automatically grant permission to bypass all authentication factors; purpose and privilege level must be decided by recovery policy.
 
-Cần phân biệt ba thuộc tính:
+Three properties must be distinguished:
 
-| Thuộc tính | Câu hỏi được giải quyết | Điều chưa được bảo đảm |
+| Property | Question addressed | What is not yet guaranteed |
 | --- | --- | --- |
-| Khó đoán | Người ngoài có thể đoán được token không? | Token bị lộ vẫn có thể bị dùng |
-| Có thời hạn | Token còn được chấp nhận đến khi nào? | Trong thời hạn vẫn có thể bị phát lại nếu không có trạng thái tiêu thụ |
-| Chỉ dùng một lần | Token có thể cấp quyền bao nhiêu lần? | Người dùng đầu tiên chưa chắc là chủ tài khoản nếu token đã bị đánh cắp |
+| Unpredictability | Can an outsider guess the token? | A leaked token can still be used |
+| Time limitation | Until when is the token accepted? | Within the window it can still be replayed without consumption state |
+| Single use | How many times can the token grant privileges? | The first user is not necessarily the account owner if the token was stolen |
 
-Mục tiêu là **tối đa một lần cấp quyền thành công**, không phải bảo đảm mọi người nhận email đều hoàn tất đúng một lần bất chấp lỗi mạng. Tính sẵn sàng và khôi phục sau lỗi cần thiết kế riêng, không được giải quyết bằng cách cho token đã dùng tiếp tục cấp quyền.
+The goal is **at most one successful privilege grant**, not guaranteeing every email recipient completes exactly once despite network failures. Availability and failure recovery require separate design and must not be solved by letting a used token continue granting privileges.
 
-## 2. Xác định chính xác thời điểm tiêu thụ liên kết
+## 2. Determining the exact moment the link is consumed
 
-Có hai cách thiết kế thường gặp:
+There are two common design approaches:
 
-| Mô hình | Thời điểm token email bị tiêu thụ | Hệ quả cần xử lý |
+| Model | Moment the email token is consumed | Consequences to handle |
 | --- | --- | --- |
-| Tiêu thụ khi hoàn tất hành động | Cùng giao dịch đổi mật khẩu hoặc hoàn tất bước được cho phép | Trước đó có thể mở nhiều trang, nhưng chỉ một lần hoàn tất được chấp nhận |
-| Đổi token lấy quyền khôi phục giới hạn | Cùng giao dịch tạo một quyền tạm sau khi người dùng xác nhận | Token email hết hiệu lực ngay; quyền tạm cũng phải có vòng đời và giới hạn sử dụng riêng |
+| Consume upon action completion | Same transaction as changing password or completing the permitted step | Pages may be opened multiple times beforehand, yet only one completion is accepted |
+| Exchange token for restricted recovery grant | Same transaction creating a temporary grant after user confirmation | Email token expires immediately; temporary grant must also have its own lifecycle and usage limit |
 
-Bài học dùng mô hình thứ hai để minh họa. Máy chủ nhận token qua một thao tác xác nhận rõ ràng, đánh dấu token đã dùng và tạo một quyền tạm chỉ cho phép tiếp tục đúng giao dịch. Nếu hệ thống chọn mô hình thứ nhất, điểm quyết định dùng một lần phải nằm ở thao tác cuối, không chỉ ở trang mở liên kết.
+This lesson uses the second model for illustration. The server receives the token via an explicit confirmation operation, marks the token used, and creates a temporary grant allowing continuation of only that transaction. If a system chooses the first model, the single-use decision point must sit at the final operation, not merely on the link landing page.
 
-Ví dụ về các bước trong mô hình đổi quyền:
+Example of steps in the grant-exchange model:
 
 ```text
-GET trang nhận liên kết
-    -> hiển thị bước tiếp tục, chưa tiêu thụ token
-POST xác nhận dùng liên kết
-    -> tiêu thụ token và tạo quyền khôi phục giới hạn
-POST hoàn tất theo quyền được cấp
-    -> tiêu thụ quyền giới hạn và thực hiện thay đổi được phép
+GET link landing page
+    -> display continuation step, token not consumed yet
+POST confirm link usage
+    -> consume token and create restricted recovery grant
+POST complete per granted privilege
+    -> consume restricted grant and apply permitted change
 ```
 
-Một yêu cầu `GET` có thể đến từ dịch vụ quét email, xem trước liên kết, trình duyệt tải trước hoặc người dùng tải lại trang. Không tiêu thụ token hay thay đổi thông tin xác thực chỉ vì URL được truy cập. Bước xác nhận bằng `POST` giảm nguy cơ tiêu thụ do quét liên kết thông thường; nó không chứng minh người bấm là chủ tài khoản và không thay thế cơ chế chống CSRF phù hợp.
+A `GET` request may come from an email scanning service, link previewer, browser pre-fetching, or the user reloading the page. Do not consume the token or alter credentials merely because the URL was accessed. A `POST` confirmation step reduces the risk of consumption from ordinary link scanning; it does not prove the clicker is the account owner and does not replace proper CSRF protection.
 
-Nếu trang tự động gửi `POST` khi vừa tải, lợi ích của bước xác nhận bị suy giảm. Giao diện nên yêu cầu hành động rõ ràng của người dùng trước khi chuyển quyền.
+If the page automatically sends a `POST` immediately upon loading, the benefit of the confirmation step is diminished. The UI should require an explicit user action before transferring privileges.
 
-## 3. Trạng thái phía máy chủ và dữ liệu cần ràng buộc
+## 3. Server-side state and data to bind
 
-Một bản ghi token có thể chứa:
+A token record may contain:
 
 ```text
 recoveryLink:
@@ -63,37 +63,37 @@ recoveryLink:
     recoveryGeneration
 ```
 
-Đây là mô hình minh họa, không yêu cầu nhúng các trường đó vào URL. `principalId` là định danh tài khoản nội bộ ổn định; `recoveryRequestId` xác định giao dịch; `purpose` phân biệt bằng chứng email, đặt lại mật khẩu hoặc mục đích khác được chính sách cho phép.
+This is an illustrative model, not a requirement to embed those fields into the URL. `principalId` is a stable internal account identifier; `recoveryRequestId` identifies the transaction; `purpose` distinguishes email proof, password reset, or other policy-permitted purposes.
 
-`recoveryGeneration` đại diện cho thế hệ quyền của yêu cầu hoặc tài khoản theo thiết kế. Khi gửi liên kết thay thế, hủy yêu cầu hoặc xảy ra thay đổi bảo mật liên quan, hệ thống có thể thay thế hệ phiên bản để vô hiệu hóa quyền cũ. Cần xác định rõ phạm vi và những sự kiện làm thay đổi phiên bản, không dùng một số phiên bản mà các endpoint diễn giải khác nhau.
+`recoveryGeneration` represents the privilege generation of the request or account per design. When sending a replacement link, canceling a request, or experiencing a related security change, the system can advance the generation version to invalidate old privileges. The scope and the events that alter the version must be clearly defined; never use a version number interpreted differently across endpoints.
 
-Trạng thái hiệu lực của liên kết có thể được hiểu như sau:
+The validity states of a link can be understood as follows:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ACTIVE
-    ACTIVE --> CONSUMED: Đổi lấy quyền tạm thành công
-    ACTIVE --> EXPIRED: Quá thời hạn
-    ACTIVE --> REVOKED: Thu hồi hoặc thay thế
+    ACTIVE --> CONSUMED: Successfully exchanged for temporary grant
+    ACTIVE --> EXPIRED: Past expiration deadline
+    ACTIVE --> REVOKED: Revoked or superseded
     CONSUMED --> [*]
     EXPIRED --> [*]
     REVOKED --> [*]
 ```
 
-Một cột `status` riêng không phải bắt buộc nếu các trường thời gian và phiên bản biểu diễn đủ trạng thái. Dù cách lưu là gì, một liên kết chỉ được chấp nhận khi đồng thời thỏa các điều kiện cần thiết:
+A separate `status` column is not mandatory if timestamp and version fields sufficiently represent the state. Regardless of storage representation, a link is only accepted when all necessary conditions hold simultaneously:
 
-- Token khớp bản ghi và đúng mục đích, phạm vi tài khoản hoặc tenant.
-- Chưa bị tiêu thụ, chưa bị thu hồi và chưa hết hạn theo thời gian máy chủ đáng tin cậy.
-- Giao dịch cha vẫn cho phép bước đang thực hiện; tài khoản vẫn đủ điều kiện theo chính sách.
-- Thế hệ quyền và các liên kết kênh liên quan vẫn hợp lệ.
+- The token matches the record and the right purpose, account scope, or tenant.
+- It is unconsumed, unrevoked, and unexpired according to trusted server time.
+- The parent transaction still permits the step being executed; the account remains eligible per policy.
+- The privilege generation and associated channel bindings remain valid.
 
-Tác vụ dọn dữ liệu có thể chạy chậm. Việc chưa xóa một hàng hết hạn không có nghĩa token vẫn hợp lệ; endpoint phải tự kiểm tra thời hạn tại thời điểm cấp quyền.
+Data cleanup jobs may run late. Not having deleted an expired row does not mean the token is still valid; the endpoint must check expiration itself at the time of granting privilege.
 
-## 4. Sinh token khó đoán và lưu bản đối chiếu
+## 4. Generating unpredictable tokens and storing verification digests
 
-Token nên được tạo từ nguồn ngẫu nhiên mật mã và có đủ entropy. Không tạo token từ email, thời gian hiện tại, mã tài khoản tăng dần hoặc bộ sinh số ngẫu nhiên dành cho mô phỏng.
+Tokens should be generated from a cryptographic random source with sufficient entropy. Do not generate tokens from email, current timestamp, sequential account IDs, or simulation random number generators.
 
-Ví dụ Java sau sinh 32 byte ngẫu nhiên, tương ứng 256 bit dữ liệu ngẫu nhiên, rồi mã hóa Base64 URL không padding. Đây là ví dụ tạo bí mật và bản băm, chưa phải một dịch vụ khôi phục hoàn chỉnh:
+The following Java example generates 32 random bytes, corresponding to 256 bits of random data, then encodes them with URL-safe Base64 without padding. This is an example of creating the secret and digest, not a complete recovery service:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -121,15 +121,15 @@ final class RecoveryTokens {
 }
 ```
 
-Máy chủ lưu bản băm để tra cứu và gửi token gốc qua kênh email đã đăng ký. Với bí mật ngẫu nhiên có entropy cao, cách băm nhanh này khác với việc bảo vệ mật khẩu do con người chọn. Không áp dụng ví dụ trực tiếp cho OTP ngắn hoặc mật khẩu; các loại bí mật đó có rủi ro đoán và chính sách bảo vệ khác.
+The server stores the hash for lookup and sends the original token over the registered email channel. With a high-entropy random secret, this fast hashing differs from protecting human-chosen passwords. Do not apply this example directly to short OTPs or passwords; those secret types carry different guessing risks and protection policies.
 
-Cần hạn chế độ dài và kiểm tra định dạng đầu vào trước khi xử lý. Token là chuỗi có phân biệt hoa thường; không tự chuyển chữ thường, cắt một phần hoặc chuẩn hóa theo quy tắc của email. Một giá trị mã hóa hợp lệ vẫn phải vượt qua kiểm tra trạng thái và quyền.
+Limit input length and validate format before processing. The token is a case-sensitive string; do not automatically lowercase, truncate, or normalize it using email rules. A syntactically valid encoded value must still pass state and authorization checks.
 
-JWT hoặc token có chữ ký không tự có tính dùng một lần. Chữ ký xác nhận tính toàn vẹn, còn `exp` giới hạn thời gian. Ngay cả khi có `jti`, máy chủ vẫn cần trạng thái dùng chung hoặc cơ chế tương đương để quyết định mã đó đã được tiêu thụ hay chưa. Token ngẫu nhiên đối chiếu với trạng thái phía máy chủ thường giúp diễn đạt yêu cầu này trực tiếp hơn.
+JWTs or signed tokens do not inherently possess single-use semantics. Signatures verify integrity, while `exp` limits time. Even with a `jti`, the server still needs shared state or an equivalent mechanism to decide whether that ID has already been consumed. Random tokens checked against server-side state usually express this requirement more directly.
 
-## 5. Tiêu thụ nguyên tử khi có nhiều yêu cầu đồng thời
+## 5. Atomic consumption under concurrent requests
 
-Một lỗi phổ biến là đọc rồi ghi bằng hai thao tác độc lập:
+A common bug is reading and then writing in two independent operations:
 
 ```text
 if token.consumedAt is null:
@@ -137,9 +137,9 @@ if token.consumedAt is null:
     token.consumedAt = now
 ```
 
-Hai tiến trình có thể cùng đọc giá trị rỗng rồi cùng tạo quyền. Khóa trong bộ nhớ của một tiến trình không bảo vệ được cụm có nhiều instance, và thao tác vô hiệu hóa cache sau đó không sửa được quyền đã cấp.
+Two processes can both read null and both create privileges. In-memory locks in a single process do not protect a multi-instance cluster, and invalidating cache afterward cannot undo already-granted privileges.
 
-Một cách tổ chức đúng là phối hợp kiểm tra, tiêu thụ và tạo quyền trong một giao dịch lưu trữ. Mã giả dưới đây giả định các bản ghi liên quan nằm trong phạm vi giao dịch đó:
+A proper approach coordinates checking, consuming, and granting inside one storage transaction. The pseudocode below assumes the relevant records fall within that transaction's scope:
 
 ```text
 exchangeLink(rawToken, expectedRealm, expectedPurpose):
@@ -169,9 +169,9 @@ exchangeLink(rawToken, expectedRealm, expectedPurpose):
     return grant through a protected delivery mechanism
 ```
 
-Tra cứu ban đầu chỉ giúp tìm bản ghi cần khóa; các điều kiện có ý nghĩa bảo mật phải được kiểm tra lại bên trong giao dịch. Nếu không có bản ghi, token sai hoặc điều kiện không đạt, không tạo quyền. Các đường hủy, gửi liên kết thay thế và hoàn tất cũng cần phối hợp cùng dữ liệu trạng thái theo thứ tự khóa thống nhất để tránh quyết định dựa trên phiên bản cũ.
+The initial lookup only finds the record to lock; security-relevant conditions must be re-checked inside the transaction. If no record exists, the token is wrong, or conditions fail, grant no privilege. Cancellation, replacement link issuance, and completion paths must also coordinate over the same state data in a consistent lock order to avoid decisions based on stale versions.
 
-Thay vì khóa liên kết, có thể dùng cập nhật có điều kiện và yêu cầu chính xác một hàng được cập nhật. Ví dụ SQL khái niệm cho phần tiêu thụ:
+Instead of locking the link first, a conditional update requiring exactly one affected row can be used. Conceptual SQL example for the consumption part:
 
 ```sql
 UPDATE recovery_link
@@ -185,25 +185,25 @@ WHERE link_id = :link_id
   AND recovery_generation = :expected_generation;
 ```
 
-Câu lệnh này chỉ minh họa việc giành quyền tiêu thụ. Kiểm tra trạng thái yêu cầu cha, phạm vi tenant, phiên bản hiện tại và việc tạo quyền tạm vẫn phải được phối hợp trong cùng cơ chế nguyên tử. Chỉ tạo quyền nếu số hàng cập nhật là một. Nếu tạo quyền thất bại, giao dịch phải rollback cả dấu tiêu thụ; nếu cập nhật thành công nhưng cấp quyền ở thao tác độc lập sau commit, lỗi giữa hai bước sẽ khiến token mất hiệu lực mà chưa có quyền được tạo.
+This statement illustrates only winning consumption rights. Checking parent request state, tenant scope, current generation, and creating the temporary grant must still be coordinated in the same atomic mechanism. Create the grant only if the updated row count is one. If creating the grant fails, the transaction must roll back the consumption mark as well; if the update succeeds yet granting runs in an independent post-commit operation, a failure between steps invalidates the token without creating the grant.
 
-Đường quyết định phải dùng nguồn trạng thái có tính nhất quán đủ mạnh. Đọc replica trễ rồi cấp quyền ở mỗi máy chủ không bảo đảm dùng một lần. Trong mô hình nhiều vùng, cần một nơi quyết định duy nhất hoặc cơ chế đồng thuận, giao dịch tương đương cho việc giành quyền tiêu thụ. Khi không xác định được kết quả, không tiếp tục cấp quyền chỉ để tránh báo lỗi.
+The decision path must use a state source with sufficiently strong consistency. Reading a lagging replica and granting privileges on each server does not guarantee single use. In a multi-region model, a single decision authority or equivalent consensus/transaction mechanism is required for winning consumption rights. When the outcome is indeterminate, do not proceed to grant privilege merely to avoid returning an error.
 
-## 6. Quyền tạm sau khi đổi liên kết cũng cần dùng đúng một lần
+## 6. Temporary grants after link exchange must also be single-use
 
-Tiêu thụ token email rồi cấp một quyền tạm không giới hạn sẽ chỉ chuyển điểm phát lại sang một loại bí mật khác. Quyền tạm cần được ràng buộc với đúng tài khoản, giao dịch, mục đích, mức bằng chứng đã đạt và những thao tác còn được phép.
+Consuming an email token and then issuing an unrestricted temporary grant merely shifts the replay point to another type of secret. The temporary grant must be bound to the right account, transaction, purpose, achieved proof level, and remaining permitted operations.
 
-Ví dụ, quyền tạm có thể cho phép chọn mật khẩu mới nhưng chưa đủ để xóa MFA. Nếu đang khôi phục passkey, bằng chứng email có thể chỉ mở bước xác minh bổ sung. Không tự chuyển ngữ cảnh khôi phục thành phiên đăng nhập đầy đủ hoặc cấp quyền quản trị tài khoản.
+For example, the temporary grant may allow choosing a new password but not suffice to remove MFA. If recovering a passkey, email proof may only unlock an additional verification step. Never turn the recovery context into a full sign-in session or grant account administration privileges.
 
-Các kiểm soát cần có gồm:
+Required controls include:
 
-- Thời hạn ngắn theo rủi ro và không kéo dài vô hạn khi người dùng tải lại trang.
-- Trạng thái tiêu thụ hoặc trạng thái hoàn tất phía máy chủ để chỉ một hành động cuối được chấp nhận.
-- Khả năng thu hồi khi yêu cầu bị hủy, kênh bị loại bỏ hoặc phiên bản bảo mật liên quan thay đổi.
-- Cách chuyển quyền về trình duyệt an toàn, chẳng hạn cookie được bảo vệ phù hợp với ngữ cảnh, cùng kiểm soát CSRF cho các hành động dựa vào cookie.
-- Kiểm tra lại chính sách và trạng thái giao dịch tại thao tác cuối, thay vì tin mọi quyết định đã được đưa ra khi mở email.
+- Short risk-based lifetime that does not extend indefinitely when the user reloads the page.
+- Server-side consumed or completed state so only one final action is accepted.
+- Revocability when the request is canceled, the channel is removed, or the relevant security version changes.
+- Safe transfer of the grant to the browser, such as a context-appropriately protected cookie, along with CSRF protection for cookie-based actions.
+- Re-checking policy and transaction state at the final action, rather than trusting every decision made when the email was opened.
 
-Một chính sách minh họa giới hạn thời hạn quyền tạm:
+An illustrative policy capping the temporary grant lifetime:
 
 ```text
 grant.expiresAt = min(
@@ -213,109 +213,109 @@ grant.expiresAt = min(
 )
 ```
 
-Sản phẩm có thể chọn quy tắc khác cho thời hạn bằng chứng và quyền thực thi, nhưng phải quy định rõ. Việc đổi liên kết lấy quyền tạm không nên tự tạo một thời gian khôi phục mới không liên quan đến giới hạn của giao dịch ban đầu.
+Products may choose different rules for proof lifetimes and execution privileges, but must define them explicitly. Exchanging the link for a temporary grant should not create a fresh recovery window unrelated to the original transaction's limits.
 
-Khi hoàn tất, việc đánh dấu quyền tạm đã dùng, đổi thông tin xác thực được phép và kết thúc giao dịch cần được phối hợp nguyên tử. Nếu thay đổi được thực hiện ở hệ thống bên ngoài, cần giao thức phối hợp và xử lý kết quả chưa xác định ở nơi thực thi thay đổi; một transaction cục bộ không tự bảo vệ toàn bộ thao tác xuyên dịch vụ.
+At completion, marking the temporary grant used, updating the permitted credentials, and closing the transaction must be coordinated atomically. If changes are applied in an external system, a coordination protocol and handling for indeterminate outcomes at the change executor are needed; a local transaction does not automatically protect cross-service operations.
 
-Sau khi thành công, chính sách cần xử lý các quyền khôi phục cũ còn lại. Một lựa chọn là tăng thế hệ khôi phục của tài khoản để vô hiệu hóa các liên kết và quyền tạm đã phát trước đó. Việc phát liên kết mới, đổi thế hệ và hoàn tất phải được phối hợp để một thao tác đồng thời không phát lại quyền dựa trên phiên bản cũ. Các thay đổi phiên đăng nhập hiện hữu là quyết định riêng của chính sách sau khôi phục, cần được thực hiện có kiểm soát.
+After success, policy must handle remaining old recovery privileges. One option is incrementing the account's recovery generation to invalidate previously issued links and temporary grants. Issuing new links, incrementing generation, and completing must coordinate so a concurrent operation does not reissue privileges based on an old version. Changes to existing sign-in sessions are a separate post-recovery policy decision that must be executed under control.
 
-## 7. Mất phản hồi, rollback và yêu cầu thử lại
+## 7. Lost responses, rollbacks, and retry requests
 
-Tính dùng một lần thường bị phá ở những nhánh sửa lỗi trải nghiệm người dùng. Cần phân biệt các thời điểm thất bại:
+Single use is often broken in branches meant to patch UX failures. Failure points must be distinguished:
 
-| Tình huống | Trạng thái phía máy chủ | Cách xử lý phù hợp |
+| Scenario | Server-side state | Appropriate handling |
 | --- | --- | --- |
-| Dữ liệu gửi lên không hợp lệ trước khi trao đổi token | Chưa cấp quyền | Từ chối theo chính sách, không coi việc phân tích đầu vào là lần cấp quyền thành công |
-| Giao dịch trao đổi token bị rollback | Chưa commit dấu tiêu thụ và quyền tạm | Có thể thử lại khi token vẫn còn hiệu lực |
-| Đã commit nhưng phản hồi bị mất | Token đã dùng, quyền tạm có thể đã được tạo | Không phát một quyền mới chỉ vì client gửi lại token |
-| Đã nhận quyền tạm nhưng mất ngữ cảnh trình duyệt | Token email vẫn đã dùng | Dùng luồng bắt đầu lại hoặc cơ chế khôi phục ngữ cảnh được xác thực riêng |
-| Hoàn tất khôi phục đã commit nhưng phản hồi bị mất | Thông tin xác thực đã thay đổi | Không thực hiện lại thay đổi bằng token đã dùng; phản hồi theo cơ chế kiểm tra kết quả có quyền |
+| Submitted input invalid before token exchange | No privilege granted | Reject per policy; do not count input parsing as a successful privilege grant |
+| Token exchange transaction rolled back | Consumption mark and temporary grant not committed | Can retry while token remains valid |
+| Committed but response was lost | Token is used; temporary grant may have been created | Do not issue a new grant merely because the client resent the token |
+| Received temporary grant but lost browser context | Email token remains used | Use the start-over flow or a separately authenticated context recovery mechanism |
+| Recovery completion committed but response lost | Credentials have changed | Do not re-execute the change using the used token; respond via an authorized result-check mechanism |
 
-Nếu cần thử lại an toàn sau mất phản hồi, có thể thiết kế một khóa idempotency gắn với cùng thao tác và ngữ cảnh client được bảo vệ. Máy chủ lưu kết quả có giới hạn và kiểm tra quyền truy cập kết quả đó. Một chuỗi idempotency tùy ý do người gọi đặt không phải bằng chứng rằng họ là client đã giành quyền tiêu thụ trước đó.
+If safe retry after a lost response is needed, an idempotency key bound to the same operation and a protected client context can be designed. The server stores a bounded result and checks authorization to access that result. An arbitrary idempotency string chosen by the caller is not proof that they are the client that won consumption earlier.
 
-Đặc biệt, không cho bất kỳ người giữ token đã dùng nào gọi lại để nhận quyền tạm được tạo ở lần đầu. Nếu làm vậy, token email vẫn là chìa khóa để lấy quyền sau khi bị tiêu thụ, và ý nghĩa dùng một lần đã bị mất.
+In particular, never let anyone holding a used token call again to retrieve the temporary grant created on the first call. Doing so leaves the email token as a key to obtain privileges after consumption, defeating single-use semantics.
 
-Nếu không triển khai được cơ chế trả lại kết quả với ràng buộc đủ mạnh, lựa chọn đơn giản hơn là báo liên kết không còn dùng được và hướng dẫn tạo yêu cầu mới theo hạn mức. Sự bất tiện khi mất kết nối cần được cân nhắc, nhưng không được tự động giải quyết bằng cách xóa `consumedAt` hoặc mở lại bản ghi.
+If a result-returning mechanism with sufficiently strong bindings cannot be implemented, the simpler option is reporting that the link is no longer usable and guiding creation of a new request subject to rate limits. Disconnection inconvenience should be considered, but never automatically solved by clearing `consumedAt` or reopening the record.
 
-Một yêu cầu lặp có thể nhận cùng thông báo kết quả mà không gây tác động mới. Tính idempotent của phản hồi không đồng nghĩa với việc chấp nhận token lần thứ hai để cấp thêm quyền.
+A repeated request may receive the same outcome message without causing a new effect. Response idempotency does not mean accepting the token a second time to grant additional privileges.
 
-## 8. Gửi lại email và nhiều liên kết cùng tồn tại
+## 8. Email resends and multiple coexisting links
 
-**Mỗi token chỉ dùng một lần** và **chỉ một liên kết được phép còn hiệu lực** là hai chính sách khác nhau. Một hệ thống có thể bảo đảm thuộc tính thứ nhất nhưng vẫn giữ nhiều token đang hoạt động cho cùng tài khoản.
+**Each token is single-use** and **only one link is allowed to remain active** are two distinct policies. A system can guarantee the first property while still keeping multiple active tokens for the same account.
 
-Khi người dùng yêu cầu gửi lại, cần chọn và mô tả rõ chính sách:
+When a user requests a resend, choose and explicitly specify the policy:
 
-| Chính sách minh họa | Cách thực hiện | Điều phải cân nhắc |
+| Illustrative policy | Implementation | Considerations |
 | --- | --- | --- |
-| Liên kết mới thay thế liên kết cũ của yêu cầu | Phát token mới và vô hiệu hóa thế hệ trước trong cùng thao tác được phối hợp | Email đến sai thứ tự có thể khiến người dùng mở nhầm liên kết cũ |
-| Cho một số liên kết cùng hiệu lực | Mỗi token có trạng thái dùng một lần; giao dịch vẫn chỉ được hoàn tất một lần | Cần vô hiệu hóa quyền còn lại khi giao dịch kết thúc và kiểm soát số lượng |
-| Gửi lại cùng thông điệp đang chờ | Giữ cùng token theo thiết kế lưu trữ và giao hàng đã chọn | Không được đặt lại thời hạn hoặc dấu tiêu thụ chỉ để gửi lại |
+| New link replaces old link of the request | Issue new token and invalidate prior generation in the same coordinated operation | Out-of-order emails may cause the user to click an old link by mistake |
+| Allow a few links to remain valid concurrently | Each token has single-use state; the transaction still completes only once | Must invalidate remaining privileges when the transaction ends and cap the count |
+| Resend the same pending message | Keep the same token per chosen storage and delivery design | Must not reset expiration or consumption mark merely to resend |
 
-Không tạo lại token gốc từ một bản băm. Nếu chọn chỉ lưu bản băm, hệ thống không thể khôi phục bí mật để gửi lại theo cách đó; cần phát token mới hoặc dùng cơ chế lưu thông điệp bí mật có bảo vệ và thời hạn riêng. Dữ liệu chứa token trong hàng đợi hoặc nhà cung cấp email cũng là bí mật cần kiểm soát truy cập và thời gian lưu.
+Do not reconstruct the original token from a hash. If choosing to store only hashes, the system cannot recover the secret to resend that way; it must issue a new token or use a protected, time-limited secret message store. Token-bearing data in queues or email providers is also a secret requiring access and retention controls.
 
-Với chính sách thay thế, việc phát mới không được làm sống lại token đã dùng hoặc kéo dài thời hạn của giao dịch vô hạn. Một tác vụ gửi chậm có thể vẫn giao email cũ sau email mới, nên máy chủ phải quyết định hiệu lực theo trạng thái hiện tại, không theo thời điểm người dùng đọc thư.
+Under a replacement policy, issuing a new token must not resurrect used tokens or extend transaction lifetime indefinitely. A slow delivery job may still deliver an old email after a new email, so the server must decide validity by current state, not by when the user read the message.
 
-Nếu endpoint gửi lại có thể được gọi chỉ bằng email, kẻ tấn công có thể cố liên tục thay liên kết của nạn nhân. Cần kiểm soát tần suất, ngân sách theo tài khoản và ngữ cảnh giao dịch phù hợp; không xem mỗi lần gửi lại là một giao dịch độc lập được cấp lại toàn bộ hạn mức. Phản hồi công khai cũng cần tránh làm lộ tài khoản tồn tại hay thời điểm token đã được dùng.
+If the resend endpoint can be called with just an email address, an attacker can try repeatedly replacing the victim's link. Rate limits, per-account budgets, and appropriate transaction context must be enforced; do not treat every resend as an independent transaction given a fresh full quota. Public responses must also avoid leaking account existence or when a token was used.
 
-## 9. Thu hồi, cache và tính nhất quán
+## 9. Revocation, caching, and consistency
 
-Một liên kết còn chưa dùng vẫn có thể phải bị từ chối khi yêu cầu bị hủy, tài khoản bị đình chỉ hoặc kênh nhận thư đã bị thu hồi khỏi vai trò khôi phục. `consumedAt` rỗng chỉ là một điều kiện, không phải toàn bộ quyết định cấp quyền.
+An unused link may still have to be rejected when the request is canceled, the account is suspended, or the delivery channel is revoked from its recovery role. A null `consumedAt` is only one condition, not the entire authorization decision.
 
-Các đường trao đổi token, gửi lại, hủy và hoàn tất cần cùng hiểu trạng thái cha và phiên bản bảo mật. Nếu việc thu hồi chỉ cập nhật cơ sở dữ liệu nhưng endpoint trao đổi tin cache cũ, token có thể tiếp tục được dùng ngoài chính sách.
+Token exchange, resend, cancellation, and completion paths must share the same understanding of parent state and security version. If revocation updates only the database while the exchange endpoint trusts stale cache, the token may continue to be used against policy.
 
-Cache có thể hỗ trợ tìm bản ghi hoặc giảm tải ở những bước không quyết định quyền. Tại điểm tiêu thụ, cần đọc và cập nhật nguồn trạng thái có bảo đảm nhất quán thích hợp, hoặc một cơ chế nguyên tử tương đương. TTL ngắn của cache không thay thế bảo đảm dùng một lần.
+Caches can assist record lookup or offload non-authoritative steps. At the consumption point, read and update a state source with appropriate consistency guarantees, or an equivalent atomic mechanism. A short cache TTL does not replace single-use guarantees.
 
-Không dựa riêng vào một tập hợp đánh dấu token đã dùng trong bộ nhớ cục bộ. Tập hợp đó có thể mất khi tiến trình khởi động lại, không đồng bộ giữa instance hoặc bị xóa sớm hơn thời hạn chấp nhận token. Nếu dùng kho dùng chung chuyên biệt, phải giải quyết đồng thời độ bền, tính nguyên tử và việc phối hợp với quyền tạm hoặc thông tin xác thực ở kho khác.
+Do not rely solely on an in-memory set marking used tokens. That set can be lost on process restarts, desynchronized across instances, or evicted earlier than token acceptance lifetime. If using a dedicated shared store, simultaneously address durability, atomicity, and coordination with temporary grants or credentials in other stores.
 
-Một thông báo thu hồi qua sự kiện có thể bị trễ. Đường cấp quyền phải có cơ chế kiểm tra đủ mới hoặc bảo đảm tương đương; không cấp quyền trước rồi hy vọng sự kiện sẽ sửa được kết quả sau đó.
+Event-driven revocation notifications may be delayed. The privilege-granting path must have a sufficiently fresh check or equivalent guarantee; never grant privilege first and hope an event fixes the outcome afterward.
 
-## 10. Bảo vệ URL và trải nghiệm khi liên kết không dùng được
+## 10. URL protection and UX when a link is unusable
 
-Tính dùng một lần giảm nguy cơ phát lại sau thành công, nhưng không ngăn người đánh cắp token giành lần dùng đầu tiên. Cần bảo vệ token trên toàn bộ đường đi:
+Single use reduces replay risk after success, but does not stop a token thief from winning the first use. Protect the token along the entire path:
 
-- Dùng HTTPS và dựng URL khôi phục từ cấu hình miền tin cậy; không lấy tùy ý giá trị Host hoặc miền do client gửi để tạo thư.
-- Che token trong log của proxy, máy chủ, công cụ theo dõi lỗi và hệ thống phân tích; che ở ứng dụng là chưa đủ nếu tầng trước đã ghi URL đầy đủ.
-- Trang xử lý bí mật dùng chính sách cache phù hợp, ví dụ `Cache-Control: no-store`, và chính sách referrer phù hợp, ví dụ `Referrer-Policy: no-referrer`.
-- Hạn chế tài nguyên bên thứ ba trên trang chứa token. Nếu chuyển sang URL sạch, giữ ngữ cảnh chờ trong cơ chế được bảo vệ; thao tác điều hướng đó không được tự cấp quyền khôi phục.
-- Không gửi token đến địa chỉ email tùy ý ở bước cuối và không dùng email do client nhập lại để chọn tài khoản sẽ bị thay đổi.
+- Use HTTPS and build recovery URLs from trusted domain configuration; never arbitrarily take `Host` values or client-sent domains to compose messages.
+- Redact tokens in proxy, server, error-tracker, and analytics logs; masking in the application is insufficient if an upstream layer already logged the full URL.
+- Secret-handling pages use appropriate cache policies, such as `Cache-Control: no-store`, and appropriate referrer policies, such as `Referrer-Policy: no-referrer`.
+- Restrict third-party resources on pages containing tokens. When redirecting to a clean URL, hold pending context in a protected mechanism; that navigation itself must not grant recovery privileges.
+- Do not send tokens to arbitrary email addresses at the final step and do not use a client-re-entered email to select which account will be modified.
 
-Không nên gắn cứng token vào IP chỉ để đạt tính dùng một lần: người dùng có thể mở email trên thiết bị khác hoặc đổi mạng. Ràng buộc thiết bị hay ngữ cảnh trình duyệt là lựa chọn bổ sung theo mô hình rủi ro, cần cân bằng với khả năng khôi phục; nó không thay thế trạng thái tiêu thụ nguyên tử.
+Do not hard-bind tokens to IP merely to achieve single use: users may open email on another device or switch networks. Device or browser-context binding is an optional risk-based addition that must balance usability; it does not replace atomic consumption state.
 
-Khi liên kết đã dùng, hết hạn, bị thu hồi hoặc không hợp lệ, giao diện cần hướng dẫn bước tiếp theo mà không hiển thị dữ liệu tài khoản nhạy cảm. Một thông điệp có thể là: “Liên kết này không còn sử dụng được. Nếu bạn vẫn cần khôi phục, hãy bắt đầu yêu cầu mới.” Không đặt lại mật khẩu hoặc tự đăng nhập chỉ để giúp người dùng vượt qua lỗi liên kết.
+When a link is used, expired, revoked, or invalid, the UI should guide the next step without displaying sensitive account data. A message could be: "This link can no longer be used. If you still need recovery, please start a new request." Do not reset the password or auto-sign in merely to help users bypass a link error.
 
-Trong ngữ cảnh có quyền xem trạng thái của chính giao dịch, hệ thống có thể giải thích cụ thể hơn. Ở đầu vào công khai, cần tránh biến sự khác biệt giữa token sai, đã dùng và tài khoản không tồn tại thành kênh dò dữ liệu. Không trả token, bản băm token hoặc quyền tạm trong thông báo lỗi.
+In a context authorized to view the transaction's own status, the system can explain more specifically. On public inputs, avoid turning differences between wrong token, used token, and nonexistent account into a data-enumeration oracle. Do not return the token, token hash, or temporary grant in error messages.
 
-## 11. Ví dụ: cùng một email được mở trên hai thiết bị
+## 11. Example: the same email opened on two devices
 
-Lan yêu cầu khôi phục mật khẩu cho tài khoản `p-216`. Hệ thống tạo giao dịch `r-563`, token `T` và gửi liên kết tới kênh email đủ điều kiện. Cả điện thoại và máy tính của Lan đều có bản sao email đó.
+Lan requests password recovery for account `p-216`. The system creates transaction `r-563`, token `T`, and sends the link to the eligible email channel. Both Lan's phone and computer receive copies of that email.
 
-1. Hai thiết bị mở URL bằng `GET`. Cả hai có thể thấy trang xác nhận, nhưng token chưa bị tiêu thụ và chưa có quyền đặt lại mật khẩu.
-2. Lan bấm tiếp tục trên cả hai thiết bị gần như cùng lúc. Hai yêu cầu trao đổi tới hai instance ứng dụng khác nhau.
-3. Cơ chế nguyên tử chỉ cho một giao dịch tiêu thụ `T` và tạo quyền tạm `G`. Yêu cầu còn lại không nhận thêm quyền tạm từ `T`.
-4. Thiết bị thắng dùng `G` để gửi mật khẩu mới. Máy chủ kiểm tra quyền, trạng thái và thời hạn, rồi phối hợp tiêu thụ `G` với đổi mật khẩu và kết thúc `r-563`.
-5. Bản sao email được mở lại không cấp quyền. Nếu chính sách vô hiệu hóa các quyền khôi phục cũ sau thành công, các liên kết và quyền tạm thuộc thế hệ cũ cũng bị từ chối.
+1. Both devices open the URL with `GET`. Both may see the confirmation page, yet the token is not consumed and no password reset privilege exists yet.
+2. Lan clicks continue on both devices almost simultaneously. The two exchange requests hit two different application instances.
+3. The atomic mechanism lets only one transaction consume `T` and create temporary grant `G`. The other request receives no additional temporary grant from `T`.
+4. The winning device uses `G` to submit a new password. The server checks privilege, state, and expiration, then coordinates consuming `G` with changing the password and closing `r-563`.
+5. Reopening any copy of the email grants no privilege. If policy invalidates old recovery privileges upon success, links and temporary grants from prior generations are also rejected.
 
-Nếu phản hồi ở bước 3 bị mất, token không tự quay về chưa dùng. Hệ thống chỉ khôi phục kết quả bằng cơ chế thử lại có ràng buộc đúng client nếu đã thiết kế cơ chế đó; nếu không, Lan cần bắt đầu lại theo hướng dẫn.
+If the response in step 3 is lost, the token does not revert to unused. The system recovers the result only via a retry mechanism properly bound to the right client if designed; otherwise, Lan needs to start over per instructions.
 
-Nếu người đánh cắp email dùng `T` trước Lan, tính dùng một lần vẫn có thể được bảo đảm nhưng tài khoản vẫn gặp nguy hiểm. Đây là lý do cần đánh giá độ tin cậy của email, yêu cầu bằng chứng bổ sung cho hành động nhạy cảm như thay MFA và gửi thông báo bảo mật phù hợp sau thay đổi.
+If an email thief uses `T` before Lan, single use can still be enforced while the account remains in danger. This is why email trustworthiness must be assessed, additional proof required for sensitive actions like changing MFA, and appropriate security notifications sent after changes.
 
-## 12. Các tình huống cần kiểm chứng khi triển khai
+## 12. Scenarios to verify during implementation
 
-| Tình huống | Kết quả cần bảo đảm |
+| Scenario | Outcome to guarantee |
 | --- | --- |
-| Token mới đúng mục đích và còn hạn | Chỉ cấp quyền giới hạn được chính sách cho phép |
-| Cùng token được trao đổi đồng thời trên nhiều instance | Tối đa một lần trao đổi cấp quyền thành công |
-| Mở trang, tải lại hoặc trình quét email truy cập GET | Không tiêu thụ token và không thay thông tin xác thực |
-| Dùng lại token sau khi đã đổi lấy quyền tạm | Không tạo quyền mới và không trả quyền cũ cho người chỉ giữ token |
-| Token hết hạn nhưng tác vụ dọn dữ liệu chưa chạy | Bị từ chối tại điểm kiểm tra quyền |
-| Token còn hạn nhưng giao dịch bị hủy hoặc thế hệ đã đổi | Bị từ chối theo trạng thái và phiên bản hiện tại |
-| Tạo quyền tạm thất bại trước commit | Không để lại dấu tiêu thụ đã commit riêng lẻ |
-| Phản hồi mất sau commit | Không mở lại token hoặc cấp quyền lần thứ hai |
-| Gửi lại email và email cũ đến sau | Tuân theo chính sách thay thế hoặc nhiều liên kết đã công bố |
-| Dùng token sai tenant hoặc sai mục đích | Không chuyển sang tài khoản hoặc quyền khác |
-| Quyền tạm được dùng để hoàn tất đồng thời | Tối đa một thay đổi cuối được chấp nhận |
-| Cache cũ, replica trễ hoặc khởi động lại máy chủ | Không làm mất lịch sử tiêu thụ hoặc cho phát lại |
-| JWT còn chữ ký đúng sau khi đã dùng | Vẫn bị từ chối bởi cơ chế trạng thái dùng một lần |
-| Log, thông báo lỗi và công cụ phân tích | Không để lộ bí mật giúp người khác giành lần dùng đầu tiên |
+| Fresh token with right purpose and within deadline | Grants only restricted privilege permitted by policy |
+| Same token exchanged concurrently across multiple instances | At most one exchange succeeds in granting privilege |
+| Page open, reload, or email scanner GET access | Does not consume token and does not alter credentials |
+| Reusing token after exchanging for temporary grant | Creates no new grant and does not return old grant to someone holding only the token |
+| Token expired while cleanup job has not run | Rejected at the privilege-check point |
+| Token unexpired while transaction canceled or generation changed | Rejected per current state and version |
+| Temporary grant creation fails before commit | Leaves no solitary committed consumption mark |
+| Response lost after commit | Does not reopen token or grant privilege a second time |
+| Email resent and old email arrives late | Complies with published replacement or multi-link policy |
+| Token used for wrong tenant or wrong purpose | Does not cross to another account or privilege |
+| Temporary grant used to complete concurrently | At most one final change accepted |
+| Stale cache, lagging replica, or server restart | Does not lose consumption history or allow replay |
+| JWT still bearing valid signature after use | Still rejected by single-use state mechanism |
+| Logs, error messages, and analytics tools | Do not leak secrets enabling someone else to win the first use |
 
-Một liên kết chỉ thực sự dùng một lần khi mọi đường cấp quyền cùng tôn trọng trạng thái tiêu thụ được quyết định nguyên tử. Cần theo dõi cả token email lẫn quyền tạm phát sinh, vì chặn phát lại ở một bước không đủ nếu bước kế tiếp vẫn cho phép tái sử dụng quyền khôi phục.
+A link is truly single-use only when every privilege-granting path respects the atomically decided consumption state. Both the email token and the derived temporary grant must be tracked, because blocking replay at one step is insufficient if the subsequent step still allows reusing recovery privileges.

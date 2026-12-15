@@ -1,423 +1,423 @@
 # Account modification
 
-**Account modification** là quá trình thay đổi có kiểm soát các thuộc tính, liên kết, phương thức xác thực hoặc trạng thái của một account trong suốt vòng đời sử dụng. Các thay đổi có thể rất nhỏ, như cập nhật tên hiển thị, hoặc có ảnh hưởng lớn tới ranh giới tin cậy, như đổi định danh đăng nhập, thay email khôi phục, thêm passkey, liên kết một Identity Provider mới, chuyển tenant, cấp role quản trị, khóa hoặc mở lại account.
+**Account modification** is the controlled process of changing attributes, links, authentication methods, or status of an account throughout its operational lifecycle. Changes can be minor, such as updating a display name, or have major impacts on trust boundaries, such as changing a login identifier, replacing a recovery email, adding a passkey, linking a new Identity Provider, transferring tenants, granting an administrative role, or locking and reopening an account.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, người học tìm hiểu cách xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục account. Vì vậy, account modification cần được xem là một phần của bảo mật xác thực: thay đổi thông tin có thể làm thay đổi cách hệ thống tìm ra chủ thể, xác minh họ, khôi phục quyền truy cập và quyết định họ được phép làm gì.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, learners study how identity authentication works from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. Accordingly, account modification must be treated as part of authentication security: modifying account data can alter how the system locates a subject, verifies them, recovers access, and decides what they are permitted to do.
 
-Điểm cốt lõi: **một phiên đăng nhập hợp lệ không tự động trao quyền thay đổi mọi thuộc tính của account**. Mỗi thay đổi cần đúng actor, đúng account đích, thẩm quyền phù hợp, bằng chứng xác minh tương xứng với rủi ro và một bản ghi audit có thể kiểm tra. Các thay đổi nhạy cảm phải được ràng buộc với đúng yêu cầu và được áp dụng nhất quán để tránh race condition, account takeover hoặc cấp quyền nhầm.
+Core principle: **a valid login session does not automatically grant permission to modify every account attribute**. Each modification requires the right actor, the right target account, appropriate authority, verification evidence commensurate with risk, and an inspectable audit record. Sensitive changes must be bound to the exact request and applied consistently to prevent race conditions, account takeover, or mistaken privilege grants.
 
-## 1. Account modification là gì?
+## 1. What is account modification?
 
-Account là đối tượng quản lý trong một hệ thống. Nó có thể gắn với một người dùng, tổ chức, workload hoặc một principal khác. Account thường chứa hoặc tham chiếu tới:
+An account is a managed object within a system. It may be bound to a user, organization, workload, or another principal. An account typically contains or references:
 
-- Định danh nội bộ ổn định.
-- Tên đăng nhập và các thuộc tính hiển thị.
-- Email, số điện thoại hoặc địa chỉ liên hệ.
-- Tenant, tổ chức, nhóm và quan hệ quản lý.
-- Trạng thái hoạt động, đình chỉ hoặc đóng.
-- Credential và authenticator đã đăng ký.
-- Recovery methods và các liên kết identity provider.
-- Role, permission, entitlement và policy áp dụng.
-- Session, token grant hoặc metadata liên quan.
+- A stable internal identifier.
+- Login name and display attributes.
+- Email, phone number, or contact addresses.
+- Tenant, organization, groups, and management relationships.
+- Active, suspended, or closed status.
+- Registered credentials and authenticators.
+- Recovery methods and identity provider links.
+- Roles, permissions, entitlements, and applicable policies.
+- Sessions, token grants, or related metadata.
 
-Account modification là một thao tác thay đổi một hoặc nhiều thuộc tính trên đối tượng đó. Hệ thống cần phân biệt thuộc tính nào chỉ phục vụ hiển thị, thuộc tính nào dùng để định danh, thuộc tính nào dùng để xác thực/khôi phục và thuộc tính nào ảnh hưởng authorization.
+Account modification is an operation that changes one or more attributes on that object. The system must distinguish which attributes are strictly for display, which identify the account, which support authentication/recovery, and which affect authorization.
 
-### 1.1. Những loại thay đổi thường gặp
+### 1.1. Common types of changes
 
-| Nhóm thay đổi | Ví dụ | Ảnh hưởng bảo mật |
+| Change category | Examples | Security impact |
 | --- | --- | --- |
-| **Profile** | Tên hiển thị, ngôn ngữ, múi giờ. | Thường thấp nếu không dùng làm căn cứ định danh hoặc cấp quyền. |
-| **Login identifier** | Username, email đăng nhập, số điện thoại đăng nhập. | Có thể thay đổi cách account được tìm thấy và tạo nguy cơ chiếm account. |
-| **Contact/recovery** | Email khôi phục, số điện thoại khôi phục. | Có thể tạo đường reset password hoặc bypass MFA. |
-| **Authenticator** | Thêm/xóa passkey, TOTP, security key, smart card. | Thay đổi cách chứng minh quyền kiểm soát account. |
-| **Federation/linking** | Liên kết hoặc gỡ IdP, thay issuer/subject mapping. | Thay đổi nguồn danh tính được tin cậy. |
-| **Access/role** | Thêm nhóm, role, quyền tenant hoặc quyền ứng dụng. | Thay đổi những hành động account được phép thực hiện. |
-| **Ownership/tenant** | Chuyển account sang tổ chức khác, đổi sponsor. | Có thể làm thay đổi phạm vi dữ liệu và authority. |
-| **Lifecycle status** | Suspend, reactivate, disable, close. | Quyết định account có thể xác thực và sử dụng tài nguyên hay không. |
+| **Profile** | Display name, language, timezone. | Usually low unless used for proofing or granting permissions. |
+| **Login identifier** | Username, login email, login phone number. | Can change how the account is resolved and introduce account takeover risk. |
+| **Contact/recovery** | Recovery email, recovery phone number. | Can create a password reset path or bypass MFA. |
+| **Authenticator** | Add/remove passkey, TOTP, security key, smart card. | Changes how control over the account is proven. |
+| **Federation/linking** | Link or unlink an IdP, change issuer/subject mapping. | Alters trusted identity sources. |
+| **Access/role** | Add group, role, tenant permissions, or application permissions. | Alters actions the account is allowed to perform. |
+| **Ownership/tenant** | Move account to another organization, change sponsor. | Can alter data scope and authority. |
+| **Lifecycle status** | Suspend, reactivate, disable, close. | Determines whether the account can authenticate and use resources. |
 
-Không nên xử lý mọi thay đổi qua một endpoint chung với cùng mức kiểm soát. Cập nhật tên hiển thị và thêm recovery method có hậu quả rất khác nhau.
+Do not handle every change through a single generic endpoint with identical controls. Updating a display name and adding a recovery method carry vastly different consequences.
 
-### 1.2. Account, identity và credential không phải một thứ
+### 1.2. Account, identity, and credential are not the same thing
 
-- **Identity** biểu diễn chủ thể được nhận diện trong một miền tin cậy.
-- **Account** là bản ghi hoặc đối tượng mà một hệ thống dùng để quản lý chủ thể và quyền truy cập.
-- **Credential/authenticator** là phương tiện chứng minh quyền kiểm soát trong quá trình xác thực.
-- **Login identifier** là dữ liệu giúp tìm account, chẳng hạn username hoặc email; nó không nhất thiết là định danh bền vững.
-- **Session** là trạng thái đăng nhập được thiết lập sau khi xác thực.
-- **Role/permission** xác định hành động được phép sau khi principal được nhận diện.
+- **Identity** represents the subject recognized within a trust domain.
+- **Account** is the record or object a system uses to manage a subject and access permissions.
+- **Credential/authenticator** is the means of proving control during authentication.
+- **Login identifier** is data used to look up an account, such as username or email; it is not necessarily an immutable identifier.
+- **Session** is the authenticated state established after authentication.
+- **Role/permission** defines permitted actions once the principal is recognized.
 
-Thay đổi email không nhất thiết tạo identity mới. Thêm passkey không tạo account mới. Liên kết một IdP không nên tự động hợp nhất hai account chỉ vì email giống nhau. Hệ thống phải có quy tắc rõ về định danh ổn định và liên kết account.
+Changing an email does not necessarily create a new identity. Adding a passkey does not create a new account. Linking an IdP must not automatically merge two accounts simply because their emails match. The system must enforce explicit rules for stable identifiers and account linking.
 
-## 2. Ai có quyền sửa account?
+## 2. Who has permission to modify an account?
 
-Account có thể được sửa bởi chính người dùng, quản trị viên, helpdesk, hệ thống nguồn hoặc quy trình tự động. Quyền sửa phải được giới hạn theo actor, target, thuộc tính và tenant.
+An account may be modified by the user themselves, an administrator, helpdesk staff, a source system, or automated workflows. Modification rights must be constrained by actor, target, attribute, and tenant.
 
 ### 2.1. Self-service modification
 
-Người dùng có thể tự cập nhật một số thông tin như tên hiển thị, ngôn ngữ hoặc tùy chọn giao diện. Với thông tin ảnh hưởng đăng nhập, recovery, credential hoặc quyền, hệ thống cần thêm bước xác minh.
+Users can update certain details themselves, such as display name, language, or UI preferences. For details affecting sign-in, recovery, credentials, or permissions, the system needs additional verification.
 
-Ví dụ:
-- Đổi tên hiển thị: thường chỉ cần session hợp lệ và kiểm tra dữ liệu.
-- Đổi email đăng nhập: cần xác minh địa chỉ mới và có thể yêu cầu re-authentication.
-- Thay email recovery: cần xác minh mạnh hơn và thông báo tới kênh cũ.
-- Thêm passkey: cần chứng minh quyền kiểm soát account hiện tại và xác minh WebAuthn ceremony.
-- Xóa authenticator cuối cùng: cần kiểm tra recovery và tránh khóa account.
-- Tự thêm role administrator: không được phép chỉ vì người dùng đang đăng nhập.
+For example:
+- Changing display name: usually requires only a valid session and input validation.
+- Changing login email: requires verifying the new address and may require re-authentication.
+- Replacing recovery email: requires stronger verification and notification to the old channel.
+- Adding a passkey: requires proving control over the current account and verifying the WebAuthn ceremony.
+- Removing the last authenticator: requires checking recovery options and preventing unintended account lockout.
+- Self-assigning an administrator role: never allowed merely because the user is signed in.
 
 ### 2.2. Administrator modification
 
-Quản trị viên có thể sửa account trong phạm vi tenant hoặc ứng dụng được giao. Quyền admin không đồng nghĩa quyền sửa mọi account ở mọi tenant.
+Administrators can modify accounts within their assigned tenant or application scope. Admin privilege does not mean permission to modify every account across all tenants.
 
-Server cần kiểm tra:
-- Actor đã xác thực bằng phương thức phù hợp.
-- Role và scope hiện tại của actor.
-- Actor có quyền trên target account và tenant.
-- Thay đổi có nằm trong quyền được ủy quyền không.
-- Có cần phê duyệt độc lập hoặc dual control không.
-- Actor có đang sửa account của chính mình hoặc cấp quyền cho chính mình trái policy không.
+The server must verify:
+- The actor authenticated using an appropriate method.
+- The actor's current role and scope.
+- The actor has authority over the target account and tenant.
+- The modification falls within delegated permissions.
+- Whether independent approval or dual control is required.
+- Whether the actor is modifying their own account or granting themselves permissions against policy.
 
-Không tin account ID, tenant ID, role hoặc email approver do client tự khai. Server phải resolve target và authority từ dữ liệu đáng tin cậy.
+Never trust an account ID, tenant ID, role, or approver email self-reported by the client. The server must resolve target and authority from trustworthy data.
 
-### 2.3. Helpdesk và delegated administration
+### 2.3. Helpdesk and delegated administration
 
-Helpdesk có thể hỗ trợ sửa thông tin hoặc recovery, nhưng cần phân tách quyền hỗ trợ khỏi quyền tự do thay đổi danh tính. Nhân viên hỗ trợ không nên được yêu cầu bỏ qua proofing chỉ vì người gọi biết một số thông tin hồ sơ.
+Helpdesk staff may assist with updating details or recovery, but support privileges must be separated from unrestricted authority to alter identity. Support staff should not be asked to bypass proofing simply because a caller knows a few profile details.
 
-Với thao tác rủi ro cao, cần:
-- Ticket hoặc lý do nghiệp vụ có thể kiểm toán.
-- Xác minh requester qua kênh đã đăng ký trước.
-- Phê duyệt độc lập nếu policy yêu cầu.
-- Giới hạn loại thay đổi helpdesk được phép thực hiện.
-- Thông báo tới account owner qua kênh độc lập.
-- Ghi lại actor, approver, request ID và kết quả.
+For high-risk operations, require:
+- An auditable ticket or business justification.
+- Verifying the requester through a pre-registered channel.
+- Independent approval if policy requires it.
+- Restricting which changes helpdesk is permitted to perform.
+- Notification to the account owner via an independent channel.
+- Logging actor, approver, request ID, and outcome.
 
 ### 2.4. System-to-system modification
 
-Một hệ thống HR, directory hoặc tenant management có thể là nguồn có thẩm quyền cho thuộc tính nhất định. Cần xác định field nào do hệ thống nguồn quản lý và field nào do người dùng tự quản lý.
+An HR system, directory, or tenant management system may be the authoritative source for specific attributes. Clearly define which fields are managed by source systems and which are user-managed.
 
-Ví dụ, trạng thái nhân viên và mã nhân sự có thể được đồng bộ từ HR; tên hiển thị có thể được người dùng tùy chỉnh theo policy. Không để một client bất kỳ ghi đè thuộc tính được bảo vệ bởi nguồn có thẩm quyền.
+For instance, employee status and personnel ID may sync from HR, while display name may be customized by the user per policy. Do not allow an arbitrary client to overwrite fields protected by an authoritative source.
 
-## 3. Phân loại rủi ro trước khi thay đổi
+## 3. Risk classification before modification
 
-Rủi ro của một thay đổi phụ thuộc vào hậu quả nếu attacker thực hiện được, khả năng phát hiện, khả năng khôi phục và phạm vi ảnh hưởng.
+The risk of a modification depends on the impact if performed by an attacker, detectability, recoverability, and blast radius.
 
-| Mức tham khảo | Ví dụ | Kiểm soát phù hợp |
+| Reference level | Examples | Appropriate controls |
 | --- | --- | --- |
-| **Thấp** | Ngôn ngữ, múi giờ, tên hiển thị không dùng cho proofing. | Session hợp lệ, validation và audit cơ bản. |
-| **Trung bình** | Đổi username, email liên hệ không dùng recovery, cập nhật thông tin tổ chức. | Re-authentication phù hợp, xác minh dữ liệu mới, notification. |
-| **Cao** | Đổi login identifier, recovery method, thêm/xóa authenticator, liên kết IdP. | Step-up bằng phương thức đã đăng ký trước, xác minh kênh mới, delay/notification hoặc approval theo policy. |
-| **Rất cao** | Cấp quyền admin, đổi tenant owner, thay trust anchor, reset MFA cho admin, disable security control. | Phishing-resistant authentication, dual control, review độc lập, audit và kiểm tra lại trước activation. |
+| **Low** | Language, timezone, display name not used for proofing. | Valid session, validation, and basic audit. |
+| **Medium** | Username change, non-recovery contact email, org metadata updates. | Appropriate re-authentication, verification of new value, notification. |
+| **High** | Login identifier, recovery method, add/remove authenticator, IdP linking. | Step-up with a previously registered method, new-channel verification, delay/notification or approval per policy. |
+| **Critical** | Granting admin privileges, changing tenant owner, changing trust anchor, resetting admin MFA, disabling security controls. | Phishing-resistant authentication, dual control, independent review, audit, and re-verification before activation. |
 
-Đây là ma trận ví dụ, không phải chuẩn chung. Tổ chức phải xác định mức theo tài sản, threat model và yêu cầu assurance.
+This is an example matrix, not a universal standard. Organizations must determine levels based on assets, threat models, and assurance requirements.
 
-### 3.1. Đánh giá cả actor, session và target
+### 3.1. Evaluate actor, session, and target together
 
-Một thay đổi profile do người dùng tự thực hiện trên session mới xác thực bằng passkey có thể có rủi ro thấp. Cùng thay đổi đó nếu được helpdesk thực hiện cho account quản trị từ ticket bất thường có thể cần kiểm soát cao hơn.
+A profile change performed by the user themselves over a session freshly authenticated with a passkey may be low risk. That same change performed by helpdesk on an administrative account from an anomalous ticket may require stricter controls.
 
-Các yếu tố cần xem xét:
-- Actor là owner, admin, helpdesk hay service identity.
-- Account đích có quyền gì và thuộc tenant nào.
-- Session được tạo khi nào, bằng phương thức nào, có user verification không.
-- Context thiết bị/mạng có đáng tin và còn mới không.
-- Thay đổi có thể tạo thêm đường đăng nhập hoặc recovery không.
-- Có thể đảo ngược và phát hiện thay đổi trái phép dễ đến đâu.
-- Thay đổi ảnh hưởng một account hay nhiều người dùng.
+Factors to consider:
+- Whether the actor is owner, admin, helpdesk, or a service identity.
+- What privileges the target account holds and which tenant it belongs to.
+- When the session was created, by which method, and whether user verification occurred.
+- Whether the device/network context is trustworthy and recent.
+- Whether the change introduces an additional login or recovery path.
+- How easily unauthorized changes can be reversed and detected.
+- Whether the change affects one account or many users.
 
-## 4. Xác minh trước khi thay đổi
+## 4. Verification prior to modification
 
-Một session đang hoạt động chỉ chứng minh hệ thống đang chấp nhận session credential. Với thao tác nhạy cảm, cần xác minh rằng actor vẫn kiểm soát account và có đủ assurance.
+An active session only proves the system currently accepts the session credential. For sensitive operations, the system must verify that the actor still controls the account and meets sufficient assurance.
 
-### 4.1. Re-authentication và step-up
+### 4.1. Re-authentication and step-up
 
-Re-authentication yêu cầu xác thực lại. Step-up yêu cầu phương thức hoặc mức bảo đảm phù hợp hơn. Policy nên xác định:
-- Authenticator nào được chấp nhận.
-- Có yêu cầu chống phishing không.
-- Có yêu cầu user verification không.
-- Authentication phải mới trong bao lâu.
-- Có cần dùng authenticator đã đăng ký trước thay vì credential vừa thêm không.
-- Kết quả step-up gắn với action cụ thể nào và hết hạn khi nào.
+Re-authentication requires authenticating again. Step-up requires a stronger method or higher assurance level. Policy should define:
+- Which authenticators are accepted.
+- Whether phishing resistance is required.
+- Whether user verification is required.
+- How recent authentication must be.
+- Whether a previously registered authenticator must be used instead of a newly added credential.
+- Which specific action the step-up proof binds to and when it expires.
 
-Ví dụ, khi đổi recovery email, chỉ gửi OTP tới email mới chưa chứng minh người thực hiện là chủ account. Kẻ tấn công có thể đã kiểm soát session và tự nhập địa chỉ của mình. Có thể yêu cầu passkey đã tồn tại trước khi thay đổi, xác minh email mới, rồi thông báo tới kênh cũ.
+For example, when changing a recovery email, sending an OTP only to the new email does not prove the actor is the account owner. An attacker may have hijacked the session and entered their own address. Policy can require an existing passkey before changing, verifying the new email, and notifying the old channel.
 
-### 4.2. Proof of control cho giá trị mới
+### 4.2. Proof of control for the new value
 
-Một thay đổi chỉ nên được kích hoạt sau khi hệ thống chứng minh actor hoặc account thực sự kiểm soát giá trị mới theo mục đích sử dụng.
+A modification should be activated only after the system proves the actor or account genuinely controls the new value for its intended purpose.
 
-| Giá trị được thay đổi | Bằng chứng phù hợp |
+| Changed value | Appropriate proof |
 | --- | --- |
-| Email liên hệ mới | Link/challenge xác minh gửi tới địa chỉ mới. |
-| Số điện thoại mới | OTP hoặc phương thức xác minh số theo policy; không dùng nó làm proofing pháp lý. |
-| Passkey mới | WebAuthn registration ceremony hợp lệ, challenge mới, origin/RP ID đúng. |
-| TOTP mới | Xác minh một mã được tạo từ seed vừa provision; seed không được log. |
-| Client certificate | Kiểm tra CSR/proof of possession, identity, CA policy và key usage. |
-| IdP mới | Xác minh issuer, metadata, signing keys, tenant và authority của admin. |
-| Tenant ownership | Bằng chứng thẩm quyền tổ chức và quy trình chuyển giao đã được phê duyệt. |
+| New contact email | Verification link/challenge sent to the new address. |
+| New phone number | OTP or number verification per policy; never treat as legal proofing. |
+| New passkey | Valid WebAuthn registration ceremony, fresh challenge, right origin/RP ID. |
+| New TOTP | Verify a code generated from the newly provisioned seed; never log the seed. |
+| Client certificate | Verify CSR/proof of possession, identity, CA policy, and key usage. |
+| New IdP | Verify issuer, metadata, signing keys, tenant, and admin authority. |
+| Tenant ownership | Proof of organizational authority and an approved transfer process. |
 
-Bằng chứng kiểm soát giá trị mới không thay thế xác minh quyền trên account hiện tại. Cần cả hai khi thay đổi ảnh hưởng danh tính hoặc recovery.
+Proof of control over the new value does not replace verifying authority on the existing account. Both are needed when changes affect identity or recovery.
 
-### 4.3. Không dùng kênh mới để tự xác minh chính nó
+### 4.3. Do not let the new channel self-verify
 
-Nếu người dùng yêu cầu thay email recovery từ địa chỉ A sang B, gửi mã xác minh tới B chỉ chứng minh họ truy cập được B. Nó không chứng minh họ có quyền thay đổi account A. Cần xác thực bằng một phương thức đã được tin cậy trước đó hoặc recovery proofing độc lập.
+If a user requests changing recovery email from address A to B, sending a verification code to B only proves access to B. It does not prove authorization to modify account A. Require authentication via a previously trusted method or independent recovery proofing.
 
-## 5. Thay đổi login identifier và contact information
+## 5. Modifying login identifiers and contact information
 
-Email, username và số điện thoại thường được dùng làm login identifier hoặc thông tin liên hệ. Chúng có thể thay đổi, tái cấp hoặc bị chiếm; không nên dùng chúng làm khóa identity bất biến.
+Email, username, and phone number are often used as login identifiers or contact details. They can change, be reassigned, or be compromised; they should not serve as immutable identity keys.
 
-### 5.1. Phân biệt email đăng nhập và email khôi phục
+### 5.1. Distinguish login email from recovery email
 
-Một account có thể có:
-- Email dùng để đăng nhập.
-- Email nhận thông báo.
-- Email recovery.
-- Email công việc được đồng bộ từ directory.
+An account may have:
+- Login email.
+- Notification email.
+- Recovery email.
+- Corporate email synced from a directory.
 
-Các trường này có mục đích khác nhau. Nếu dùng chung một địa chỉ, phải hiểu rằng thay đổi nó có thể ảnh hưởng nhiều luồng. Không cho phép một email mới tự động trở thành recovery channel trước khi được xác minh và policy chấp thuận.
+These fields serve different purposes. If a single address is shared, recognize that modifying it affects multiple flows. Never allow a new email to automatically become a recovery channel before it is verified and approved by policy.
 
-### 5.2. Quy trình đổi email an toàn
+### 5.2. Secure email change flow
 
-Một quy trình tham khảo:
+A reference workflow:
 
-1. Người dùng yêu cầu thay email và xác định mục đích.
-2. Server kiểm tra session, account status và quyền sửa field.
-3. Yêu cầu re-authentication/step-up phù hợp.
-4. Tạo pending change có challenge ngẫu nhiên, TTL ngắn và gắn với account/request.
-5. Gửi link xác minh tới email mới.
-6. Thông báo tới email cũ hoặc kênh độc lập đã xác minh.
-7. Khi challenge hợp lệ, kiểm tra lại request, trạng thái account và policy.
-8. Áp dụng thay đổi nguyên tử; xử lý uniqueness và collision.
-9. Hủy challenge, ghi audit và thông báo kết quả.
+1. User requests an email change and specifies the purpose.
+2. Server validates session, account status, and permission to modify the field.
+3. Require appropriate re-authentication/step-up.
+4. Create a pending change with a random challenge, short TTL, bound to the account and request.
+5. Send a verification link to the new email.
+6. Notify the old email or an independent verified channel.
+7. When the challenge succeeds, re-validate request, account status, and policy.
+8. Apply the change atomically; handle uniqueness and collisions.
+9. Invalidate the challenge, record an audit event, and notify the result.
 
-Không đổi email ngay khi người dùng nhập địa chỉ mới. Trạng thái pending giúp tránh account bị gắn với một địa chỉ chưa được chứng minh.
+Do not overwrite the email immediately when the user types a new address. Keeping it pending prevents binding the account to an unproven address.
 
-### 5.3. Username và collision
+### 5.3. Username and collisions
 
-Username có thể cần unique trong tenant hoặc toàn hệ thống. Khi đổi:
-- Chuẩn hóa theo quy tắc nhất quán trước khi kiểm uniqueness.
-- Tránh phân biệt Unicode/hoa thường theo cách gây nhầm lẫn.
-- Không tiết lộ quá nhiều thông tin về account khác qua lỗi “username đã tồn tại”.
-- Giữ internal account ID ổn định; không dùng username làm khóa chính.
-- Có policy về alias cũ, thời gian giữ chỗ và khả năng tái sử dụng.
-- Ghi audit nhưng tránh đưa dữ liệu nhạy cảm vào log.
+Usernames may need to be unique within a tenant or globally. When changing:
+- Normalize consistently before uniqueness checks.
+- Avoid case/Unicode handling that introduces confusable collisions.
+- Do not leak excessive information about other accounts via "username already exists" errors.
+- Keep the internal account ID stable; never use username as primary key.
+- Define policy for old aliases, hold periods, and reuse eligibility.
+- Record audits while avoiding sensitive raw data in logs.
 
-Nếu username cũ được tái cấp cho người khác quá sớm, thông báo, liên kết hoặc quy trình recovery cũ có thể bị nhầm sang account mới.
+If an old username is reassigned to someone else too quickly, old notifications, links, or recovery flows could mistakenly resolve to the new account.
 
-## 6. Thay đổi authenticator và recovery method
+## 6. Modifying authenticators and recovery methods
 
-Thêm hoặc xóa authenticator là thay đổi trực tiếp cách hệ thống xác thực chủ thể. Đây là mục tiêu hấp dẫn trong account takeover: attacker đã có session yếu có thể thêm credential của họ rồi loại bỏ credential của chủ account.
+Adding or removing an authenticator directly changes how the system authenticates the subject. This is an attractive target during account takeover: an attacker holding a weak session can add their own credential and remove the owner's credentials.
 
-### 6.1. Thêm passkey hoặc security key
+### 6.1. Adding a passkey or security key
 
-Một quy trình an toàn cần:
-- Xác thực actor và account đích.
-- Tạo WebAuthn challenge ngẫu nhiên, dùng một lần và có TTL.
-- Ràng buộc challenge với user, RP ID, origin, session và transaction.
-- Xác minh client data, challenge, origin, RP ID hash, credential public key và user verification theo policy.
-- Lưu credential ID/public key và metadata cần thiết.
-- Chỉ kích hoạt sau các approval bắt buộc.
-- Thông báo cho account owner qua kênh độc lập.
+A secure workflow requires:
+- Authenticating the actor and target account.
+- Generating a random, single-use WebAuthn challenge with a TTL.
+- Binding the challenge to user, RP ID, origin, session, and transaction.
+- Verifying client data, challenge, origin, RP ID hash, credential public key, and user verification per policy.
+- Storing credential ID/public key and required metadata.
+- Activating only after required approvals.
+- Notifying the account owner via an independent channel.
 
-Không lưu private key của passkey trên server. Attestation chỉ nên được yêu cầu khi threat model cần và phải cân nhắc privacy/interoperability.
+Never store a passkey's private key on the server. Attestation should be required only when the threat model demands it, weighing privacy and interoperability.
 
-### 6.2. Thêm hoặc xóa TOTP
+### 6.2. Adding or removing TOTP
 
-TOTP enrollment cần provision seed qua kênh an toàn và xác minh một mã hợp lệ trước khi kích hoạt. Seed là bí mật và không được gửi trong ticket, email hoặc audit log.
+TOTP enrollment must provision the seed over a secure channel and verify a valid code before activation. The seed is a secret and must never be sent in tickets, emails, or audit logs.
 
-Khi xóa TOTP:
-- Xác minh actor bằng phương thức còn tin cậy.
-- Đảm bảo account không bị mất mọi phương thức đăng nhập/recovery ngoài ý muốn.
-- Nếu đây là authenticator cuối cùng, yêu cầu recovery/alternate enrollment trước hoặc quy trình hỗ trợ có proofing.
-- Thu hồi session hoặc yêu cầu re-authentication nếu policy đánh giá cần.
+When removing TOTP:
+- Verify the actor with a still-trusted method.
+- Ensure the account is not unintentionally stripped of all login/recovery methods.
+- If it is the last authenticator, require recovery/alternate enrollment first or a proofed support process.
+- Revoke sessions or require re-authentication if policy deems it necessary.
 
-### 6.3. Thay recovery method
+### 6.3. Modifying recovery methods
 
-Recovery email, phone, recovery code hoặc helpdesk path có thể giúp lấy lại account khi mất authenticator. Chúng cũng là đường bypass nếu được thay đổi dễ dàng.
+Recovery email, phone, recovery codes, or helpdesk paths restore account access when an authenticator is lost. They are also bypass routes if modified too easily.
 
-Cần:
-- Step-up bằng authenticator đã đăng ký trước nếu có.
-- Xác minh kênh mới độc lập.
-- Delay có kiểm soát đối với account rủi ro cao.
-- Notification tới kênh cũ.
-- Thu hồi recovery code cũ khi cấp bộ mới.
-- Không để helpdesk tự thêm recovery channel chỉ dựa vào dữ liệu hồ sơ công khai.
-- Audit và cung cấp cách báo cáo thay đổi không được yêu cầu.
+Require:
+- Step-up with a previously registered authenticator if available.
+- Independent verification of the new channel.
+- Controlled delay for high-risk accounts.
+- Notification to the old channel.
+- Revocation of old recovery codes when issuing a new set.
+- Prohibiting helpdesk from adding recovery channels based solely on public profile information.
+- Auditing and providing a way to report unauthorized changes.
 
-## 7. Thay đổi identity linking và federation
+## 7. Modifying identity linking and federation
 
-Account có thể liên kết với một hoặc nhiều IdP. Thêm hoặc gỡ liên kết thay đổi cách external identity được ánh xạ vào account nội bộ.
+An account may be linked to one or more IdPs. Adding or removing links changes how external identities map to internal accounts.
 
-### 7.1. Không tự link chỉ bằng email
+### 7.1. Never auto-link by email alone
 
-Email có thể không duy nhất, có thể thay đổi, có thể được tái cấp hoặc được một IdP xác minh theo policy khác. Nếu tự động link hai danh tính chỉ vì email trùng nhau, attacker có thể chiếm account hiện có.
+Emails may be non-unique, mutable, reassigned, or verified by an IdP under a different policy. Auto-linking two identities solely on matching emails allows an attacker to take over an existing account.
 
-Nên dùng định danh issuer và subject đã xác minh, ví dụ cặp (issuer, subject), cùng quy trình chứng minh quyền kiểm soát account đích. Account linking cần ghi rõ:
-- Issuer/IdP được tin cậy.
-- Subject hoặc external identifier ổn định.
-- Account nội bộ đích.
-- Tenant và client context.
-- Thời điểm, actor, phương thức proofing và approval.
-- Cách unlink và xử lý session/token liên quan.
+Use verified issuer and subject identifiers—for example, `(issuer, subject)`—combined with proof of control over the target account. Account linking must explicitly record:
+- Trusted issuer/IdP.
+- Stable subject or external identifier.
+- Target internal account.
+- Tenant and client context.
+- Timestamp, actor, proofing method, and approval.
+- Unlinking rules and handling of associated sessions/tokens.
 
-### 7.2. Thay issuer hoặc metadata
+### 7.2. Changing issuer or metadata
 
-Đổi issuer, JWKS URI, signing key, SAML entity ID hoặc endpoint có thể làm thay đổi trust boundary. Đây không phải cập nhật profile thông thường. Cần admin authority, kiểm tra metadata provenance, issuer exact match, signing keys, endpoint allowlist, tenant binding và review độc lập theo policy.
+Changing issuer, JWKS URI, signing keys, SAML entity ID, or endpoints shifts the trust boundary. This is not an ordinary profile update. It requires admin authority, metadata provenance checks, exact issuer matching, signing key verification, endpoint allowlists, tenant binding, and independent review per policy.
 
-### 7.3. Unlink có thể làm account mất đường đăng nhập
+### 7.3. Unlinking can strand an account
 
-Trước khi gỡ IdP hoặc credential federation:
-- Xác định các phương thức đăng nhập còn lại.
-- Xác minh owner có thể tiếp tục truy cập.
-- Thu hồi session/grant liên quan theo policy.
-- Xóa mapping đúng account và tenant.
-- Không xóa account nội bộ nếu chỉ yêu cầu unlink external identity.
-- Thông báo kết quả và ghi audit.
+Before removing an IdP or federated credential:
+- Identify remaining sign-in methods.
+- Verify the owner can still access the account.
+- Revoke related sessions/grants per policy.
+- Remove the mapping for the exact account and tenant.
+- Do not delete the internal account when only unlinking an external identity is requested.
+- Notify the outcome and record an audit event.
 
-## 8. Thay đổi role, group và tenant membership
+## 8. Modifying roles, groups, and tenant memberships
 
-Role và membership không chỉ là thuộc tính hồ sơ. Chúng trực tiếp quyết định authorization.
+Roles and memberships are not merely profile attributes. They directly govern authorization.
 
-### 8.1. Authentication không cấp quyền
+### 8.1. Authentication does not grant authorization
 
-Người dùng xác thực thành công chỉ chứng minh họ kiểm soát credential hợp lệ theo policy. Điều đó không có nghĩa họ được thêm vào nhóm quản trị hoặc đọc dữ liệu của tenant khác.
+A user authenticating successfully only proves they control a valid credential per policy. That does not mean they can be added to an admin group or read another tenant's data.
 
-Mỗi thay đổi role cần kiểm tra:
-- Ai có authority cấp role đó.
-- Role có tồn tại trong tenant/resource đích không.
-- Người được cấp có đủ điều kiện nghiệp vụ không.
-- Có cần ticket, manager approval hoặc dual control không.
-- Thời hạn và phạm vi của quyền.
-- Quyền có xung đột với separation of duties không.
+Every role change must verify:
+- Who has authority to grant that role.
+- Whether the role exists in the target tenant/resource.
+- Whether the grantee meets business eligibility.
+- Whether a ticket, manager approval, or dual control is required.
+- Duration and scope of the permission.
+- Whether the permission conflicts with separation of duties.
 
-### 8.2. Least privilege và time-bound access
+### 8.2. Least privilege and time-bound access
 
-Ưu tiên cấp đúng quyền tối thiểu cần thiết. Với quyền đặc quyền tạm thời, có thể dùng time-bound elevation: quyền tự hết hạn, cần phê duyệt lại khi gia hạn và có audit cho từng lần sử dụng.
+Prefer granting only the minimum required permissions. For temporary elevated access, use time-bound elevation: permissions expire automatically, require re-approval to extend, and audit every use.
 
-Không gộp role toàn cục vào token nếu quyền cần được kiểm tra theo tenant hoặc resource. Resource server phải kiểm tra object-level authorization và trạng thái membership mới nhất theo yêu cầu nhất quán.
+Do not embed global roles into tokens if permissions must be checked per tenant or resource. Resource servers must check object-level authorization and current membership status as consistency requires.
 
-### 8.3. Chuyển tenant
+### 8.3. Moving tenants
 
-Chuyển account giữa tenant có thể ảnh hưởng dữ liệu, policy, IdP, role và ownership. Cần quy trình chuyển giao được phê duyệt từ bên liên quan, xác định dữ liệu được giữ/chuyển, gỡ membership cũ, cấp membership mới và kiểm tra token/session cũ. Không chỉ cập nhật một trường tenant ID trong account record.
+Moving an account across tenants can impact data, policies, IdPs, roles, and ownership. It requires an approved transfer workflow from stakeholders, determining which data stays or moves, removing old memberships, granting new memberships, and reviewing old tokens/sessions. Never simply update a single `tenant_id` column in an account record.
 
-## 9. Thay đổi trạng thái account
+## 9. Changing account status
 
-Account lifecycle thường có các trạng thái như pending, active, suspended, disabled, locked hoặc closed. Tên và semantics phụ thuộc sản phẩm; điều quan trọng là mọi trạng thái phải có quy tắc xác thực và authorization rõ.
+Account lifecycles typically include states like pending, active, suspended, disabled, locked, or closed. Names and semantics depend on the product; what matters is that every state has clear authentication and authorization rules.
 
-| Trạng thái | Ý nghĩa tham khảo | Hành vi bảo mật |
+| Status | Reference meaning | Security behavior |
 | --- | --- | --- |
-| **Pending** | Account đang chờ proofing, xác minh hoặc phê duyệt. | Không cấp quyền vượt quá onboarding cần thiết. |
-| **Active** | Account đủ điều kiện sử dụng theo policy. | Cho phép authentication; authorization vẫn kiểm tra riêng. |
-| **Suspended** | Tạm ngừng do review, rủi ro hoặc yêu cầu quản trị. | Từ chối đăng nhập mới và xử lý session hiện có theo policy. |
-| **Disabled** | Account bị vô hiệu hóa bởi nguồn có thẩm quyền hoặc admin. | Không chấp nhận credential/session mới; revoke session/token theo yêu cầu. |
-| **Locked** | Tạm khóa do chính sách bảo vệ đăng nhập. | Có quy trình unlock an toàn; tránh để attacker gây lockout DoS. |
-| **Closed/Deleted** | Quan hệ account kết thúc hoặc account được đóng. | Xử lý retention, token, credential, dữ liệu và khả năng khôi phục theo policy. |
+| **Pending** | Account awaiting proofing, verification, or approval. | Grant no permissions beyond necessary onboarding. |
+| **Active** | Account eligible for use per policy. | Allow authentication; authorization still checked separately. |
+| **Suspended** | Temporarily paused due to review, risk, or admin request. | Reject new logins and handle existing sessions per policy. |
+| **Disabled** | Account disabled by authoritative source or admin. | Reject new credentials/sessions; revoke sessions/tokens per policy. |
+| **Locked** | Temporarily locked by login protection policy. | Safe unlock process; prevent attackers from causing lockout DoS. |
+| **Closed/Deleted** | Account relationship ended or closed. | Handle retention, tokens, credentials, data, and recoverability per policy. |
 
-Không dùng một trạng thái duy nhất cho mọi lý do. Ví dụ locked do brute force có thể tự hết hạn; suspended do điều tra bảo mật cần quyết định của người có thẩm quyền; disabled từ HR có thể cần hiệu lực ngay.
+Do not collapse all reasons into one status. For instance, a brute-force lockout may auto-expire; a security investigation suspension requires an authorized human decision; an HR disablement may need immediate effect.
 
-### 9.1. Disable account cần xử lý các phiên hiện có
+### 9.1. Disabling an account must address existing sessions
 
-Chặn login mới không đủ nếu session hoặc access token cũ vẫn hoạt động. Tùy kiến trúc:
+Blocking new logins is insufficient if existing sessions or access tokens remain active. Depending on architecture:
 - Revoke server-side sessions.
-- Thu hồi refresh token/grant.
-- Đánh dấu account/session version để resource server kiểm tra.
-- Giới hạn thời gian access token còn hiệu lực.
-- Vô hiệu API key/certificate hoặc credential thuộc account nếu policy yêu cầu.
-- Dừng workload/job được gắn với account.
-- Ghi audit và thông báo đúng đối tượng.
+- Revoke refresh tokens/grants.
+- Bump account/session version for resource servers to check.
+- Limit remaining access token lifetimes.
+- Invalidate API keys, certificates, or credentials belonging to the account per policy.
+- Stop workloads/jobs bound to the account.
+- Log an audit event and notify the right parties.
 
-Với JWT được xác minh offline, token có thể còn hiệu lực đến exp nếu resource server không có cơ chế kiểm tra trạng thái. Hệ thống cần thiết kế thời hạn ngắn hoặc trạng thái online cho các quyền cần thu hồi nhanh.
+With offline-verified JWTs, tokens can remain valid until `exp` unless resource servers check online state. Systems requiring rapid revocation must design for short lifetimes or online checks.
 
-### 9.2. Reactivation cần kiểm tra lại
+### 9.2. Reactivation requires re-verification
 
-Mở lại account không nên chỉ đảo trạng thái disabled thành active. Cần xác minh:
-- Lý do đình chỉ đã được giải quyết.
-- Actor có quyền re-enable.
-- Credential có còn tin cậy hay phải reset/re-enroll.
-- Session/token cũ có bị revoke và không được khôi phục.
-- Role, tenant membership và recovery method còn đúng.
-- Có cần thông báo hoặc review bảo mật sau khi mở lại.
+Reopening an account should not just flip `disabled` back to `active`. Verify:
+- The reason for suspension/disablement has been resolved.
+- The actor has authority to re-enable.
+- Whether credentials remain trustworthy or must be reset/re-enrolled.
+- That old sessions/tokens stay revoked and are not restored.
+- That roles, tenant memberships, and recovery methods remain accurate.
+- Whether notification or security review is needed after reopening.
 
-Không tự động kích hoạt lại credential đã bị revoke chỉ vì account được mở.
+Never automatically re-enable revoked credentials simply because the account was reopened.
 
-## 10. Workflow thay đổi có trạng thái và snapshot
+## 10. Stateful modification workflows and snapshots
 
-Một yêu cầu thay đổi nên có trạng thái riêng để không áp dụng dữ liệu mới trước khi xác minh hoàn tất.
+A modification request should maintain its own state so new values do not apply before verification completes.
 
-Luồng tham khảo:
+Reference flow:
 
-    Người yêu cầu
+    Requester
         |
         v
-    Tạo change request
+    Create change request
         |
         v
-    Resolve actor, target account và tenant
+    Resolve actor, target account, and tenant
         |
         v
-    Kiểm tra authority và risk
+    Check authority and risk
         |
         v
     Re-authentication / proof of control
         |
         v
-    Pending verification hoặc approval
+    Pending verification or approval
         |
         v
-    Kiểm tra lại snapshot và policy
+    Re-verify snapshot and policy
         |
         v
     Apply change atomically
         |
         v
-    Revoke/refresh session nếu cần
+    Revoke/refresh sessions if needed
         |
         v
     Notification + audit
 
-### 10.1. Trạng thái change request
+### 10.1. Change request states
 
-| Trạng thái | Ý nghĩa | Chuyển tiếp hợp lệ |
+| Status | Meaning | Valid transitions |
 | --- | --- | --- |
-| draft | Đang chuẩn bị thay đổi. | submitted hoặc cancelled. |
-| submitted | Đã gửi yêu cầu. | verifying, pending_approval hoặc rejected. |
-| verifying | Đang xác minh actor/giá trị mới. | pending_approval, approved hoặc rejected. |
-| pending_approval | Đang chờ approver có thẩm quyền. | approved, rejected hoặc expired. |
-| approved | Đã được duyệt cho snapshot cụ thể. | applied hoặc expired. |
-| applied | Thay đổi đã được commit. | Có thể tạo request mới để thay đổi tiếp. |
-| rejected | Bị từ chối. | Request mới nếu có căn cứ. |
-| expired | Challenge hoặc approval hết hạn. | Tạo transaction mới. |
-| cancelled | Người yêu cầu hủy trước khi áp dụng. | Request mới nếu cần. |
+| draft | Preparing the modification. | submitted or cancelled. |
+| submitted | Request submitted. | verifying, pending_approval, or rejected. |
+| verifying | Verifying actor/new value. | pending_approval, approved, or rejected. |
+| pending_approval | Waiting for authorized approver. | approved, rejected, or expired. |
+| approved | Approved for a specific snapshot. | applied or expired. |
+| applied | Change committed. | New request can be created for further changes. |
+| rejected | Rejected. | New request if justified. |
+| expired | Challenge or approval expired. | Create a new transaction. |
+| cancelled | Requester canceled prior to application. | New request if needed. |
 
-Không cho client tự gửi status cuối. Server phải kiểm tra điều kiện và thực hiện state transition nguyên tử.
+Never let the client submit the final status. The server must check conditions and execute an atomic state transition.
 
-### 10.2. Snapshot và fingerprint
+### 10.2. Snapshots and fingerprints
 
-Approval cần gắn với nội dung đã xem xét, gồm:
-- Account ID ổn định và tenant.
-- Actor/requester và target.
-- Field thay đổi cùng giá trị cũ/mới hoặc reference an toàn.
-- Loại hành động và mục đích.
-- Credential ID/public key fingerprint hoặc issuer/subject nếu liên quan.
-- Scope/role/resource nếu có.
-- Policy version, risk result và thời hạn.
-- Approver, thời điểm và quyết định.
+Approval must bind to the exact reviewed content, including:
+- Stable account ID and tenant.
+- Actor/requester and target.
+- Changed fields with old/new values or safe references.
+- Action type and purpose.
+- Credential ID/public key fingerprint or issuer/subject if relevant.
+- Scope/role/resource if applicable.
+- Policy version, risk outcome, and expiration.
+- Approver, timestamp, and decision.
 
-Nếu target, tenant, field hoặc credential thay đổi sau khi duyệt, approval cũ không còn áp dụng. Có thể tạo hash/fingerprint trên canonical snapshot và kiểm tra lại trước commit. Không đưa secret hoặc dữ liệu cá nhân thô vào fingerprint log.
+If target, tenant, fields, or credentials change after approval, the old approval no longer applies. A hash/fingerprint can be computed over the canonical snapshot and rechecked before commit. Never put secrets or raw personal data into fingerprint logs.
 
-## 11. Áp dụng thay đổi an toàn trong hệ thống phân tán
+## 11. Applying changes safely in distributed systems
 
-Account modification có thể liên quan nhiều dịch vụ: directory, authentication server, session store, authorization service, IdP, email/SMS provider và audit pipeline. Một thay đổi không thể được coi là hoàn tất chỉ vì một database row đã cập nhật.
+Account modification may span multiple services: directory, authentication server, session store, authorization service, IdP, email/SMS provider, and audit pipeline. A change cannot be treated as complete merely because one database row updated.
 
-### 11.1. Atomicity và optimistic concurrency
+### 11.1. Atomicity and optimistic concurrency
 
-Hai admin có thể cùng sửa một account. Nếu không có concurrency control, thay đổi sau có thể ghi đè thay đổi trước hoặc làm mất một kiểm tra bảo mật.
+Two admins may edit the same account concurrently. Without concurrency control, the later update can overwrite the earlier one or bypass a security check.
 
-Có thể dùng:
-- Version number hoặc ETag cho account/change request.
-- Conditional update chỉ khi version vẫn khớp.
-- Database transaction cho các trường cần thay đổi cùng nhau.
-- Idempotency key để retry không tạo nhiều side effect.
-- Outbox/event để phát sự kiện sau khi commit.
-- Reconciliation job để phát hiện service downstream chưa đồng bộ.
+Use:
+- Version numbers or ETags on accounts and change requests.
+- Conditional updates succeeding only when the version still matches.
+- Database transactions for fields that must change together.
+- Idempotency keys so retries do not duplicate side effects.
+- Outbox/events published after commit.
+- Reconciliation jobs to detect out-of-sync downstream services.
 
-Ví dụ logic:
+Logic example:
 
     applyAccountChange(request):
         current = loadAccountForUpdate(request.accountId)
@@ -433,64 +433,64 @@ Ví dụ logic:
         commitAccountAndAuditAtomically(updated, request)
         publishOutboxEventsAfterCommit(request.id)
 
-Đây là pseudocode minh họa. Không thực hiện network call tới IdP, mail provider hoặc session service trong transaction database dài. Ghi event/outbox sau commit rồi retry downstream theo trạng thái rõ.
+This is illustrative pseudocode. Do not perform network calls to an IdP, mail provider, or session service inside long database transactions. Write outbox/events after commit and retry downstream updates with explicit state.
 
-### 11.2. TOCTOU: kiểm tra rồi mới thay đổi
+### 11.2. TOCTOU: check before applying
 
-Time-of-check to time-of-use xảy ra khi điều kiện đúng lúc kiểm tra nhưng thay đổi trước lúc áp dụng. Ví dụ, approver bị thu hồi role sau khi yêu cầu được duyệt nhưng trước khi credential được kích hoạt.
+Time-of-check to time-of-use bugs occur when conditions hold during verification but change before application. For example, an approver loses their role after approving a request but before the credential activates.
 
-Với thay đổi nhạy cảm, kiểm tra lại ngay trước commit:
-- Actor/approver còn authority theo policy không.
-- Account chưa bị suspend/disable.
-- Target và tenant vẫn đúng.
-- Snapshot chưa thay đổi.
-- Challenge và approval còn hạn, chưa dùng.
-- Credential proof vẫn khớp request.
-- Không có incident flag mới yêu cầu hold.
+For sensitive changes, recheck immediately before commit:
+- Whether actor/approver still holds authority per policy.
+- Whether the account has been suspended/disabled.
+- That target and tenant still match.
+- That the snapshot has not changed.
+- That challenges and approvals remain valid and unconsumed.
+- That credential proofs still match the request.
+- That no new incident flag requires a hold.
 
-### 11.3. Event ordering và idempotency
+### 11.3. Event ordering and idempotency
 
-Sự kiện account có thể đến trễ hoặc lặp. Ví dụ event “email changed” đến sau event “account disabled”. Consumer không được kích hoạt account chỉ vì nhận event cũ.
+Account events can arrive late or repeat. For example, an "email changed" event arrives after an "account disabled" event. Consumers must not re-enable an account simply because an older event arrived.
 
-Dùng event ID, aggregate version, occurred-at và idempotency key. Consumer bỏ qua event cũ theo version, xử lý duplicate an toàn và có dead-letter/reconciliation cho lỗi kéo dài. Không dùng timestamp client làm thứ tự duy nhất.
+Use event IDs, aggregate versions, `occurred-at`, and idempotency keys. Consumers ignore stale versions, handle duplicates safely, and use dead-letter/reconciliation queues for persistent errors. Never rely solely on client timestamps for ordering.
 
-## 12. Notification, delay và khả năng đảo ngược
+## 12. Notifications, delays, and reversibility
 
-Thay đổi nhạy cảm cần thông báo cho account owner qua kênh đã xác minh trước đó. Kênh mới vừa được thêm không phải kênh độc lập đủ tin cậy để báo rằng chính nó vừa được thêm.
+Sensitive changes require notifying the account owner via a previously verified channel. A newly added channel is not a sufficiently independent channel to report that it was just added.
 
-Notification nên nêu:
-- Account/tenant được thay đổi.
-- Loại thay đổi và thời điểm.
-- Trạng thái pending hay applied.
-- Thiết bị hoặc actor ở mức an toàn cần thiết.
+Notifications should state:
+- Modified account/tenant.
+- Change type and timestamp.
+- Pending or applied status.
+- Device or actor details at an appropriate safety level.
 - Request/ticket reference.
-- Cách báo cáo nếu không phải người dùng yêu cầu.
+- How to report if the user did not request it.
 
-Không gửi password, OTP, recovery code, private key hoặc token trong thông báo.
+Never include passwords, OTPs, recovery codes, private keys, or tokens in notifications.
 
-### 12.1. Delay cho thay đổi có rủi ro cao
+### 12.1. Delays for high-risk changes
 
-Một số thay đổi có thể áp dụng sau thời gian chờ, ví dụ đổi recovery channel hoặc gỡ authenticator cũ. Delay tạo cơ hội cho chủ account phát hiện và phản đối. Tuy nhiên delay không thay thế xác minh hoặc approval, và không phù hợp cho mọi trường hợp.
+Some changes can apply after a waiting period, such as changing a recovery channel or removing an old authenticator. Delays give the account owner a window to detect and dispute tampering. However, delays do not replace verification or approval, and they do not fit every scenario.
 
-Nếu có incident đang diễn ra, có thể cần hold ngay thay vì chờ. Với thay đổi hợp lệ nhưng khẩn cấp, policy có thể cung cấp đường xử lý đặc biệt có audit và approval rõ ràng.
+If an active incident is underway, an immediate hold may be needed instead of waiting. For legitimate urgent changes, policy can provide a dedicated expedited path with explicit approval and audit.
 
-### 12.2. Reversal và rollback
+### 12.2. Reversal and rollback
 
-Không phải mọi thay đổi đều có thể đảo ngược hoàn toàn. Có thể:
-- Hủy pending change trước khi áp dụng.
-- Khôi phục giá trị cũ nếu còn hợp lệ và chưa được tái cấp cho người khác.
-- Thu hồi credential mới và yêu cầu enrollment lại.
-- Revoke session/token phát sinh từ thay đổi sai.
-- Khôi phục role/membership từ audit snapshot sau khi kiểm tra quyền.
-- Mở incident nếu dữ liệu đã bị truy cập hoặc chia sẻ.
+Not every change is fully reversible. Options include:
+- Canceling a pending change before it applies.
+- Restoring the old value if still valid and not reassigned to someone else.
+- Revoking newly added credentials and requiring re-enrollment.
+- Revoking sessions/tokens spawned by an erroneous change.
+- Restoring roles/memberships from an audit snapshot after verifying authority.
+- Opening an incident if data was accessed or shared.
 
-Rollback phải là một thay đổi mới có audit, không xóa dấu vết lịch sử. Với email/username, giá trị cũ có thể đã được tái sử dụng; không tự động gắn lại nếu chưa kiểm tra collision và ownership.
+Rollback must be recorded as a new audited change, never by erasing historical trails. For emails/usernames, the old value may have been reused; never rebind it without checking collisions and ownership.
 
-## 13. Audit và bảo vệ dữ liệu account
+## 13. Auditing and protecting account data
 
-Mỗi thay đổi cần tạo audit event đủ để tái dựng actor, target, lý do, quyết định và kết quả.
+Every modification must produce an audit event sufficient to reconstruct actor, target, reason, decision, and outcome.
 
-Một event minh họa:
+Illustrative event:
 
     {
       "event_id": "evt-4c21",
@@ -508,27 +508,27 @@ Một event minh họa:
       "result": "applied"
     }
 
-Không ghi secret, password, OTP, TOTP seed, private key, recovery code, session cookie, access token hoặc refresh token. Với email/phone, chỉ ghi giá trị đã mask hoặc reference được bảo vệ nếu điều tra cần.
+Never log secrets, passwords, OTPs, TOTP seeds, private keys, recovery codes, session cookies, access tokens, or refresh tokens. For emails/phones, record only masked values or protected references when needed for investigation.
 
-Audit nên được lưu ở nơi người thực hiện thay đổi không thể tự ý sửa/xóa. Phân quyền truy vấn và export audit cũng cần được kiểm soát.
+Audit records should be stored where the actor modifying the account cannot alter or delete them. Access to query and export audits must also be controlled.
 
-### 13.1. Những trường audit quan trọng
+### 13.1. Critical audit fields
 
-- Event ID, request ID và correlation ID.
-- Actor identity, role và tenant.
-- Target account ID ổn định.
-- Field/action thay đổi và lý do.
-- Giá trị cũ/mới ở mức tối thiểu cần thiết.
-- Proofing, step-up và approval reference.
-- Policy version, risk decision và timestamp.
-- Version trước/sau, kết quả downstream và trạng thái rollback.
-- Nguồn request và thiết bị/context nếu có mục đích bảo mật rõ ràng.
+- Event ID, request ID, and correlation ID.
+- Actor identity, role, and tenant.
+- Stable target account ID.
+- Changed field/action and reason.
+- Minimal necessary old/new values.
+- Proofing, step-up, and approval references.
+- Policy version, risk decision, and timestamp.
+- Before/after versions, downstream results, and rollback status.
+- Request origin and device/context if there is an explicit security purpose.
 
-## 14. API và quyền sửa theo field
+## 14. APIs and field-level permissions
 
-Không nên có một API cho phép client gửi cả object account rồi ghi đè tùy ý. Dùng các thao tác có mục đích rõ, schema allowlist và authorization riêng cho từng nhóm field.
+Never provide a single API letting clients submit an entire account object and overwrite fields arbitrarily. Use purpose-specific operations, schema allowlists, and per-field-group authorization.
 
-Ví dụ endpoint khái niệm:
+Conceptual endpoint examples:
 
     PATCH /v1/me/profile
     POST  /v1/me/login-email/change-requests
@@ -538,109 +538,109 @@ Ví dụ endpoint khái niệm:
     POST  /v1/admin/accounts/{accountId}/suspend
     POST  /v1/admin/accounts/{accountId}/roles/change-requests
 
-Server cần:
-- Allowlist field được sửa trong từng endpoint.
-- Từ chối field hệ thống như account ID, tenant owner, role hoặc status nếu actor không có quyền.
-- Validate format và business constraints.
-- Resolve target từ session/route và policy, không tin target do body tự chọn.
-- Kiểm tra CSRF nếu dùng cookie authentication.
-- Áp dụng rate limit cho email/phone verification và enrollment.
-- Dùng idempotency key cho thao tác có side effect.
-- Trả lỗi không tiết lộ account tồn tại hoặc dữ liệu của người khác.
+The server must:
+- Allowlist modifiable fields on each endpoint.
+- Reject system fields such as account ID, tenant owner, role, or status unless the actor is authorized.
+- Validate formats and business constraints.
+- Resolve the target from session/route and policy, never trusting a target chosen in the request body.
+- Check CSRF when using cookie authentication.
+- Rate limit email/phone verification and enrollment.
+- Use idempotency keys for side-effecting operations.
+- Return errors that do not reveal account existence or other users' data.
 
-## 15. Threat model cho account modification
+## 15. Threat model for account modification
 
-| Mối đe dọa | Cách xảy ra | Tác động | Kiểm soát |
+| Threat | How it occurs | Impact | Controls |
 | --- | --- | --- | --- |
-| **Account takeover qua recovery** | Attacker chiếm session rồi thay email/phone recovery. | Có đường khôi phục account lâu dài. | Step-up bằng phương thức cũ, verify kênh mới, notification tới kênh cũ, delay/review. |
-| **Authenticator injection** | Thêm passkey/TOTP của attacker vào account bị chiếm. | Attacker có credential riêng bền vững. | Re-auth, registration ceremony, pending state, approval theo risk và notification. |
-| **Self-privilege escalation** | Người dùng tự thêm role hoặc sửa tenant/owner field. | Vượt quyền quản trị. | Field-level authorization, independent approval, server-side authority check. |
-| **Identity linking takeover** | Tự link IdP theo email trùng. | Chiếm account hoặc hợp nhất nhầm identity. | Issuer/subject mapping, proof of control account đích, review. |
-| **Tenant confusion** | Sửa account trong tenant khác hoặc dùng event sai tenant. | Truy cập chéo tổ chức. | Tenant-scoped authorization, immutable target binding và audit. |
-| **Stale session after disable** | Account bị disable nhưng session/token cũ còn hoạt động. | Truy cập tiếp sau khi mất quyền. | Revoke session/grant, account status check, token lifetime/revocation. |
-| **Approval replay** | Dùng approval cũ cho credential/role khác. | Thực thi thay đổi chưa được duyệt. | Snapshot fingerprint, TTL, one-time approval và atomic consume. |
-| **Race/TOCTOU** | Authority hoặc target đổi giữa kiểm tra và commit. | Áp dụng thay đổi không còn hợp lệ. | Recheck, version, transaction và conditional update. |
-| **Enumeration** | API tiết lộ account tồn tại qua lỗi khác nhau. | Thu thập danh sách người dùng. | Response nhất quán, rate limit và kiểm soát truy cập. |
-| **Audit tampering** | Actor tự sửa hoặc xóa log thay đổi. | Mất khả năng điều tra và trách nhiệm. | Audit store tách biệt, append-only và access review. |
+| **Account takeover via recovery** | Attacker hijacks session and replaces recovery email/phone. | Persistent account recovery path. | Step-up with existing method, verify new channel, notify old channel, delay/review. |
+| **Authenticator injection** | Attacker adds their own passkey/TOTP to a hijacked account. | Attacker holds persistent independent credential. | Re-auth, registration ceremony, pending state, risk-based approval, and notification. |
+| **Self-privilege escalation** | User adds roles or alters tenant/owner fields. | Administrative privilege escalation. | Field-level authorization, independent approval, server-side authority checks. |
+| **Identity linking takeover** | Auto-linking IdP on matching email. | Account takeover or wrongful identity merge. | Issuer/subject mapping, proof of control over target account, review. |
+| **Tenant confusion** | Modifying an account in another tenant or mis-scoped events. | Cross-tenant access. | Tenant-scoped authorization, immutable target binding, and audit. |
+| **Stale session after disable** | Account disabled while old sessions/tokens remain active. | Continued access after losing rights. | Revoke sessions/grants, account status check, token lifetime/revocation. |
+| **Approval replay** | Reusing an old approval for another credential/role. | Executing unapproved modifications. | Snapshot fingerprint, TTL, one-time approval, and atomic consume. |
+| **Race/TOCTOU** | Authority or target changes between check and commit. | Applying an invalid modification. | Recheck, versioning, transactions, and conditional updates. |
+| **Enumeration** | API leaks account existence via differing errors. | Harvesting user lists. | Consistent responses, rate limits, and access controls. |
+| **Audit tampering** | Actor edits or deletes modification logs. | Loss of investigation and accountability. | Separate append-only audit store and access reviews. |
 
-## 16. Tình huống thực hành: attacker thay recovery email sau khi chiếm session
+## 16. Practical scenario: attacker replaces recovery email after session hijack
 
-**Bối cảnh:** Nhân viên Bình đăng nhập trên máy cá nhân và để session mở. Attacker lấy được cookie session qua một lỗ hổng phía client. Attacker truy cập trang account settings, đổi recovery email sang mailbox của họ, xác minh mailbox mới, sau đó yêu cầu reset password và xóa passkey cũ.
+**Context:** Employee Binh signs in on a personal computer and leaves the session open. An attacker steals the session cookie via a client-side vulnerability. The attacker visits account settings, changes the recovery email to their own mailbox, verifies the new mailbox, then requests a password reset and deletes the old passkey.
 
-**Phân tích:**
+**Analysis:**
 
-1. Session cookie hợp lệ chứng minh server đang chấp nhận session, nhưng không bảo đảm người gửi request là Bình.
-2. Xác minh mailbox mới chỉ chứng minh attacker kiểm soát địa chỉ mới.
-3. Nếu hệ thống không yêu cầu re-authentication bằng authenticator cũ, attacker có thể thay đường recovery.
-4. Nếu không thông báo tới kênh cũ, Bình khó phát hiện.
-5. Nếu thay recovery và xóa passkey được xử lý ngay, attacker có thể duy trì quyền kiểm soát sau khi session ban đầu bị thu hồi.
+1. A valid session cookie proves the server accepts the session, but does not guarantee Binh sent the request.
+2. Verifying the new mailbox only proves the attacker controls the new address.
+3. Without requiring re-authentication using an existing authenticator, the attacker can swap the recovery path.
+4. Without notifying the old channel, Binh has a hard time noticing.
+5. If recovery replacement and passkey deletion take effect immediately, the attacker retains control even after the original session is revoked.
 
-**Thiết kế lại:**
+**Redesign:**
 
-- Yêu cầu step-up bằng passkey đã đăng ký trước khi thay recovery.
-- Gắn yêu cầu với account, giá trị mới và transaction ID; xác minh mailbox mới trong thời hạn ngắn.
-- Giữ recovery email cũ hoạt động trong thời gian pending nếu policy cho phép.
-- Gửi notification tới kênh cũ đã xác minh và cung cấp cách phản đối.
-- Không cho xóa authenticator cuối cùng nếu chưa có phương thức thay thế đã được kích hoạt.
-- Áp dụng delay/review cho thay đổi có rủi ro cao.
-- Khi có dấu hiệu compromise, revoke session/token, hủy pending change và khởi động incident response.
-- Ghi audit đầy đủ nhưng không lưu cookie, token hoặc mã xác minh.
+- Require step-up using a previously registered passkey before modifying recovery methods.
+- Bind the request to the account, new value, and transaction ID; verify the new mailbox within a short window.
+- Keep the old recovery email active during the pending window if policy permits.
+- Send notification to the old verified channel with a dispute mechanism.
+- Disallow removing the last authenticator unless an already-activated replacement method exists.
+- Apply a delay/review for high-risk changes.
+- Upon signs of compromise, revoke sessions/tokens, cancel pending changes, and initiate incident response.
+- Record comprehensive audits without storing cookies, tokens, or verification codes.
 
-**Câu hỏi:** Nếu Bình không còn passkey cũ vì mất thiết bị thì có nên cho phép đổi recovery email bằng OTP gửi tới email mới không? Không. Cần chuyển sang recovery proofing có thẩm quyền, xác minh độc lập theo mức rủi ro và áp dụng approval/delay tương xứng. Nếu không chứng minh được quyền kiểm soát account, giữ thay đổi ở trạng thái pending hoặc từ chối.
+**Question:** If Binh no longer has the old passkey due to losing the device, should changing the recovery email be allowed via an OTP sent to the new email? No. Route to authoritative recovery proofing, independent verification commensurate with risk, and apply corresponding approval/delay. If control over the account cannot be proven, hold the change in pending or reject it.
 
-## 17. Checklist thiết kế account modification
+## 17. Account modification design checklist
 
-- [ ] Phân biệt identity, account, login identifier, credential, session và authorization.
-- [ ] Xác định nguồn có thẩm quyền cho từng field và actor được sửa field đó.
-- [ ] Phân loại thay đổi theo hậu quả: profile, login, recovery, authenticator, federation, role, tenant và status.
-- [ ] Kiểm tra actor, target account, tenant và field-level authorization phía server.
-- [ ] Yêu cầu re-authentication/step-up theo độ nhạy và freshness.
-- [ ] Xác minh quyền kiểm soát giá trị mới bằng challenge riêng; không dùng kênh mới tự xác minh chính nó.
-- [ ] Giữ login identifier và internal account ID tách biệt; không dùng email làm khóa identity bất biến.
-- [ ] Không tự link identity chỉ bằng email; ràng buộc issuer/subject và proof of control.
-- [ ] Thêm authenticator qua ceremony chuẩn; không lưu private key hoặc seed trong log.
-- [ ] Bảo vệ recovery method như một đường xác thực quan trọng.
-- [ ] Tách requester, verifier, approver và executor cho thay đổi đặc quyền.
-- [ ] Gắn approval với snapshot/fingerprint, TTL và one-time consume.
-- [ ] Dùng pending state, verification, notification và delay phù hợp trước activation.
-- [ ] Áp dụng thay đổi nguyên tử với version/ETag, idempotency và concurrency control.
-- [ ] Recheck authority, account state, target và policy ngay trước commit.
-- [ ] Khi disable/suspend, xử lý session, refresh token, API key và credential theo policy.
-- [ ] Không tự kích hoạt lại credential đã revoked khi re-enable account.
-- [ ] Ghi audit bất biến hoặc append-only; không ghi password, OTP, token, cookie hay private key.
-- [ ] Có notification tới kênh cũ đã xác minh cho thay đổi nhạy cảm.
-- [ ] Kiểm thử recovery takeover, authenticator injection, self-escalation, tenant confusion, approval replay và race condition.
+- [ ] Distinguish identity, account, login identifier, credential, session, and authorization.
+- [ ] Define the authoritative source for each field and which actors may modify it.
+- [ ] Classify changes by impact: profile, login, recovery, authenticator, federation, role, tenant, and status.
+- [ ] Verify actor, target account, tenant, and field-level authorization server-side.
+- [ ] Require re-authentication/step-up based on sensitivity and freshness.
+- [ ] Verify control of new values via separate challenges; never let a new channel self-verify.
+- [ ] Keep login identifiers separate from internal account IDs; never use email as an immutable identity key.
+- [ ] Never auto-link identities by email alone; bind issuer/subject and proof of control.
+- [ ] Add authenticators via standard ceremonies; never store private keys or seeds in logs.
+- [ ] Protect recovery methods as critical authentication paths.
+- [ ] Separate requester, verifier, approver, and executor for privileged changes.
+- [ ] Bind approvals to snapshot/fingerprint, TTL, and single-use consumption.
+- [ ] Use pending states, verification, notifications, and appropriate delays before activation.
+- [ ] Apply changes atomically with version/ETag, idempotency, and concurrency control.
+- [ ] Recheck authority, account state, target, and policy immediately prior to commit.
+- [ ] On disable/suspend, handle sessions, refresh tokens, API keys, and credentials per policy.
+- [ ] Never automatically re-enable revoked credentials upon account reactivation.
+- [ ] Record immutable or append-only audits; never log passwords, OTPs, tokens, cookies, or private keys.
+- [ ] Send notifications to previously verified channels for sensitive changes.
+- [ ] Test recovery takeover, authenticator injection, self-escalation, tenant confusion, approval replay, and race conditions.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**1. Account modification là gì?**  
-Là thay đổi có kiểm soát các thuộc tính, credential, liên kết identity, quyền hoặc trạng thái của account trong vòng đời sử dụng.
+**1. What is account modification?**  
+It is the controlled change of attributes, credentials, identity links, permissions, or status of an account during its operational lifecycle.
 
-**2. Vì sao một session hợp lệ không đủ để đổi recovery method?**  
-Session có thể bị đánh cắp hoặc đã xác thực từ lâu. Thay recovery có thể tạo đường chiếm account nên cần step-up bằng phương thức đã tin cậy và proof of control.
+**2. Why is a valid session insufficient to change a recovery method?**  
+A session can be stolen or authenticated long ago. Changing recovery creates an account takeover vector, so it requires step-up via a trusted method and proof of control.
 
-**3. Email có nên là khóa identity bất biến không?**  
-Không. Email có thể đổi hoặc tái cấp. Dùng internal account ID và mapping issuer/subject ổn định theo policy.
+**3. Should email be an immutable identity key?**  
+No. Emails can change or be reassigned. Use stable internal account IDs and issuer/subject mappings per policy.
 
-**4. Xác minh email mới có chứng minh người yêu cầu là chủ account không?**  
-Không. Nó chỉ chứng minh quyền truy cập địa chỉ mới; cần xác minh độc lập quyền trên account hiện tại.
+**4. Does verifying a new email prove the requester owns the account?**  
+No. It only proves access to the new address; independent verification of control over the current account is required.
 
-**5. Vì sao phải có pending state cho thay đổi email hoặc authenticator?**  
-Để không kích hoạt giá trị chưa được xác minh hoặc phê duyệt, và cho phép hủy khi challenge hết hạn hoặc phát hiện rủi ro.
+**5. Why is a pending state needed for email or authenticator changes?**  
+To avoid activating unverified or unapproved values, and to allow cancellation if the challenge expires or risk is detected.
 
-**6. Có thể tự thêm role admin vì đã đăng nhập thành công không?**  
-Không. Authentication xác minh chủ thể; role change cần authorization và approval theo thẩm quyền.
+**6. Can someone self-assign an admin role simply because they signed in successfully?**  
+No. Authentication verifies the subject; role changes require authorization and approval per authority rules.
 
-**7. Account bị disable có cần revoke session không?**  
-Thông thường có, theo policy và mức khẩn cấp. Nếu không, session hoặc token cũ có thể tiếp tục truy cập sau khi account mất quyền.
+**7. Does disabling an account require revoking sessions?**  
+Usually yes, depending on policy and urgency. Otherwise, old sessions or tokens can retain access after the account loses authorization.
 
-**8. Approval cũ có thể dùng cho credential khác không?**  
-Không. Approval cần gắn với request snapshot/fingerprint, target, tenant và credential cụ thể; thay đổi nội dung cần review lại.
+**8. Can an old approval be reused for a different credential?**  
+No. Approvals must bind to the request snapshot/fingerprint, target, tenant, and specific credential; changing details requires re-review.
 
-**9. Làm thế nào tránh hai admin ghi đè thay đổi của nhau?**  
-Dùng version/ETag, conditional update, transaction và kiểm tra snapshot trước commit; xử lý event duplicate/out-of-order.
+**9. How do you prevent two admins from overwriting each other's changes?**  
+Use versions/ETags, conditional updates, transactions, and snapshot checks before commit; handle duplicate/out-of-order events.
 
-**10. Audit account modification cần bảo vệ dữ liệu nào?**  
-Ghi actor, target, field/action, thời gian, approval và kết quả; không ghi password, OTP, recovery code, private key, cookie hoặc token.
+**10. What data must account modification audits protect?**  
+Log actor, target, field/action, time, approval, and outcome; never log passwords, OTPs, recovery codes, private keys, cookies, or tokens.
 
-**Ghi nhớ:** Account modification là một phần của bảo mật danh tính. Hãy xác định đúng authority và target, phân loại rủi ro của field, yêu cầu bằng chứng phù hợp, gắn approval với thay đổi cụ thể, áp dụng nguyên tử và thông báo qua kênh độc lập. Khi account hoặc quyền thay đổi, phải xem xét session, token, authenticator và liên kết identity liên quan để trạng thái mới được thực thi nhất quán trên toàn hệ thống.
+**Takeaway:** Account modification is part of identity security. Determine the right authority and target, classify field risk, require appropriate evidence, bind approvals to specific changes, apply atomically, and notify via independent channels. Whenever an account or its permissions change, review related sessions, tokens, authenticators, and identity links so the new state is enforced consistently across the entire system.

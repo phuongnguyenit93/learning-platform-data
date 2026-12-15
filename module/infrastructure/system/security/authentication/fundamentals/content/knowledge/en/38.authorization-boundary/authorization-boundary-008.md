@@ -1,39 +1,39 @@
-# Không nhầm authentication với authorization
+# Do Not Confuse Authentication with Authorization
 
-> **Chương:** Authorization boundary  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này làm rõ ranh giới giữa xác thực danh tính (authentication) và quyết định quyền truy cập (authorization), cách hai bước trao đổi ngữ cảnh, và các lỗi thiết kế khiến một danh tính hợp lệ bị cấp quyền quá rộng.
+> **Chapter:** Authorization boundary  
+> **Scope:** The **SECURITY_AUTHENTICATION_FUNDAMENTALS** module explores identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. This lesson clarifies the boundary between identity authentication and access authorization, how the two steps exchange context, and design flaws that cause a valid identity to receive overly broad permissions.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt authentication (AuthN) và authorization (AuthZ) bằng mục tiêu, đầu vào, kết quả và trách nhiệm của từng bước.
-2. Giải thích vì sao đăng nhập thành công không đồng nghĩa được phép đọc hoặc thay đổi mọi resource.
-3. Phân biệt principal, subject, actor, client, resource, action và authorization context.
-4. Mô hình hóa quyền bằng RBAC, ABAC, ReBAC và kết hợp các mô hình.
-5. Phân biệt identity claims, authentication context, OAuth scopes và quyền nghiệp vụ của ứng dụng.
-6. Thiết kế deny-by-default, least privilege, tenant isolation và object-level authorization.
-7. Nhận diện IDOR/BOLA, privilege escalation, confused deputy và lỗi time-of-check-to-time-of-use.
-8. Triển khai enforcement ở API/service layer bằng Java/Spring và kiểm thử cả truy cập được phép lẫn bị từ chối.
+1. Distinguish authentication (AuthN) and authorization (AuthZ) by goal, inputs, outputs, and responsibilities of each step.
+2. Explain why signing in successfully does not imply permission to read or modify every resource.
+3. Distinguish principal, subject, actor, client, resource, action, and authorization context.
+4. Model permissions using RBAC, ABAC, ReBAC, and combined models.
+5. Distinguish identity claims, authentication context, OAuth scopes, and application business permissions.
+6. Design deny-by-default, least privilege, tenant isolation, and object-level authorization.
+7. Identify IDOR/BOLA, privilege escalation, confused deputy, and time-of-check-to-time-of-use bugs.
+8. Implement enforcement at the API/service layer with Java/Spring and test both allowed and denied access.
 
-## 2. Authentication và authorization trả lời hai câu hỏi khác nhau
+## 2. Authentication and authorization answer two different questions
 
-**Authentication (AuthN)** trả lời: *Request đang được thực hiện dưới danh tính nào, và bằng chứng xác thực có hợp lệ không?*
+**Authentication (AuthN)** answers: *Under which identity is the request being made, and is the authentication evidence valid?*
 
-**Authorization (AuthZ)** trả lời: *Danh tính hoặc workload đó có được phép thực hiện hành động cụ thể trên resource cụ thể trong ngữ cảnh hiện tại không?*
+**Authorization (AuthZ)** answers: *Is that identity or workload permitted to perform a specific action on a specific resource in the current context?*
 
-Ví dụ, An đăng nhập vào hệ thống ngân hàng bằng passkey hợp lệ. Authentication xác minh assertion và xác định principal của An. Sau đó An yêu cầu xem tài khoản A-104. Authorization kiểm tra An có quyền đọc A-104, tài khoản có thuộc tenant/khách hàng mà An được phép truy cập, và trạng thái nghiệp vụ có cho phép thao tác hay không.
+For example, An signs in to a banking system using a valid passkey. Authentication verifies the assertion and establishes An's principal. An then requests to view account A-104. Authorization checks whether An has permission to read A-104, whether the account belongs to a tenant/customer An is allowed to access, and whether business state permits the operation.
 
-Một phiên đăng nhập hợp lệ chỉ cho biết hệ thống đã xác minh một principal theo một authentication context. Nó không tự cấp quyền trên mọi tài khoản, hồ sơ, API hoặc thao tác.
+A valid login session only indicates that the system verified a principal under an authentication context. It does not automatically grant access to every account, record, API, or operation.
 
-| Khía cạnh | Authentication (AuthN) | Authorization (AuthZ) |
+| Aspect | Authentication (AuthN) | Authorization (AuthZ) |
 |---|---|---|
-| Câu hỏi | Bạn là ai / workload nào đang gọi? | Bạn được phép làm gì trên resource nào? |
-| Đầu vào | Credential, proof, issuer, session, authentication context | Principal, action, resource, tenant, policy, context |
-| Xử lý | Kiểm tra password, passkey, certificate, token hoặc assertion | Đánh giá policy, ownership, role, attribute, relationship |
-| Kết quả | Principal đã xác minh và mức assurance/context | Allow, deny hoặc quyết định giới hạn |
-| Thất bại | Không xác minh được danh tính hoặc proof | Danh tính hợp lệ nhưng không đủ quyền |
-| Ví dụ | WebAuthn assertion hợp lệ | User chỉ được đọc invoice thuộc tổ chức mình |
+| Question | Who are you / which workload is calling? | What are you allowed to do on which resource? |
+| Inputs | Credential, proof, issuer, session, authentication context | Principal, action, resource, tenant, policy, context |
+| Processing | Verify password, passkey, certificate, token, or assertion | Evaluate policy, ownership, role, attributes, relationships |
+| Output | Verified principal and assurance/context level | Allow, deny, or constrained decision |
+| Failure | Unable to verify identity or proof | Valid identity but insufficient permissions |
+| Example | Valid WebAuthn assertion | User may read only invoices belonging to their organization |
 
 ~~~mermaid
 flowchart TD
@@ -47,35 +47,35 @@ flowchart TD
     D -->|"Yes"| E["Execute permitted operation"]
 ~~~
 
-HTTP status 401 và 403 thường thể hiện hai loại thất bại khác nhau: 401 liên quan tới việc thiếu hoặc không có credential hợp lệ theo cơ chế của endpoint; 403 thể hiện request đã được hiểu/xác định nhưng không được phép. Cách dùng cụ thể còn phụ thuộc protocol và việc server có muốn tiết lộ resource tồn tại hay không.
+HTTP statuses 401 and 403 typically represent two distinct failure types: 401 relates to missing or invalid credentials for the endpoint's authentication scheme; 403 indicates the request was understood/authenticated yet is not permitted. Exact usage also depends on the protocol and whether the server wishes to disclose a resource's existence.
 
-## 3. Vì sao ranh giới này quan trọng?
+## 3. Why this boundary matters
 
-Nếu hệ thống gộp AuthN và AuthZ thành một cờ logged-in, mọi người dùng đăng nhập thành công có thể vô tình nhận cùng một tập quyền. Đây là lỗi nghiêm trọng trong ứng dụng đa người dùng, đa tenant và hệ thống có tài nguyên riêng tư.
+If a system collapses AuthN and AuthZ into a single logged-in flag, every user who signs in successfully can accidentally receive the same set of permissions. This is a severe flaw in multi-user applications, multi-tenant platforms, and systems holding private resources.
 
-Các hậu quả thường gặp:
+Common consequences:
 
-- User A đọc hoặc sửa dữ liệu của User B bằng cách thay ID trong URL.
-- Nhân viên một tenant truy cập resource thuộc tenant khác.
-- Token được cấp cho một API lại được dùng ở API khác.
-- User có role USER vẫn gọi được endpoint admin do thiếu kiểm tra ở service layer.
-- Authentication bằng MFA bị hiểu nhầm là quyền quản trị.
-- Một service được tin cậy quá mức và hành động thay người dùng vượt phạm vi ủy quyền.
+- User A reads or modifies User B's data by changing an ID in the URL.
+- Employees of one tenant access resources belonging to another tenant.
+- A token issued for one API is accepted at another API.
+- Users with the USER role call admin endpoints due to missing service-layer checks.
+- MFA authentication is mistaken for administrative authority.
+- A service is overly trusted and acts on behalf of users beyond delegated scope.
 
-AuthN tốt xác định đúng principal. AuthZ tốt giới hạn principal đó trong đúng hành động, resource, tenant và thời điểm.
+Good AuthN establishes the right principal. Good AuthZ constrains that principal to the right action, resource, tenant, and moment.
 
-## 4. Các thành phần của authorization decision
+## 4. Components of an authorization decision
 
-Một quyết định quyền truy cập thường cần ít nhất:
+An access decision typically requires at least:
 
-- **Subject/principal:** người dùng, workload hoặc service đã được xác thực.
-- **Actor:** bên thực sự gửi request hoặc thực hiện hành động. Trong delegation, actor có thể khác subject được đại diện.
-- **Action:** hành động cụ thể như invoice:read, user:disable, transfer:approve.
-- **Resource:** đối tượng bị tác động, chẳng hạn invoice, account, project hoặc tenant.
-- **Context:** thời gian, assurance, session, network, transaction state hoặc môi trường.
-- **Policy:** quy tắc quyết định allow/deny và các ràng buộc bổ sung.
+- **Subject/principal:** authenticated user, workload, or service.
+- **Actor:** party actually sending the request or executing the action. Under delegation, the actor can differ from the represented subject.
+- **Action:** concrete operation such as invoice:read, user:disable, transfer:approve.
+- **Resource:** target object, such as an invoice, account, project, or tenant.
+- **Context:** time, assurance, session, network, transaction state, or environment.
+- **Policy:** rule deciding allow/deny and additional constraints.
 
-Ví dụ:
+For example:
 
 ~~~text
 subject = user-104
@@ -94,69 +94,69 @@ policy:
 decision = ALLOW
 ~~~
 
-Không lấy subject, tenant hoặc role từ request body rồi coi là sự thật. Principal phải đến từ security context đã xác minh; resource và relationship cần được đọc từ nguồn dữ liệu có thẩm quyền.
+Never take subject, tenant, or role from the request body and treat it as truth. Principals must come from a verified security context; resources and relationships must be read from authoritative data sources.
 
-## 5. Principal, subject, actor và client
+## 5. Principal, subject, actor, and client
 
-Các thuật ngữ này thường bị dùng lẫn:
+These terms are often conflated:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| **Principal** | Danh tính mà security framework gắn với request | User user-104 |
-| **Subject** | Thực thể mà policy đánh giá hoặc đại diện | User hoặc service account |
-| **Actor** | Bên trực tiếp thực hiện hành động | Admin A đang thao tác thay user B |
-| **Client** | Ứng dụng xin token hoặc gửi request | billing-web, mobile-app |
-| **Workload identity** | Danh tính của service/process | invoice-worker |
-| **Resource owner** | Chủ thể sở hữu hoặc kiểm soát resource | Tenant hoặc account owner |
+| **Principal** | Identity attached to the request by the security framework | User user-104 |
+| **Subject** | Entity evaluated or represented by policy | User or service account |
+| **Actor** | Party directly performing the action | Admin A operating on behalf of user B |
+| **Client** | Application requesting a token or sending a request | billing-web, mobile-app |
+| **Workload identity** | Identity of a service/process | invoice-worker |
+| **Resource owner** | Subject owning or controlling a resource | Tenant or account owner |
 
-Trong luồng OAuth delegation, access token có thể biểu diễn client và subject được ủy quyền. Hệ thống phải biết ai là actor, ai là subject, client nào đang gọi và quyền nào được ủy quyền. Không gộp mọi thông tin thành một userId.
+In OAuth delegation flows, an access token may represent both the client and the delegated subject. The system must know who the actor is, who the subject is, which client is calling, and which permissions are delegated. Never collapse everything into a single userId.
 
-## 6. Authentication context có ảnh hưởng tới authorization nhưng không thay thế nó
+## 6. Authentication context influences authorization without replacing it
 
-Authentication context có thể gồm:
+Authentication context may include:
 
-- Issuer và subject đã xác minh.
-- Thời điểm xác thực (auth_time) và thời điểm token phát hành (iat).
-- Phương thức xác thực (amr) và mức assurance (acr) nếu issuer định nghĩa rõ.
-- Session ID/version và trạng thái thu hồi.
-- Client, audience và token scope.
-- Step-up grant gắn với action/resource.
+- Verified issuer and subject.
+- Authentication time (auth_time) and token issuance time (iat).
+- Authentication methods (amr) and assurance level (acr) if clearly defined by the issuer.
+- Session ID/version and revocation status.
+- Client, audience, and token scope.
+- Step-up grant bound to action/resource.
 
-Ứng dụng có thể yêu cầu assurance cao hơn cho một số thao tác, ví dụ thêm authenticator, thay email recovery hoặc chuyển tiền giá trị cao. Tuy nhiên, passkey/MFA thành công chỉ đáp ứng điều kiện xác thực; vẫn cần authorization cho account, beneficiary, amount và action cụ thể.
+Applications may require higher assurance for certain operations, such as adding an authenticator, changing a recovery email, or transferring high-value funds. However, a successful passkey/MFA check only satisfies authentication conditions; authorization is still needed for the specific account, beneficiary, amount, and action.
 
-Ví dụ: user có MFA không đồng nghĩa user được phép xóa account khác. acr hoặc amr cũng không nên được diễn giải tùy tiện; phải dựa trên hợp đồng và semantics của issuer.
+For example: a user having MFA does not mean the user is allowed to delete someone else's account. Nor should acr or amr be interpreted arbitrarily; they must follow the issuer's contract and semantics.
 
-## 7. Các mô hình authorization phổ biến
+## 7. Common authorization models
 
 ### 7.1. Discretionary Access Control (DAC)
 
-Chủ sở hữu resource có thể quyết định ai được truy cập. Ví dụ, người tạo tài liệu chia sẻ cho một số đồng nghiệp.
+Resource owners can decide who may access their resources. For example, a document creator shares it with selected colleagues.
 
-Ưu điểm là linh hoạt; rủi ro là quyền có thể lan rộng khó kiểm soát nếu chia sẻ và kế thừa không được quản lý.
+Its advantage is flexibility; the risk is uncontrolled permission sprawl if sharing and inheritance are not governed.
 
 ### 7.2. Mandatory Access Control (MAC)
 
-Quyền truy cập dựa trên nhãn và clearance được tổ chức áp đặt tập trung. Ví dụ, tài liệu được gắn nhãn Confidential và chỉ principal có clearance phù hợp mới được đọc.
+Access is governed by centrally enforced labels and clearances. For example, a document is labeled Confidential, and only principals with appropriate clearance may read it.
 
-Mô hình này phù hợp môi trường có phân loại dữ liệu nghiêm ngặt; nhãn và clearance phải được quản lý bởi authority đáng tin.
+This model fits strict data-classification environments; labels and clearances must be managed by a trusted authority.
 
 ### 7.3. Role-Based Access Control (RBAC)
 
-Quyền được gắn với role; user được gán role theo trách nhiệm công việc.
+Permissions are attached to roles; users are assigned roles according to job responsibilities.
 
-Ví dụ:
+For example:
 
-- INVOICE_VIEWER: đọc hóa đơn.
-- INVOICE_EDITOR: tạo/cập nhật hóa đơn.
-- BILLING_ADMIN: quản trị cấu hình billing.
+- INVOICE_VIEWER: read invoices.
+- INVOICE_EDITOR: create/update invoices.
+- BILLING_ADMIN: administer billing configuration.
 
-RBAC dễ quản lý khi vai trò ổn định. Tuy nhiên, role đơn giản có thể quá rộng nếu không gắn tenant, resource ownership và context.
+RBAC is straightforward to manage when responsibilities are stable. However, simple roles can be overly broad if not bound to tenants, resource ownership, and context.
 
 ### 7.4. Attribute-Based Access Control (ABAC)
 
-Quyết định dựa trên thuộc tính của subject, resource, action và environment.
+Decisions rely on attributes of the subject, resource, action, and environment.
 
-Ví dụ:
+For example:
 
 ~~~text
 ALLOW invoice:read WHEN
@@ -166,88 +166,88 @@ ALLOW invoice:read WHEN
   AND environment.time within business_hours
 ~~~
 
-ABAC linh hoạt, nhưng policy phức tạp cần được kiểm thử, version hóa và giải thích được. Thuộc tính phải có nguồn gốc và freshness rõ ràng.
+ABAC is flexible, yet complex policies must be tested, versioned, and explainable. Attributes must have clear provenance and freshness.
 
 ### 7.5. Relationship-Based Access Control (ReBAC)
 
-Quyền được suy ra từ quan hệ giữa subject và resource.
+Permissions are derived from relationships between subjects and resources.
 
-Ví dụ:
+For example:
 
-- User là owner của project.
-- User là member của team sở hữu document.
-- User được delegate quyền quản lý account.
-- Manager quản lý nhân viên thông qua reporting relationship.
+- User is the owner of a project.
+- User is a member of the team owning a document.
+- User is delegated account management permissions.
+- Manager oversees an employee via a reporting relationship.
 
-ReBAC hữu ích cho hệ thống có quan hệ chia sẻ, nhóm và tổ chức phức tạp. Cần tránh vòng lặp quan hệ hoặc quyền kế thừa ngoài dự kiến.
+ReBAC works well for systems with complex sharing, groups, and organizational hierarchies. Avoid cyclic relationships or unintended permission inheritance.
 
-### Kết hợp mô hình
+### Combining models
 
-Ứng dụng thực tế thường kết hợp:
+Real-world applications commonly combine them:
 
-- RBAC để xác định chức năng theo vai trò.
-- ABAC để giới hạn theo tenant, trạng thái và assurance.
-- ReBAC để xác định ownership, membership và delegation.
+- RBAC to define functional capabilities by role.
+- ABAC to constrain by tenant, status, and assurance.
+- ReBAC to establish ownership, membership, and delegation.
 
-Ví dụ, role cho phép invoice:read, nhưng chỉ khi invoice thuộc tenant của user và user có relationship phù hợp với customer/project.
+For example, a role grants invoice:read, but only when the invoice belongs to the user's tenant and the user has an appropriate relationship with the customer/project.
 
-## 8. OAuth scopes không phải toàn bộ authorization của ứng dụng
+## 8. OAuth scopes are not the entirety of application authorization
 
-OAuth scope mô tả phạm vi client được phép yêu cầu hoặc sử dụng token theo authorization server/resource server contract. Scope có thể là invoices.read hoặc profile.
+OAuth scopes describe the boundaries a client is allowed to request or exercise with a token under the authorization server/resource server contract. Scopes might be invoices.read or profile.
 
-Nhưng scope thường không đủ để quyết định truy cập một object cụ thể:
+Yet scopes are usually insufficient to decide access to a concrete object:
 
-- Token có invoices.read không có nghĩa user được đọc mọi invoice.
-- API vẫn cần kiểm tra tenant và ownership.
-- Client identity không thay subject/actor semantics.
-- Scope không nhất thiết biểu diễn mọi quyền nghiệp vụ trong ứng dụng.
-- Resource server phải kiểm tra audience, issuer, token type, expiry và scope theo profile.
+- A token with invoices.read does not mean the user can read every invoice.
+- APIs still must verify tenant and ownership.
+- Client identity does not replace subject/actor semantics.
+- Scopes do not necessarily represent every business permission in the application.
+- Resource servers must verify audience, issuer, token type, expiry, and scope per profile.
 
-Một policy hợp lý có thể yêu cầu cả:
+A sound policy may require all of:
 
-1. Token có scope invoices.read.
-2. Subject đã xác thực và còn active.
-3. Invoice thuộc tenant được phép.
-4. Subject có quan hệ hoặc role phù hợp.
-5. Resource không bị khóa theo trạng thái nghiệp vụ.
+1. Token carries scope invoices.read.
+2. Subject is authenticated and active.
+3. Invoice belongs to a permitted tenant.
+4. Subject holds an appropriate relationship or role.
+5. Resource is not locked by business state.
 
-Không coi JWT claim roles do client tự gửi là đáng tin. Chỉ sử dụng claim sau khi xác minh token và khi issuer có authority rõ ràng để phát hành claim đó.
+Do not treat client-submitted JWT roles claims as trustworthy. Use claims only after verifying the token and confirming the issuer has clear authority to issue those claims.
 
-## 9. Authentication thành công không đồng nghĩa resource ownership
+## 9. Successful authentication does not imply resource ownership
 
-Một lỗi phổ biến là endpoint nhận ID resource từ URL và chỉ kiểm tra user đã đăng nhập:
+A common flaw occurs when an endpoint takes a resource ID from the URL and checks only that the user is signed in:
 
 ~~~http
 GET /api/invoices/778
 Authorization: Bearer <access-token>
 ~~~
 
-Nếu server chỉ kiểm tra token hợp lệ rồi query invoice theo ID 778, user có thể đổi ID thành 779 và đọc invoice của người khác. Đây là dạng Insecure Direct Object Reference (IDOR), thường được gọi trong API security là Broken Object Level Authorization (BOLA).
+If the server verifies only that the token is valid and then queries invoice ID 778, a user can change the ID to 779 and read someone else's invoice. This is an Insecure Direct Object Reference (IDOR), commonly called Broken Object Level Authorization (BOLA) in API security.
 
-Kiểm soát:
+Controls:
 
-- Lấy principal từ token/session đã xác minh.
-- Truy vấn resource trong phạm vi tenant/ownership mà principal được phép.
-- Kiểm tra action cụ thể, không chỉ endpoint.
-- Không dựa vào UUID khó đoán làm authorization.
-- Dùng query có tenant/owner predicate khi phù hợp.
-- Kiểm thử bằng cách đổi ID sang object của user/tenant khác.
+- Extract principal from the verified token/session.
+- Query resources strictly within the tenant/ownership scope permitted to the principal.
+- Check the specific action, not just the endpoint.
+- Never rely on hard-to-guess UUIDs as authorization.
+- Use queries with tenant/owner predicates where appropriate.
+- Test by swapping IDs to objects belonging to other users/tenants.
 
-Định danh khó đoán có thể giảm enumeration nhưng không thay authorization.
+Hard-to-guess identifiers can slow enumeration but never replace authorization.
 
 ## 10. Tenant isolation
 
-Trong SaaS multi-tenant, principal thường thuộc một hoặc nhiều tenant. Mỗi request cần xác định tenant context từ nguồn đáng tin và kiểm tra resource thực sự thuộc tenant đó.
+In multi-tenant SaaS, principals often belong to one or more tenants. Each request must determine tenant context from a trusted source and verify that the resource actually belongs to that tenant.
 
-Không nên:
+Avoid:
 
-- Tin tenantId do client gửi mà không kiểm tra membership.
-- Dùng một repository query theo resource ID mà không kèm tenant constraint.
-- Lấy role ở tenant A rồi áp dụng cho tenant B.
-- Dùng cache key thiếu tenant dimension.
-- Đưa tenant từ header chưa được gateway xác minh thành authority.
+- Trusting client-sent tenantId without checking membership.
+- Running a repository query by resource ID without a tenant constraint.
+- Taking a role from tenant A and applying it to tenant B.
+- Using cache keys lacking a tenant dimension.
+- Treating a tenant from a header unverified by the gateway as authoritative.
 
-Ví dụ truy vấn có phạm vi:
+Scoped query example:
 
 ~~~sql
 SELECT id, status, total
@@ -256,115 +256,115 @@ WHERE id = :invoice_id
   AND tenant_id = :authorized_tenant_id;
 ~~~
 
-authorized_tenant_id phải được xác định từ principal và policy server-side. Nếu query không trả record, ứng dụng có thể trả 404 để tránh tiết lộ sự tồn tại của object; quyết định này cần nhất quán với API contract.
+authorized_tenant_id must be determined server-side from principal and policy. If the query returns no record, the application may return 404 to avoid disclosing object existence; this choice must remain consistent with the API contract.
 
-## 11. Deny by default và least privilege
+## 11. Deny by default and least privilege
 
-**Deny by default** nghĩa là nếu không có policy rõ ràng cho phép thì request bị từ chối. Không suy luận quyền từ việc endpoint chưa khai báo rule.
+**Deny by default** means that without an explicit policy permitting access, the request is denied. Never infer permission merely because an endpoint has no declared rule.
 
-**Least privilege** nghĩa là principal chỉ nhận quyền tối thiểu cần thiết trong thời gian và phạm vi cần thiết.
+**Least privilege** means principals receive only the minimum permissions required, for the required duration and scope.
 
-Thực hành:
+Practices:
 
-- Mặc định endpoint yêu cầu authentication.
-- Từng action/resource có policy rõ.
-- Role và scope không rộng hơn nhu cầu.
-- Quyền admin tách khỏi quyền user thông thường.
-- Tài khoản đặc quyền dùng step-up và session freshness.
-- Quyền tạm thời có expiry và audit.
-- Quyền được thu hồi khi user chuyển nhóm/offboard.
-- Workload identity có scope/audience riêng.
+- Endpoints require authentication by default.
+- Every action/resource has an explicit policy.
+- Roles and scopes are no broader than needed.
+- Admin privileges are separated from ordinary user privileges.
+- Privileged accounts require step-up and session freshness.
+- Temporary privileges carry expiration and audits.
+- Permissions are revoked when users change groups/offboard.
+- Workload identities have dedicated scopes/audiences.
 
-Không tạo role SUPER_USER cho tiện rồi dùng ở mọi service. Nếu cần break-glass, phải có quy trình, thời hạn, approval và giám sát riêng.
+Never create a SUPER_USER role for convenience and reuse it across every service. If break-glass access is needed, it requires its own workflow, duration, approval, and monitoring.
 
 ## 12. Privilege escalation
 
-Privilege escalation xảy ra khi principal có được quyền cao hơn mức được phê duyệt.
+Privilege escalation occurs when a principal gains higher permissions than approved.
 
 ### Vertical privilege escalation
 
-User thường truy cập chức năng admin hoặc thực hiện action đặc quyền.
+An ordinary user accesses administrative functions or executes privileged actions.
 
-Ví dụ: đổi request field role=user thành role=admin, gọi endpoint nội bộ không có method-level authorization hoặc lợi dụng claim mapping sai.
+Examples: changing request field role=user to role=admin, calling an internal endpoint lacking method-level authorization, or exploiting flawed claim mapping.
 
 ### Horizontal privilege escalation
 
-User có quyền ở cùng mức nhưng truy cập dữ liệu của user khác.
+A user with the same privilege level accesses another user's data.
 
-Ví dụ: An đọc hồ sơ của Bình bằng cách thay userId trong URL.
+Example: An reads Binh's profile by changing userId in the URL.
 
-### Các nguồn gốc thường gặp
+### Common root causes
 
-- Tin role/tenant từ client.
-- Kiểm tra quyền ở UI nhưng không kiểm tra ở API.
-- Chỉ bảo vệ controller mà bỏ quên service hoặc background job.
-- Role inheritance hoặc group mapping quá rộng.
-- JWT claim cũ không được cập nhật sau khi quyền bị thu hồi.
-- Cache authorization không có tenant/principal/policy version.
-- Service account có quyền rộng và bị dùng thay user.
+- Trusting roles/tenants from clients.
+- Enforcing permissions in the UI but not in the API.
+- Protecting controllers while forgetting services or background jobs.
+- Overly broad role inheritance or group mappings.
+- Outdated JWT claims not updated after permission revocation.
+- Authorization caches lacking tenant/principal/policy versions.
+- Overly broad service accounts used in place of users.
 
-Kiểm soát cần bao phủ mọi đường gọi: HTTP, message queue, scheduled job, admin console và service-to-service.
+Controls must cover every invocation path: HTTP, message queues, scheduled jobs, admin consoles, and service-to-service calls.
 
-## 13. Confused deputy và delegation
+## 13. Confused deputy and delegation
 
-**Confused deputy** xảy ra khi một service có quyền rộng bị client thuyết phục dùng quyền của chính service để truy cập tài nguyên mà client không được phép.
+**Confused deputy** occurs when a broadly privileged service is persuaded by a client to use the service's own privileges to access resources the client is not permitted to access.
 
-Ví dụ: một document service có service credential đọc mọi tenant. API nhận tenantId từ user rồi dùng service credential để tải file mà không kiểm tra user có membership trong tenant đó hay không.
+Example: a document service holds a service credential able to read all tenants. The API accepts tenantId from a user and uses the service credential to download a file without verifying whether the user holds membership in that tenant.
 
-Kiểm soát:
+Controls:
 
-- Kiểm tra quyền của subject trước khi service sử dụng quyền workload.
-- Phân biệt actor, subject và client.
-- Truyền delegation context có xác thực và giới hạn.
-- Không tin X-User-Id hoặc header tương tự từ internet client.
-- Giới hạn service identity theo resource/audience.
-- Audit cả actor service và subject được đại diện.
+- Check subject permissions before the service uses workload privileges.
+- Distinguish actor, subject, and client.
+- Propagate authenticated and bounded delegation context.
+- Never trust X-User-Id or similar headers from internet clients.
+- Scope service identities by resource/audience.
+- Audit both the acting service and the represented subject.
 
 ### Delegation
 
-Một admin có thể được ủy quyền quản lý tài khoản của user khác. Policy phải ghi rõ:
+An administrator may be delegated authority to manage another user's account. Policy must specify:
 
-- Ai ủy quyền (grantor).
-- Ai được ủy quyền (delegate/actor).
-- Subject hoặc resource nào nằm trong phạm vi.
-- Action nào được phép.
-- Thời hạn và điều kiện thu hồi.
-- Có cho phép delegate tiếp hay không.
+- Who grants delegation (grantor).
+- Who receives delegation (delegate/actor).
+- Which subjects or resources are in scope.
+- Which actions are permitted.
+- Duration and revocation conditions.
+- Whether sub-delegation is allowed.
 
-Không suy ra quyền delegate chỉ từ việc một user biết ID của người khác hoặc có role chung.
+Never infer delegation authority simply because one user knows another's ID or holds a generic role.
 
-## 14. Token claims và quyền truy cập
+## 14. Token claims and access permissions
 
-Token có thể mang:
+Tokens may carry:
 
 - iss: issuer.
 - sub: subject.
 - aud: audience.
-- exp, iat, nbf: thời hạn.
-- scope hoặc scp: scope theo profile.
-- roles/groups: role/group nếu issuer định nghĩa.
-- tenant hoặc organization context.
-- acr, amr, auth_time: authentication context trong OIDC khi được hỗ trợ.
+- exp, iat, nbf: lifetime.
+- scope or scp: scopes per profile.
+- roles/groups: roles/groups if defined by the issuer.
+- tenant or organization context.
+- acr, amr, auth_time: OIDC authentication context when supported.
 
-Resource server cần:
+Resource servers must:
 
-1. Xác minh chữ ký bằng key phù hợp và trust configuration.
-2. Kiểm tra issuer, audience, thời hạn và token profile.
-3. Xác định principal/subject và client/actor theo contract.
-4. Đọc scope/role claim chỉ khi issuer được tin cậy để phát hành.
-5. Kiểm tra trạng thái account/session khi yêu cầu freshness hoặc revocation.
-6. Đánh giá object/tenant authorization trong ứng dụng.
+1. Verify signature with an appropriate key and trust configuration.
+2. Check issuer, audience, lifetime, and token profile.
+3. Determine principal/subject and client/actor per contract.
+4. Read scope/role claims only when the issuer is trusted to issue them.
+5. Check account/session state when freshness or revocation checks are required.
+6. Evaluate object/tenant authorization in the application.
 
-Không dùng aud để thay authorization. Audience cho biết token được phát hành cho resource nào; nó không khẳng định subject có quyền trên mọi object thuộc resource đó.
+Never use aud as a substitute for authorization. Audience tells which resource a token was issued for; it does not assert that the subject has rights to every object in that resource.
 
-## 15. Policy decision và policy enforcement
+## 15. Policy decision and policy enforcement
 
-Kiến trúc có thể tách:
+Architectures can separate:
 
-- **Policy Decision Point (PDP):** đánh giá policy và trả allow/deny/obligations.
-- **Policy Enforcement Point (PEP):** chặn hoặc cho request đi tiếp theo quyết định.
-- **Policy Information Point (PIP):** cung cấp thuộc tính/quan hệ từ directory, database hoặc service.
-- **Policy Administration Point (PAP):** quản lý policy và phiên bản.
+- **Policy Decision Point (PDP):** evaluates policies and returns allow/deny/obligations.
+- **Policy Enforcement Point (PEP):** blocks or allows requests based on decisions.
+- **Policy Information Point (PIP):** provides attributes/relationships from directories, databases, or services.
+- **Policy Administration Point (PAP):** manages policies and versions.
 
 ~~~mermaid
 flowchart LR
@@ -379,34 +379,34 @@ flowchart LR
     PDP --> AUD["Decision audit"]
 ~~~
 
-Một policy decision nên có:
+A policy decision should include:
 
-- Principal/actor và client đã xác định.
+- Identified principal/actor and client.
 - Action/resource/tenant.
-- Decision và reason code.
+- Decision and reason code.
 - Policy version.
-- Obligations như masking, approval hoặc audit.
-- Thời hạn hiệu lực hoặc cache guidance.
+- Obligations such as masking, approval, or auditing.
+- Validity duration or caching guidance.
 
-Không để PDP trả allow dựa trên thuộc tính thiếu hoặc stale mà không có quy tắc rõ. Nếu policy service lỗi, hành động nhạy cảm thường cần fail closed hoặc dùng fallback đã được phê duyệt; không mặc định allow.
+Never let the PDP return allow based on missing or stale attributes without explicit rules. If the policy service fails, sensitive actions generally must fail closed or use an approved fallback; never default to allow.
 
-## 16. Authorization phải được kiểm tra ở điểm thực thi
+## 16. Authorization must be enforced at the point of execution
 
-UI có thể ẩn nút Delete, nhưng attacker vẫn có thể gọi API trực tiếp. Gateway có thể xác minh token, nhưng service vẫn cần kiểm tra resource ownership và business rule.
+The UI can hide a Delete button, yet an attacker can still call the API directly. A gateway can validate a token, yet services must still check resource ownership and business rules.
 
-Phòng vệ theo lớp:
+Defense in depth:
 
-- Gateway: xác thực token, issuer/audience, coarse-grained scope.
-- Controller: kiểm tra action-level permission và request contract.
-- Service: kiểm tra ownership, tenant, relationship và business state.
-- Repository/query: giới hạn dữ liệu theo principal/tenant khi phù hợp.
-- Database: row-level security/constraint như defense-in-depth nếu kiến trúc hỗ trợ.
+- Gateway: validate tokens, issuer/audience, coarse-grained scopes.
+- Controller: check action-level permissions and request contracts.
+- Service: check ownership, tenant, relationships, and business state.
+- Repository/query: restrict data by principal/tenant where appropriate.
+- Database: row-level security/constraints as defense in depth if supported by the architecture.
 
-Không đặt toàn bộ authorization trong frontend. Không giả định gateway đã kiểm tra đủ mọi điều kiện nghiệp vụ.
+Never place all authorization in the frontend. Never assume the gateway checked every business condition.
 
-## 17. Java/Spring Security: phân biệt AuthN và AuthZ
+## 17. Java/Spring Security: separating AuthN and AuthZ
 
-Spring Security có thể xác minh authentication thông qua filter chain và áp dụng authorization ở request hoặc method level. Ví dụ:
+Spring Security can verify authentication through a filter chain and apply authorization at request or method levels. For example:
 
 ~~~java
 @Bean
@@ -423,9 +423,9 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Đoạn cấu hình xác thực bearer JWT và áp dụng coarse-grained authorization. hasRole("ADMIN") thường kiểm tra authority có prefix ROLE_; hasAuthority so khớp authority chính xác. Mapping claim thành authority phải được cấu hình rõ theo issuer.
+This configuration authenticates bearer JWTs and applies coarse-grained authorization. `hasRole("ADMIN")` typically checks authorities prefixed with `ROLE_`; `hasAuthority` matches the authority string exactly. Mapping claims to authorities must be explicitly configured per issuer.
 
-### Object-level authorization ở service
+### Object-level authorization in services
 
 ~~~java
 @Service
@@ -458,7 +458,7 @@ class InvoiceService {
 }
 ~~~
 
-Đây là ví dụ khung. Trong hệ thống multi-tenant, tốt hơn có thể truy vấn trực tiếp theo cả invoiceId và tenant đã được xác minh để giảm khả năng object bị nạp ngoài phạm vi. Policy vẫn cần kiểm tra membership/ownership nếu quyền phức tạp hơn tenant equality.
+This is a skeletal example. In multi-tenant systems, it is often better to query directly by both invoiceId and the verified tenant to reduce the chance of loading out-of-scope objects. Policies still must check membership/ownership when permissions go beyond tenant equality.
 
 ### Method security
 
@@ -469,150 +469,150 @@ public InvoiceView readInvoice(UUID invoiceId) {
 }
 ~~~
 
-Method annotation có thể bảo vệ chức năng ở mức coarse-grained. Nó không tự chứng minh caller sở hữu invoiceId. Cần kiểm tra object-level authorization trong service/domain layer.
+Method annotations can protect operations at a coarse-grained level. They do not prove the caller owns invoiceId. Object-level authorization still belongs in the service/domain layer.
 
-## 18. TOCTOU và authorization freshness
+## 18. TOCTOU and authorization freshness
 
-**Time-of-check-to-time-of-use (TOCTOU)** xảy ra khi policy được kiểm tra ở một thời điểm nhưng resource hoặc quyền thay đổi trước khi hành động thực sự commit.
+**Time-of-check-to-time-of-use (TOCTOU)** happens when policy is evaluated at one point, yet the resource or permission changes before the operation actually commits.
 
-Ví dụ:
+For example:
 
-1. Service kiểm tra An là owner của account A.
-2. Quyền ownership bị thu hồi hoặc account bị chuyển tenant.
-3. Một transaction khác vẫn tiếp tục chuyển tiền dựa trên kết quả cũ.
+1. Service checks that An is the owner of account A.
+2. Ownership is revoked or the account moves to another tenant.
+3. Another transaction proceeds to transfer money based on the stale check.
 
-Với hành động nhạy cảm:
+For sensitive actions:
 
-- Đặt authorization check gần điểm commit.
-- Dùng transaction/locking hoặc version check khi dữ liệu cần nhất quán.
-- Kiểm tra resource state và account/session version.
-- Giới hạn thời gian cache policy.
-- Invalidate cache khi role, membership hoặc ownership thay đổi.
-- Không dùng quyết định allow cũ cho một action khác.
+- Place authorization checks close to commit time.
+- Use transactions/locking or version checks when consistency is critical.
+- Check resource state and account/session versions.
+- Bound policy cache lifetimes.
+- Invalidate caches when roles, memberships, or ownership change.
+- Never reuse an old allow decision for a different action.
 
-Không phải mọi request đều cần khóa toàn bộ dữ liệu. Chọn consistency phù hợp với tác động nghiệp vụ và threat model.
+Not every request needs to lock all data. Choose consistency aligned with business impact and threat model.
 
-## 19. Authorization trong background jobs và service-to-service
+## 19. Authorization in background jobs and service-to-service calls
 
-Request không phải lúc nào cũng đến trực tiếp từ browser. Message queue, scheduler, webhook và worker cũng cần authorization.
+Requests do not always originate directly from browsers. Message queues, schedulers, webhooks, and workers also require authorization.
 
-Ví dụ:
+For example:
 
-- Worker xử lý invoice event cần xác định service principal và tenant của event.
-- Scheduled job có thể chạy với quyền hệ thống nhưng chỉ trên phạm vi đã định.
-- Webhook provider đã được xác thực bằng chữ ký nhưng event vẫn phải được kiểm tra có thuộc merchant/account hiện tại.
-- Admin job phải ghi actor, approver và reason.
+- Workers processing invoice events must establish the service principal and event tenant.
+- Scheduled jobs may run with system privileges yet only within a defined scope.
+- Webhook providers authenticated by signature still need verification that the event belongs to the current merchant/account.
+- Admin jobs must record actor, approver, and reason.
 
-Không coi message queue là trust boundary tuyệt đối. Message có thể bị replay, gửi nhầm tenant hoặc phát ra từ producer bị compromise. Xác minh producer, event identity, schema, tenant và business authorization.
+Do not treat message queues as absolute trust boundaries. Messages can be replayed, misrouted across tenants, or emitted by compromised producers. Verify producer, event identity, schema, tenant, and business authorization.
 
-## 20. Các lỗi authorization thường gặp
+## 20. Common authorization mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đăng nhập thành công được coi là có mọi quyền | Mọi user có thể truy cập chức năng ngoài phạm vi | Tách AuthN và AuthZ |
-| Chỉ ẩn nút ở UI | Gọi API trực tiếp vẫn thực hiện được | Enforce ở server/service |
-| Chỉ kiểm tra role, không kiểm tra object | IDOR/BOLA | Object-level ownership/relationship checks |
-| Tin tenantId từ request | Cross-tenant access | Lấy tenant từ principal/policy server-side |
-| Tin role claim chưa xác minh | Privilege escalation | Verify token và issuer claim mapping |
-| Scope được coi là quyền trên mọi object | Đọc dữ liệu user khác | Kết hợp scope với tenant/ownership |
-| Gateway allow là service bỏ qua policy | Business rule bị bypass | Kiểm tra quyền tại domain/service |
-| Workload credential quá rộng | Confused deputy và lateral movement | Audience/scope tối thiểu và delegation rõ |
-| Cache allow quá lâu | Quyền đã thu hồi vẫn còn hiệu lực | TTL/version/invalidation |
-| Không kiểm tra TOCTOU | Action commit sau khi quyền bị thu hồi | Recheck/version/transaction boundary |
-| Admin role dùng chung cho mọi môi trường | Cross-environment privilege | Tách role, client và environment |
-| Background job tin message tenant | Cross-tenant processing | Xác minh producer và tenant/resource binding |
-| Ẩn lỗi bằng cách trả dữ liệu rỗng | Khó phát hiện policy bypass | Decision rõ, audit và response nhất quán |
+| Treating sign-in as having all permissions | Any user accesses out-of-scope features | Separate AuthN and AuthZ |
+| Hiding buttons only in the UI | Direct API calls still succeed | Enforce at server/service |
+| Checking roles without checking objects | IDOR/BOLA | Object-level ownership/relationship checks |
+| Trusting tenantId from request | Cross-tenant access | Derive tenant server-side from principal/policy |
+| Trusting unverified role claims | Privilege escalation | Verify tokens and issuer claim mappings |
+| Treating scope as access to all objects | Reading other users' data | Combine scope with tenant/ownership |
+| Service skips policy because gateway allowed | Business rules bypassed | Enforce permissions in domain/service |
+| Overly broad workload credentials | Confused deputy and lateral movement | Minimal audience/scope and explicit delegation |
+| Caching allow decisions too long | Revoked permissions stay active | TTL/versioning/invalidation |
+| Ignoring TOCTOU | Actions commit after revocation | Recheck/version/transaction boundaries |
+| Reusing admin roles across environments | Cross-environment privilege | Separate roles, clients, and environments |
+| Background jobs trusting message tenants | Cross-tenant processing | Verify producer and tenant/resource binding |
+| Hiding failures by returning empty data | Hard to detect policy bypasses | Clear decisions, auditing, and consistent responses |
 
-## 21. Ma trận kiểm thử authentication và authorization boundary
+## 21. Authentication and authorization boundary test matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Không có credential tới endpoint protected | Authentication challenge/401 theo contract |
-| JWT sai chữ ký/issuer/audience/expiry | Authentication từ chối |
-| Token hợp lệ nhưng thiếu scope | Authorization từ chối |
-| User đăng nhập hợp lệ đọc object của user khác | Deny/404 theo policy |
-| User có role nhưng resource thuộc tenant khác | Deny |
-| Client gửi tenant ID khác tenant principal | Không thay đổi authorization context |
-| User có MFA nhưng không có admin role | Không truy cập admin endpoint |
-| Role claim từ issuer không được tin cậy | Không ánh xạ thành authority |
-| OAuth scope hợp lệ nhưng object ownership sai | Deny |
-| User bị offboard nhưng JWT chưa hết hạn | Policy/session version/introspection chặn theo SLA |
-| Membership bị thu hồi trong khi request đang chạy | Action nhạy cảm recheck/version policy |
-| Delegation hết hạn | Actor không còn được thực hiện delegated action |
-| Service credential hợp lệ nhưng subject không có quyền | Deny |
-| Webhook chữ ký hợp lệ nhưng event thuộc tenant khác | Deny hoặc quarantine |
-| Background job gửi resource ID ngoài phạm vi | Deny và audit |
-| Policy service unavailable cho thao tác nhạy cảm | Fail closed/fallback đã phê duyệt |
-| Authorization cache cũ sau revoke | Cache invalidation/version check chặn |
-| User đổi ID object trong URL | Không truy cập object khác |
-| Admin break-glass hết hạn | Quyền bị thu hồi |
-| Deny decision | Không tạo side effect và có reason code phù hợp |
+| No credentials to protected endpoint | Authentication challenge/401 per contract |
+| JWT with wrong signature/issuer/audience/expiry | Authentication rejects |
+| Valid token missing required scope | Authorization denies |
+| Valid signed-in user reads another user's object | Deny/404 per policy |
+| User has role but resource belongs to another tenant | Deny |
+| Client sends tenant ID differing from principal's tenant | Does not alter authorization context |
+| User has MFA without admin role | Cannot access admin endpoint |
+| Role claim from untrusted issuer | Not mapped to authority |
+| Valid OAuth scope but wrong object ownership | Deny |
+| User offboarded while JWT still unexpired | Policy/session version/introspection blocks within SLA |
+| Membership revoked while request in flight | Sensitive actions recheck/version policy |
+| Delegation expired | Actor can no longer execute delegated action |
+| Valid service credential yet subject lacks rights | Deny |
+| Webhook with valid signature for another tenant's event | Deny or quarantine |
+| Background job passes out-of-scope resource ID | Deny and audit |
+| Policy service unavailable for sensitive action | Fail closed/approved fallback |
+| Stale authorization cache after revocation | Cache invalidation/version check blocks |
+| User changes object ID in URL | Cannot access other objects |
+| Admin break-glass expires | Privileges revoked |
+| Deny decision | Produces no side effects and logs appropriate reason code |
 
-Kiểm thử cả positive và negative cases. Với mỗi action, cần thử principal đúng/sai, tenant đúng/sai, role đúng/sai, object owner khác nhau, token thiếu scope và trạng thái account thay đổi.
+Test both positive and negative cases. For each action, test valid/invalid principals, valid/invalid tenants, valid/invalid roles, differing object owners, tokens missing scopes, and account state changes.
 
-## 22. Tình huống phân tích
+## 22. Analysis scenarios
 
-### Tình huống A: user đăng nhập nhưng đọc hóa đơn người khác
+### Scenario A: signed-in user reads someone else's invoice
 
-An đăng nhập thành công. API GET /api/invoices/778 chỉ kiểm tra JWT hợp lệ rồi trả dữ liệu theo ID.
+An signs in successfully. API GET /api/invoices/778 checks only for a valid JWT and returns data by ID.
 
-**Phân tích:** AuthN đúng nhưng AuthZ thiếu object-level check. Cần kiểm tra tenant, ownership hoặc relationship ở service/query layer.
+**Analysis:** AuthN works, yet AuthZ lacks an object-level check. Tenant, ownership, or relationships must be verified at the service/query layer.
 
-### Tình huống B: MFA được dùng như quyền admin
+### Scenario B: MFA used as an admin permission
 
-Ứng dụng cho phép bất kỳ user nào có amr=mfa gọi endpoint admin.
+An application allows any user with amr=mfa to call admin endpoints.
 
-**Phân tích:** amr mô tả phương thức xác thực theo semantics issuer, không phải role. Cần role/permission riêng, và có thể thêm assurance/freshness làm điều kiện phụ.
+**Analysis:** amr describes authentication methods per issuer semantics, not roles. Separate roles/permissions are needed, with assurance/freshness optionally serving as supplementary conditions.
 
-### Tình huống C: scope rộng nhưng object không thuộc tenant
+### Scenario C: broad scope yet object belongs to another tenant
 
-Access token có invoices.read, nhưng invoice ID được gửi thuộc tenant khác.
+An access token carries invoices.read, while the submitted invoice ID belongs to another tenant.
 
-**Phân tích:** Scope chỉ cho phép loại API operation theo contract. Resource server vẫn phải kiểm tra tenant và object ownership.
+**Analysis:** Scopes permit only the API operation category per contract. The resource server must still check tenant and object ownership.
 
-### Tình huống D: service dùng quyền của chính nó thay user
+### Scenario D: service uses its own rights in place of user
 
-Document service có quyền đọc mọi file. User yêu cầu tải file bằng cách gửi tenant ID khác; service sử dụng workload token để đọc mà không kiểm tra user membership.
+A document service has permission to read every file. A user requests a file download by submitting another tenant ID; the service uses its workload token to read without checking user membership.
 
-**Phân tích:** Confused deputy. Kiểm tra user/subject trước khi dùng workload privilege, giới hạn delegation context và audit actor/subject.
+**Analysis:** Confused deputy. Verify user/subject before exercising workload privileges, bound delegation context, and audit actor/subject.
 
-### Tình huống E: quyền đã thu hồi nhưng cache vẫn allow
+### Scenario E: permissions revoked yet cache still allows
 
-Admin xóa membership của user. Một node khác giữ authorization cache cũ và tiếp tục cho phép sửa dữ liệu.
+An admin removes a user's membership. Another node holds a stale authorization cache and continues allowing data edits.
 
-**Phân tích:** Cần version hóa policy/relationship, cache TTL phù hợp và invalidation/event propagation. Với action quan trọng, kiểm tra trạng thái gần điểm commit.
+**Analysis:** Version policies/relationships, set appropriate cache TTLs, and propagate invalidations/events. For critical actions, verify state close to commit time.
 
-## 23. Quy trình thiết kế và vận hành
+## 23. Design and operational process
 
-Trước khi phát hành authorization policy, hãy xác định:
+Before releasing an authorization policy, establish:
 
-1. Principal/subject/actor/client được lấy từ nguồn nào?
-2. Authentication context nào cần cho action: assurance, auth_time, session hoặc sender binding?
-3. Resource và tenant được xác định từ nguồn authoritative nào?
-4. Action nào được phân biệt; có quyền read/write/delete/admin riêng không?
-5. Policy dùng RBAC, ABAC, ReBAC hay kết hợp?
-6. OAuth scope và role claim được map theo issuer contract nào?
-7. Object-level ownership và tenant isolation được enforce ở đâu?
-8. Có deny-by-default và least privilege không?
-9. Delegation có actor, subject, scope, resource và expiry rõ không?
-10. Workload/service identity có thể trở thành confused deputy không?
-11. Cache policy có version, TTL và invalidation khi revoke không?
-12. TOCTOU được xử lý tại transaction/commit boundary nào?
-13. Background job, webhook và queue consumer có authorization không?
-14. Deny/allow decision có audit, reason code và policy version không?
-15. Có kiểm thử IDOR/BOLA, cross-tenant access, privilege escalation và stale permission không?
+1. From which sources are principal/subject/actor/client derived?
+2. Which authentication context is required for the action: assurance, auth_time, session, or sender binding?
+3. From which authoritative sources are resource and tenant determined?
+4. Which actions are distinguished; are read/write/delete/admin permissions separated?
+5. Does the policy use RBAC, ABAC, ReBAC, or a combination?
+6. Under which issuer contract are OAuth scopes and role claims mapped?
+7. Where are object-level ownership and tenant isolation enforced?
+8. Are deny-by-default and least privilege in place?
+9. Does delegation specify actor, subject, scope, resource, and expiry?
+10. Could a workload/service identity become a confused deputy?
+11. Does the policy cache have versioning, TTL, and invalidation on revocation?
+12. At which transaction/commit boundary is TOCTOU handled?
+13. Do background jobs, webhooks, and queue consumers enforce authorization?
+14. Do deny/allow decisions produce audits, reason codes, and policy versions?
+15. Are IDOR/BOLA, cross-tenant access, privilege escalation, and stale permissions tested?
 
-## 24. Ghi nhớ trọng tâm
+## 24. Key takeaways
 
-- **Authentication xác minh danh tính; authorization quyết định quyền.** Hai bước liên quan nhưng không thể thay thế nhau.
-- **Đăng nhập thành công không có nghĩa được đọc mọi resource.** Mỗi action cần policy phù hợp.
-- **Principal, subject, actor và client có thể khác nhau.** Đặc biệt trong delegation và service-to-service.
-- **RBAC, ABAC và ReBAC giải quyết các chiều quyền khác nhau.** Ứng dụng thực tế thường kết hợp chúng.
-- **OAuth scope không thay object-level authorization.** Resource server vẫn kiểm tra tenant, ownership và business state.
-- **Deny by default và least privilege là nền tảng.** Không có rule allow rõ thì từ chối.
-- **Kiểm tra ở UI hoặc gateway là chưa đủ.** Enforce tại service/domain và nơi thực hiện side effect.
-- **IDOR/BOLA thường là lỗi AuthZ.** UUID khó đoán không thay kiểm tra ownership.
-- **Delegation phải ràng buộc actor, subject, resource, action và expiry.** Nếu không, service có thể thành confused deputy.
-- **Quyền có thể thay đổi giữa lúc check và commit.** Dùng version, transaction và cache invalidation phù hợp.
+- **Authentication verifies identity; authorization decides permissions.** The two steps are related yet cannot substitute for each other.
+- **Signing in successfully does not grant read access to every resource.** Every action needs an appropriate policy.
+- **Principal, subject, actor, and client can differ.** Especially in delegation and service-to-service calls.
+- **RBAC, ABAC, and ReBAC address different permission dimensions.** Practical applications typically combine them.
+- **OAuth scopes do not replace object-level authorization.** Resource servers still check tenant, ownership, and business state.
+- **Deny by default and least privilege are foundational.** Without an explicit allow rule, deny.
+- **Checks at the UI or gateway alone are insufficient.** Enforce at the service/domain and where side effects occur.
+- **IDOR/BOLA is fundamentally an AuthZ flaw.** Hard-to-guess UUIDs do not replace ownership checks.
+- **Delegation must bind actor, subject, resource, action, and expiry.** Otherwise, services become confused deputies.
+- **Permissions can change between check and commit.** Use appropriate versioning, transactions, and cache invalidation.
 
-Authentication cho biết request được thực hiện dưới danh tính nào và với mức bằng chứng ra sao. Authorization quyết định danh tính đó được làm gì, trên tài nguyên nào và trong điều kiện nào. Giữ ranh giới này rõ ràng giúp hệ thống tránh biến một lần đăng nhập hợp lệ thành quyền truy cập không giới hạn.
+Authentication tells you under which identity and evidence level a request is made. Authorization decides what that identity may do, on which resource, and under which conditions. Keeping this boundary clear prevents a valid login from turning into unrestricted access.

@@ -1,145 +1,145 @@
-# Key length — Độ dài khóa mật mã
+# Key Length — Cryptographic Key Length
 
-## 1. Key length là gì?
+## 1. What Is Key Length?
 
-**Key length (độ dài khóa)** là số bit dùng để biểu diễn một khóa mật mã theo quy ước của thuật toán hoặc hệ mật mã. Đây là một thông số quan trọng khi thiết kế hệ thống bảo vệ dữ liệu, nhưng **độ dài khóa không đồng nghĩa trực tiếp với mức độ an toàn của hệ thống**.
+**Key length** is the number of bits used to represent a cryptographic key according to the specification of an algorithm or cryptosystem. It is an important parameter when designing data protection systems, yet **key length does not directly equate to the security level of the system**.
 
-Với khóa đối xứng, độ dài khóa thường là số bit bí mật được cung cấp cho thuật toán. Chẳng hạn, AES-128 sử dụng khóa **128 bit (16 byte)**, AES-192 sử dụng **192 bit (24 byte)** và AES-256 sử dụng **256 bit (32 byte)**:
+For symmetric keys, key length is usually the number of secret bits supplied to the algorithm. For example, AES-128 uses a **128-bit (16-byte)** key, AES-192 uses **192-bit (24-byte)**, and AES-256 uses **256-bit (32-byte)**:
 
-| Thuật toán | Độ dài khóa | Kích thước khóa |
+| Algorithm | Key Length | Key Size |
 | --- | ---: | ---: |
-| AES-128 | 128 bit | 16 byte |
-| AES-192 | 192 bit | 24 byte |
-| AES-256 | 256 bit | 32 byte |
+| AES-128 | 128 bits | 16 bytes |
+| AES-192 | 192 bits | 24 bytes |
+| AES-256 | 256 bits | 32 bytes |
 
-Với mật mã bất đối xứng, cách xác định kích thước khóa phụ thuộc họ thuật toán. Ví dụ, **RSA-3072** có modulus RSA dài 3072 bit, còn **ECDSA dùng đường cong P-256** hoạt động trên các tham số đường cong xấp xỉ 256 bit. Hai hệ đó **không có cùng độ mạnh bảo mật chỉ vì một khóa có 3072 bit và khóa kia có 256 bit**.
+For asymmetric cryptography, how key size is specified depends on the algorithm family. For example, **RSA-3072** has a 3072-bit RSA modulus, whereas **ECDSA using curve P-256** operates over curve parameters of roughly 256 bits. Those two systems **do not have different security strengths simply because one key has 3072 bits and the other has 256 bits**.
 
-Trong chương **Thuật ngữ cốt lõi** của học phần quản lý khóa mật mã, cần phân biệt key length với những khái niệm liên quan: **security strength**, **entropy**, **key space**, độ dài **nonce/IV**, độ dài **authentication tag**, kích thước **chữ ký số** và độ dài **hash output**. Nhầm lẫn các giá trị này dẫn đến lựa chọn thuật toán, cấu hình KMS/HSM và kế hoạch vòng đời khóa không phù hợp.
+In the **Core Terminology** chapter of the cryptographic key management module, key length must be distinguished from related concepts: **security strength**, **entropy**, **key space**, **nonce/IV** length, **authentication tag** length, **digital signature** size, and **hash output** length. Confusing these values leads to inappropriate algorithm selection, KMS/HSM configuration, and key lifecycle planning.
 
-## 2. Bit, byte, không gian khóa và độ mạnh bảo mật
+## 2. Bits, Bytes, Key Space, and Security Strength
 
-### 2.1. Key space: có bao nhiêu khóa khả dĩ?
+### 2.1. Key Space: How Many Possible Keys Exist?
 
-Với một khóa đối xứng gồm **n bit được chọn độc lập và đồng đều**, không gian khóa có tối đa **2^n** giá trị:
+For a symmetric key consisting of **n bits chosen independently and uniformly**, the key space has at most **2^n** values:
 
-- Khóa 128 bit: **2^128** khóa khả dĩ.
-- Khóa 192 bit: **2^192** khóa khả dĩ.
-- Khóa 256 bit: **2^256** khóa khả dĩ.
+- 128-bit key: **2^128** possible keys.
+- 192-bit key: **2^192** possible keys.
+- 256-bit key: **2^256** possible keys.
 
-Số lượng khả dĩ tăng theo cấp số mũ. Thêm một bit **nhân đôi** kích thước không gian khóa; tăng từ 128 bit lên 256 bit làm số ứng viên tăng theo hệ số **2^128**.
+The number of possibilities grows exponentially. Adding one bit **doubles** the key space size; increasing from 128 bits to 256 bits increases candidate count by a factor of **2^128**.
 
-Tuy nhiên, lập luận trên chỉ mô tả không gian biểu diễn của khóa. Nó **không bảo đảm** khóa được tạo ngẫu nhiên, không đoán được hoặc thuật toán không có lỗ hổng.
+However, the reasoning above only describes the key's representation space. It **does not guarantee** the key was generated randomly, is unpredictable, or that the algorithm has no vulnerabilities.
 
-### 2.2. Security strength: độ mạnh bảo mật hiệu dụng
+### 2.2. Security Strength: Effective Security Strength
 
-**Security strength**, thường đo bằng bit, là mức công sức tính toán gần đúng mà một đối thủ cần để phá một mục tiêu bảo mật, trong mô hình tấn công và giả định cụ thể. Chẳng hạn, độ mạnh 128 bit thường được hiểu là chi phí tấn công ở quy mô khoảng **2^128** phép tính cơ bản theo mô hình tương ứng; đây không phải lời bảo đảm tuyệt đối rằng mọi cách tấn công đều cần chính xác chừng đó bước.
+**Security strength**, typically measured in bits, is the approximate amount of computational effort an adversary needs to break a security goal under a specific attack model and assumptions. For example, 128-bit strength is generally understood as an attack cost on the order of roughly **2^128** basic operations under the corresponding model; this is not an absolute guarantee that every attack method requires that exact number of steps.
 
-Đối với thuật toán đối xứng mạnh và khóa sinh đúng cách, độ dài khóa có thể gần tương ứng với độ mạnh chống dò khóa vét cạn. Với mật mã bất đối xứng, nhiều phép tấn công toán học hiệu quả hơn rất nhiều so với việc thử hết mọi giá trị của khóa nên **không thể so bit khóa trực tiếp**.
+For strong symmetric algorithms and properly generated keys, key length can closely correspond to brute-force resistance strength. For asymmetric cryptography, many mathematical attacks are far more efficient than exhaustively trying every key value, so **key bits cannot be compared directly**.
 
-Bảng sau cung cấp các mức **tương đương an toàn cổ điển gần đúng**, nhằm giúp chọn tham số. Các con số còn phụ thuộc giả định, thuật toán cụ thể và khuyến nghị đang áp dụng:
+The following table provides **approximate classical security equivalences** to assist parameter selection. Exact figures still depend on assumptions, specific algorithms, and currently applicable recommendations:
 
-| Mức độ mạnh cổ điển xấp xỉ | Khóa đối xứng AES | RSA (độ dài modulus) | ECC theo nhóm đường cong NIST |
+| Approximate Classical Strength | Symmetric AES Key | RSA (modulus length) | ECC per NIST Curve Group |
 | --- | --- | --- | --- |
-| 112 bit | — | RSA-2048 | Đường cong cỡ 224 bit, như P-224 |
-| 128 bit | AES-128 | RSA-3072 | P-256 |
-| 192 bit | AES-192 | RSA-7680 | P-384 |
-| 256 bit | AES-256 | RSA-15360 | P-521 |
+| 112 bits | — | RSA-2048 | ~224-bit curve, such as P-224 |
+| 128 bits | AES-128 | RSA-3072 | P-256 |
+| 192 bits | AES-192 | RSA-7680 | P-384 |
+| 256 bits | AES-256 | RSA-15360 | P-521 |
 
-**Cách đọc đúng:** RSA-3072 và P-256 có độ mạnh cổ điển *xấp xỉ* 128 bit, dù độ dài tham số rất khác nhau. RSA-2048 thường được đánh giá ở khoảng 112 bit; nó không cung cấp 2048 bit an toàn. P-521 có mức độ mạnh xấp xỉ 256 bit, không phải 521 bit.
+**How to read accurately:** RSA-3072 and P-256 have *approximately* 128-bit classical strength, despite vastly different parameter lengths. RSA-2048 is typically rated around 112 bits; it does not provide 2048 bits of security. P-521 has approximately 256-bit strength, not 521 bits.
 
-Các thuật toán hiện đại khác có cách biểu diễn riêng. **X25519** (trao đổi khóa) và **Ed25519** (chữ ký số) được thiết kế quanh mức bảo mật cổ điển xấp xỉ 128 bit; không suy ra độ mạnh chỉ bằng kích thước chuỗi byte chứa public key hoặc chữ ký.
+Other modern algorithms have their own representations. **X25519** (key exchange) and **Ed25519** (digital signatures) are designed around approximately 128-bit classical security; do not infer strength solely from the byte length of the public key or signature.
 
-### 2.3. Entropy: độ khó đoán thực tế của khóa
+### 2.3. Entropy: Actual Unpredictability of a Key
 
-**Entropy** phản ánh mức độ không chắc chắn của giá trị bí mật. Một khóa có định dạng 256 bit nhưng chỉ có thể được tạo từ vài triệu mật khẩu phổ biến không hề mang lại sức mạnh của khóa 256 bit ngẫu nhiên.
+**Entropy** reflects the level of uncertainty in a secret value. A key formatted as 256 bits that can only be produced from a few million common passwords delivers nowhere near the strength of a random 256-bit key.
 
-Ví dụ:
+Example:
 
-- **Khóa A:** 32 byte được sinh bằng bộ sinh số ngẫu nhiên dùng cho mật mã (CSPRNG), với nguồn entropy phù hợp.
-- **Khóa B:** Chuỗi mật khẩu ngắn được đệm thêm ký tự đến đủ 32 byte rồi dùng làm khóa AES-256.
+- **Key A:** 32 bytes generated by a cryptographically secure random number generator (CSPRNG), with an appropriate entropy source.
+- **Key B:** A short password string padded with characters to reach 32 bytes and then used as an AES-256 key.
 
-Cả hai có thể được API nhận là khóa dài 256 bit, nhưng **B dễ bị đoán hơn nhiều** vì không gian các mật khẩu thực tế quá nhỏ.
+Both may be accepted by an API as 256-bit keys, yet **B is far easier to guess** because the space of real passwords is far too small.
 
-Khi bắt buộc xuất phát từ mật khẩu, dùng **password-based key derivation function** phù hợp (ví dụ PBKDF2 với tham số đủ mạnh hoặc Argon2id khi môi trường cho phép), kết hợp salt ngẫu nhiên và chính sách mật khẩu. KDF tăng chi phí thử đoán và giúp chống các dạng tấn công nhất định, nhưng **không thể tự tạo thêm entropy vốn không có trong mật khẩu**. Khóa hệ thống nên được sinh trực tiếp bằng CSPRNG hoặc KMS/HSM khi có thể.
+When starting from a password is unavoidable, use an appropriate **password-based key derivation function** (e.g., PBKDF2 with sufficiently strong parameters or Argon2id where the environment permits), combined with a random salt and password policies. A KDF increases guessing cost and helps resist certain attack forms, yet **cannot create entropy that did not exist in the password**. System keys should be generated directly by a CSPRNG or KMS/HSM whenever possible.
 
-## 3. Key length theo từng nhóm thuật toán
+## 3. Key Length by Algorithm Family
 
-### 3.1. Mật mã đối xứng: AES
+### 3.1. Symmetric Cryptography: AES
 
-AES hỗ trợ đúng ba độ dài khóa: **128, 192, 256 bit**. Độ dài khóa ảnh hưởng số vòng xử lý nội bộ và biên độ bảo mật trước một số loại tấn công. Tuy nhiên, việc chọn AES-256 thay AES-128 không sửa được lỗi dùng nonce, mode hoặc cấp quyền.
+AES supports exactly three key lengths: **128, 192, and 256 bits**. Key length affects internal processing rounds and security margins against certain attack classes. However, choosing AES-256 over AES-128 does not fix errors in nonce usage, mode selection, or access grants.
 
-Trong nhiều hệ thống hiện đại, **AES-128** là lựa chọn có độ mạnh cao đối với tấn công cổ điển; **AES-256** thường được chọn khi chính sách hoặc yêu cầu bảo vệ dài hạn cần biên độ an toàn lớn hơn. Việc lựa chọn nên dựa trên mô hình đe dọa, quy định, thời gian tồn tại của dữ liệu và khả năng hỗ trợ của nền tảng.
+In many modern systems, **AES-128** is a high-strength choice against classical attacks; **AES-256** is often chosen when policies or long-term protection requirements demand a larger security margin. Selection should be based on threat model, regulations, data lifetime, and platform support.
 
-**AES-GCM** kết hợp mã hóa với xác thực dữ liệu. Ở đây có ít nhất ba tham số khác nhau:
+**AES-GCM** combines encryption with data authentication. Here there are at least three distinct parameters:
 
-| Tham số | Ví dụ phổ biến | Chức năng |
+| Parameter | Common Example | Function |
 | --- | --- | --- |
-| **Key length** | 128 hoặc 256 bit | Quy định kích thước khóa AES bí mật |
-| **Nonce/IV length** | 96 bit (12 byte) | Tạo giá trị riêng cho từng lần mã hóa dưới cùng một khóa |
-| **Authentication tag length** | 128 bit (16 byte) | Phát hiện ciphertext/AAD bị sửa hoặc không khớp |
+| **Key length** | 128 or 256 bits | Specifies the size of the secret AES key |
+| **Nonce/IV length** | 96 bits (12 bytes) | Creates a distinct value per encryption under the same key |
+| **Authentication tag length** | 128 bits (16 bytes) | Detects modified or mismatched ciphertext/AAD |
 
-**Chú ý:** Nonce 96 bit **không phải** khóa 96 bit; tag 128 bit **không có nghĩa** khóa AES chỉ dài 128 bit. Trong GCM, **tái sử dụng cùng một nonce với cùng một khóa** có thể gây hậu quả nghiêm trọng cho cả tính bí mật lẫn xác thực. Thay đổi key length không bù đắp được lỗi này.
+**Note:** A 96-bit nonce is **not** a 96-bit key; a 128-bit tag **does not mean** the AES key is only 128 bits long. In GCM, **reusing the same nonce with the same key** can have severe consequences for both confidentiality and authenticity. Changing key length does not compensate for this bug.
 
-### 3.2. Mật mã bất đối xứng: RSA
+### 3.2. Asymmetric Cryptography: RSA
 
-Với RSA, tên **RSA-2048**, **RSA-3072** hoặc **RSA-4096** thường chỉ số bit của **modulus n**, không phải số bit ngẫu nhiên độc lập của khóa riêng hay độ mạnh chống tấn công.
+For RSA, names like **RSA-2048**, **RSA-3072**, or **RSA-4096** usually denote the bit length of the **modulus n**, not independent random bits of the private key or attack resistance strength.
 
-RSA-3072 có độ mạnh cổ điển thường được ước tính quanh **128 bit**. RSA-4096 có modulus lớn hơn nhưng không đạt tương đương AES-256. Modulus lớn hơn cũng làm tăng kích thước khóa, ciphertext/chữ ký RSA và chi phí tính toán. Nếu hệ thống cần RSA, hãy chọn kích thước theo mức độ mạnh mong muốn và vòng đời dữ liệu, đồng thời kiểm tra khả năng hỗ trợ của KMS/HSM, thư viện và đối tác.
+RSA-3072 has classical strength typically estimated around **128 bits**. RSA-4096 has a larger modulus yet does not reach AES-256 equivalence. Larger moduli also increase key sizes, RSA ciphertext/signature sizes, and computational cost. If a system requires RSA, pick a size matching desired strength and data lifecycle, while verifying support across KMS/HSM, libraries, and partners.
 
-Độ dài khóa không thay thế cho lựa chọn **sơ đồ padding an toàn**: mã hóa RSA nên dùng sơ đồ phù hợp như RSA-OAEP khi áp dụng; chữ ký nên dùng sơ đồ và tham số như RSA-PSS theo yêu cầu hệ thống. Không dùng RSA “textbook” chỉ vì modulus lớn.
+Key length does not replace choosing a **secure padding scheme**: RSA encryption should use an appropriate scheme like RSA-OAEP when applicable; signatures should use schemes and parameters like RSA-PSS per system requirements. Never use "textbook" RSA simply because the modulus is large.
 
-### 3.3. Mật mã đường cong elliptic: ECC
+### 3.3. Elliptic Curve Cryptography: ECC
 
-Với ECC, kích thước tham số toán học thường nhỏ hơn RSA rất nhiều để đạt mức bảo mật cổ điển gần tương đương. Điều này có thể giúp giảm kích thước khóa/chữ ký và chi phí truyền tải, tùy thuật toán.
+With ECC, mathematical parameter sizes are typically much smaller than RSA to achieve roughly equivalent classical security. This can help reduce key/signature sizes and transmission overhead, depending on the algorithm.
 
-Ví dụ:
+Examples:
 
-- **ECDSA với P-256:** mức độ mạnh cổ điển xấp xỉ 128 bit.
-- **ECDSA với P-384:** mức độ mạnh cổ điển xấp xỉ 192 bit.
-- **ECDSA với P-521:** mức độ mạnh cổ điển xấp xỉ 256 bit.
-- **Ed25519:** chữ ký số có mức độ mạnh cổ điển xấp xỉ 128 bit.
-- **X25519:** cơ chế thỏa thuận khóa có mức độ mạnh cổ điển xấp xỉ 128 bit.
+- **ECDSA with P-256:** approximately 128-bit classical strength.
+- **ECDSA with P-384:** approximately 192-bit classical strength.
+- **ECDSA with P-521:** approximately 256-bit classical strength.
+- **Ed25519:** digital signatures with approximately 128-bit classical strength.
+- **X25519:** key agreement mechanism with approximately 128-bit classical strength.
 
-Kích thước byte được mã hóa của khóa công khai, khóa riêng, public point hoặc chữ ký **không nhất thiết bằng số bit bảo mật**. Đối với chữ ký số, ngoài tham số đường cong, cần xét nguồn sinh số ngẫu nhiên nếu thuật toán yêu cầu, cách xác minh danh tính, quản lý private key và khả năng thu hồi.
+Encoded byte lengths of public keys, private keys, public points, or signatures **do not necessarily equal security bit strength**. For digital signatures, beyond curve parameters, consider the random number source if required by the algorithm, identity verification, private key management, and revocation capability.
 
-### 3.4. HMAC, KDF và các khóa theo mục đích
+### 3.4. HMAC, KDFs, and Purpose-Specific Keys
 
-**HMAC** dùng khóa bí mật với hàm băm để xác thực thông điệp. Kích thước khóa HMAC, kích thước đầu ra hàm băm (ví dụ SHA-256) và độ dài MAC được truyền/lưu là ba khái niệm khác nhau. Khóa ngẫu nhiên 256 bit thường là lựa chọn thuận tiện cho HMAC-SHA-256, nhưng mức an toàn cụ thể còn phụ thuộc cách sử dụng và độ dài tag xác thực.
+**HMAC** uses a secret key with a hash function to authenticate messages. HMAC key size, hash output size (e.g., SHA-256), and transmitted/stored MAC length are three distinct concepts. A 256-bit random key is commonly a convenient choice for HMAC-SHA-256, though specific security still depends on usage and authentication tag length.
 
-Với **HKDF**, **DEK**, **KEK** hoặc khóa con sinh từ một bí mật gốc, phải xét **entropy của vật liệu đầu vào**, cách tách mục đích và độ dài đầu ra. Yêu cầu sinh khóa 256 bit từ bí mật nguồn yếu không làm tăng entropy lên 256 bit. Tránh tái sử dụng cùng một khóa cho mã hóa, ký/MAC và các môi trường độc lập khi thiết kế cho phép tách khóa.
+For **HKDF**, **DEK**, **KEK**, or subkeys derived from a root secret, consider **input material entropy**, purpose separation, and output length. Requesting 256-bit key derivation from a weak source secret does not raise entropy to 256 bits. Avoid reusing the same key for encryption, signing/MAC, and independent environments when design permits key separation.
 
-### 3.5. Mật mã hậu lượng tử: không so bit trực tiếp
+### 3.5. Post-Quantum Cryptography: Do Not Compare Bits Directly
 
-Các máy tính lượng tử đủ mạnh trong tương lai có thể ảnh hưởng nghiêm trọng đến các cơ chế dựa trên RSA và nhiều hệ đường cong elliptic. Khóa đối xứng cũng chịu ảnh hưởng của mô hình tấn công lượng tử nhưng không theo cách tương tự.
+Sufficiently powerful future quantum computers could severely impact mechanisms based on RSA and many elliptic-curve systems. Symmetric keys are also affected by quantum attack models, though not in the same manner.
 
-Các cơ chế mật mã hậu lượng tử như **ML-KEM** và **ML-DSA** dùng hệ tham số và mức an toàn riêng. Kích thước public key, private key, ciphertext hoặc chữ ký có thể lớn hơn đáng kể so với ECC nhưng **không đồng nghĩa** độ mạnh tăng theo tỷ lệ byte. Khi lập kế hoạch chuyển đổi, cần căn cứ chuẩn, mức an toàn, thuật toán được phê duyệt và khả năng tương thích thực tế, thay vì so độ dài chuỗi khóa.
+Post-quantum cryptographic mechanisms such as **ML-KEM** and **ML-DSA** use their own parameter sets and security levels. Public key, private key, ciphertext, or signature sizes can be substantially larger than ECC, yet that **does not mean** strength scales proportionally by bytes. When planning transitions, rely on standards, security levels, approved algorithms, and real compatibility rather than comparing key string lengths.
 
-## 4. Chọn key length trong hệ thống key management
+## 4. Choosing Key Length in Key Management Systems
 
-Mục tiêu không phải luôn chọn **con số lớn nhất**, mà là chọn tham số có mức an toàn phù hợp và duy trì được các thuộc tính đó trong toàn bộ vòng đời **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy** khóa.
+The goal is not always picking the **largest number**, but choosing parameters with appropriate security strength and maintaining those properties across the full lifecycle of **generation, provisioning, storage, usage, rotation, revocation, and destruction**.
 
-### 4.1. Những yếu tố quyết định
+### 4.1. Deciding Factors
 
-1. **Mức bảo vệ của dữ liệu:** Dữ liệu có mức nhạy cảm nào; hậu quả nếu bị giải mã hoặc giả mạo là gì?
-2. **Thời gian cần bảo mật:** Dữ liệu chỉ cần bảo vệ trong một phiên giao dịch hay phải giữ bí mật nhiều năm, kể cả sau khi bản mã bị lưu lại?
-3. **Loại phép toán:** Mã hóa AES, ký ECDSA/EdDSA, thỏa thuận khóa X25519, MAC HMAC hay wrap DEK bằng KEK đòi hỏi tham số khác nhau.
-4. **Năng lực hệ thống:** Thư viện Java, giao thức, máy khách, KMS/HSM và đối tác có hỗ trợ thuật toán/độ dài đó không?
-5. **Chính sách và quy định:** Áp dụng yêu cầu của tổ chức và chuẩn liên quan; kiểm tra bản khuyến nghị còn hiệu lực tại thời điểm thiết kế.
-6. **Khả năng thay khóa:** Cần biết thuật toán, định danh khóa, độ dài, phiên bản, dữ liệu phụ thuộc và kế hoạch chuyển đổi khi chính sách thay đổi.
+1. **Data protection level:** How sensitive is the data; what is the consequence if decrypted or forged?
+2. **Required confidentiality duration:** Does data only need protection for one session or must it stay secret for many years, even after ciphertexts are captured?
+3. **Operation type:** AES encryption, ECDSA/EdDSA signing, X25519 key agreement, HMAC MAC, or wrapping DEKs with KEKs require different parameters.
+4. **System capabilities:** Do Java libraries, protocols, clients, KMS/HSM, and partners support that algorithm/length?
+5. **Policies and regulations:** Apply organizational requirements and relevant standards; check recommendations in force at design time.
+6. **Key replaceability:** Must track algorithm, key ID, length, version, dependent data, and migration plan when policies change.
 
-Không thể tuyên bố một số bit luôn an toàn trong mọi hoàn cảnh. Chẳng hạn, khóa AES-256 bị ghi vào log hoặc bị cấp quyền giải mã cho mọi ứng dụng vẫn là thiết kế không an toàn.
+No single bit count can be declared always safe under all circumstances. For example, an AES-256 key written to logs or granted decrypt permission to all applications remains an insecure design.
 
-### 4.2. Trường hợp DEK và KEK trong envelope encryption
+### 4.2. DEK and KEK in Envelope Encryption
 
-Trong **envelope encryption**, **DEK (Data Encryption Key)** dùng để mã hóa dữ liệu, còn **KEK (Key Encryption Key)** dùng để mã hóa/bọc DEK. Cần xác định key length cho cả hai dựa trên thuật toán cụ thể.
+In **envelope encryption**, a **DEK (Data Encryption Key)** encrypts data, while a **KEK (Key Encryption Key)** encrypts/wraps the DEK. Key lengths must be determined for both based on their specific algorithms.
 
 ~~~mermaid
 flowchart TD
-    KMS["KMS/HSM giữ KEK<br/>theo chính sách truy cập"]
-    DEK["Sinh DEK AES-256<br/>256 bit = 32 byte"]
-    WRAP["Wrap DEK bằng KEK"]
-    DATA["Mã hóa dữ liệu bằng<br/>AES-256-GCM"]
-    STORE["Lưu ciphertext, nonce, tag,<br/>wrapped DEK, key ID và metadata"]
+    KMS["KMS/HSM holds KEK<br/>per access policy"]
+    DEK["Generate AES-256 DEK<br/>256 bits = 32 bytes"]
+    WRAP["Wrap DEK with KEK"]
+    DATA["Encrypt data with<br/>AES-256-GCM"]
+    STORE["Store ciphertext, nonce, tag,<br/>wrapped DEK, key ID, and metadata"]
     KMS --> WRAP
     DEK --> WRAP
     DEK --> DATA
@@ -147,23 +147,23 @@ flowchart TD
     DATA --> STORE
 ~~~
 
-Ví dụ, hệ thống chọn **DEK AES-256** vì muốn mức độ mạnh đối xứng 256 bit, còn KEK trong dịch vụ KMS có thể được cấu hình theo loại khóa/phương thức wrap khác nhau. Không được suy ra **KEK cũng dài 256 bit** chỉ từ việc DEK là AES-256; phải kiểm tra tài liệu của thuật toán và nhà cung cấp.
+For example, a system chooses an **AES-256 DEK** because it wants 256-bit symmetric strength, while the KEK in the KMS service may be configured with different key types/wrapping methods. Never infer that **the KEK is also 256 bits** solely because the DEK is AES-256; check the algorithm and provider documentation.
 
-Với khóa mới, API KMS/HSM có thể sinh và bảo vệ vật liệu khóa theo cấu hình. Với khóa cũ, việc **rotate KEK** có thể cho phép rewrap DEK mà không mã hóa lại toàn bộ dữ liệu; việc **rotate DEK** thường đòi hỏi mã hóa lại dữ liệu mà DEK bảo vệ. Đảm bảo vẫn truy cập được đúng phiên bản khóa giải mã các bản ghi cũ trước khi vô hiệu hóa/hủy.
+For new keys, KMS/HSM APIs can generate and protect key material per configuration. For old keys, **rotating a KEK** may allow rewrapping DEKs without re-encrypting all data; **rotating a DEK** typically requires re-encrypting the data the DEK protects. Ensure the exact key version for decrypting old records remains accessible before disabling/destroying.
 
-### 4.3. Độ dài khóa gắn với kiểm soát truy cập và kiểm toán
+### 4.3. Key Length Tied to Access Control and Auditing
 
-Key length chỉ là một thành phần của hệ thống bảo vệ khóa. Cần phối hợp:
+Key length is only one component of a key protection system. Coordinate with:
 
-- **Quyền truy cập tối thiểu:** Tách quyền Encrypt/Decrypt, Sign/Verify, GenerateDataKey, Rotate và Delete theo vai trò/workload.
-- **Chính sách không xuất khóa khi phù hợp:** Giữ private key hoặc KEK trong ranh giới KMS/HSM nếu khả thi; ứng dụng chỉ yêu cầu thao tác mật mã được phép.
-- **Kiểm toán:** Ghi ai tạo/sử dụng/xoay vòng/thay đổi quyền đối với key ID, loại khóa và thuật toán nào; **không ghi nguyên văn vật liệu khóa**.
-- **Theo dõi phiên bản và phụ thuộc:** Khi nâng từ RSA-2048 lên RSA-3072 hoặc thay DEK AES-128 bằng AES-256, xác định dữ liệu/chữ ký/chứng chỉ/cấu hình nào cần chuyển đổi.
-- **Phản ứng sự cố:** Khi khóa bị lộ, phải đánh giá và thay khóa, vô hiệu hóa quyền, xử lý dữ liệu liên quan; chỉ tăng kích thước khóa mới không khắc phục được tác hại của khóa cũ đã rò rỉ.
+- **Least privilege access:** Separate Encrypt/Decrypt, Sign/Verify, GenerateDataKey, Rotate, and Delete permissions by role/workload.
+- **Non-exportable policies where appropriate:** Keep private keys or KEKs within the KMS/HSM boundary when feasible; applications only request permitted cryptographic operations.
+- **Auditing:** Log who created/used/rotated/changed permissions for which key ID, key type, and algorithm; **never log verbatim key material**.
+- **Version and dependency tracking:** When upgrading from RSA-2048 to RSA-3072 or replacing AES-128 DEKs with AES-256, identify which data/signatures/certificates/configs need migration.
+- **Incident response:** When a key is compromised, evaluate and replace keys, revoke permissions, and handle affected data; merely increasing the new key size does not undo harm from the leaked old key.
 
-## 5. Ví dụ Java: tạo đúng khóa AES-256 và dùng AES-GCM
+## 5. Java Example: Creating a Proper AES-256 Key and Using AES-GCM
 
-Trong Java, **KeyGenerator** có thể sinh một khóa AES có độ dài yêu cầu thông qua provider mật mã. Ví dụ sau minh họa cách tạo **DEK AES-256 (32 byte)** bằng nguồn ngẫu nhiên dành cho mật mã rồi mã hóa/giải mã với AES-GCM:
+In Java, `KeyGenerator` can generate an AES key of a requested length via a cryptographic provider. The following example illustrates creating an **AES-256 DEK (32 bytes)** using a cryptographic random source and encrypting/decrypting with AES-GCM:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -181,12 +181,12 @@ public class KeyLengthDemo {
         keyGenerator.init(256, random);
         SecretKey dek = keyGenerator.generateKey();
 
-        // Chỉ để minh họa kích thước; không in nội dung khóa.
+        // Only for demonstrating size; do not print key contents.
         if (dek.getEncoded().length != 32) {
             throw new IllegalStateException("Expected a 256-bit AES key");
         }
 
-        byte[] nonce = new byte[12]; // Nonce GCM 96 bit, không phải key.
+        byte[] nonce = new byte[12]; // 96-bit GCM nonce, not key.
         random.nextBytes(nonce);
         byte[] aad = "tenant-17:record-42"
                 .getBytes(StandardCharsets.UTF_8);
@@ -197,7 +197,7 @@ public class KeyLengthDemo {
         encryptor.init(
                 Cipher.ENCRYPT_MODE,
                 dek,
-                new GCMParameterSpec(128, nonce) // Tag xác thực 128 bit.
+                new GCMParameterSpec(128, nonce) // 128-bit authentication tag.
         );
         encryptor.updateAAD(aad);
         byte[] ciphertextWithTag = encryptor.doFinal(input);
@@ -216,46 +216,46 @@ public class KeyLengthDemo {
 }
 ~~~
 
-Ở ví dụ trên:
+In the example above:
 
-- **256** trong **keyGenerator.init(256, random)** là độ dài khóa AES, tức 32 byte.
-- **12 byte** là kích thước nonce dùng với GCM; **128** trong **GCMParameterSpec** là độ dài tag xác thực.
-- **AAD** phải được cung cấp giống nhau khi mã hóa và giải mã. Nếu ciphertext, tag hoặc AAD bị thay đổi, quá trình kiểm tra xác thực phải thất bại.
-- Nonce phải **duy nhất cho mỗi lần mã hóa dưới cùng DEK**. Ví dụ tạo một nonce mới cho một lần mã hóa; ứng dụng sản xuất phải có chiến lược quản lý nonce và giới hạn lượng dữ liệu/lần mã hóa phù hợp, nhất là khi mã hóa rất nhiều bản ghi.
-- Đây là chương trình minh họa. Trong hệ thống thật, DEK cần được quản lý thời gian sống trong bộ nhớ; khóa lưu trữ phải được bảo vệ bằng KMS/HSM hoặc wrap an toàn. Không để DEK dạng rõ trong log, mã nguồn hoặc tệp cấu hình. Không dùng **getEncoded()** đối với khóa không cho xuất; API KMS/HSM có thể cung cấp thao tác mật mã trực tiếp.
+- **256** in `keyGenerator.init(256, random)` is the AES key length, i.e., 32 bytes.
+- **12 bytes** is the nonce size used with GCM; **128** in `GCMParameterSpec` is the authentication tag length.
+- **AAD** must be supplied identically during encryption and decryption. If ciphertext, tag, or AAD is modified, authentication verification must fail.
+- Nonce must be **unique for each encryption under the same DEK**. The example generates a fresh nonce for one encryption; production applications must have a nonce management strategy and appropriate limits on data/encryption counts, especially when encrypting massive numbers of records.
+- This is a demonstration program. In real systems, DEKs need memory lifetime management; stored keys must be protected by KMS/HSM or secure wrapping. Never leave plaintext DEKs in logs, source code, or configuration files. Do not call `getEncoded()` on non-exportable keys; KMS/HSM APIs can provide direct cryptographic operations.
 
-**Lưu ý về provider:** Trước khi triển khai, kiểm tra JDK, provider, chính sách môi trường và KMS/HSM có hỗ trợ AES-256/GCM hay không. Không làm giảm độ dài hoặc chuyển sang mode kém an toàn để “chạy được” khi yêu cầu bảo mật chưa được đánh giá lại.
+**Provider note:** Before deployment, verify that the JDK, provider, environment policy, and KMS/HSM support AES-256/GCM. Never reduce key length or switch to a weaker mode just to "make it run" without re-evaluating security requirements.
 
-## 6. Những nhầm lẫn thường gặp
+## 6. Common Misconceptions
 
-| Nhận định dễ nhầm | Vì sao sai hoặc chưa đủ | Cách hiểu đúng |
+| Confused Statement | Why It Is Wrong or Incomplete | Correct Understanding |
 | --- | --- | --- |
-| “RSA-2048 mạnh 2048 bit.” | Độ dài modulus không tương đương độ mạnh bảo mật. | RSA-2048 thường tương đương khoảng 112 bit an toàn cổ điển. |
-| “ECC P-256 yếu hơn RSA-3072 vì 256 nhỏ hơn 3072.” | Họ thuật toán có cấu trúc và cách tấn công khác nhau. | Cả hai đạt khoảng 128 bit an toàn cổ điển trong giả định phổ biến. |
-| “Mật khẩu được đệm lên 32 byte là khóa AES-256 an toàn.” | Kích thước chuỗi không bù entropy thấp. | Sinh khóa ngẫu nhiên bằng CSPRNG/KMS; nếu xuất phát từ mật khẩu, dùng KDF phù hợp. |
-| “Đặt GCM nonce dài 96 bit tức đang dùng key 96 bit.” | Nonce và khóa có vai trò khác nhau. | Key length, nonce length và tag length là các tham số riêng. |
-| “AES-256 ngăn được mọi kiểu tấn công.” | Rò rỉ khóa, cấp quyền sai, nonce trùng, lỗi ứng dụng vẫn gây tổn hại. | Kết hợp thuật toán với chính sách khóa, AEAD, quyền và giám sát. |
-| “Key length càng lớn thì hiệu năng luôn tốt hơn.” | Tùy thuật toán; kích thước lớn thường gây chi phí tính toán, lưu trữ hoặc truyền tải cao hơn. | Cân bằng yêu cầu an toàn, giao thức, hiệu năng và tương thích. |
-| “Dùng cùng kích thước khóa thì có thể thay thuật toán mà không đổi định dạng.” | RSA, ECC, AES và mật mã hậu lượng tử không có định dạng hay ý nghĩa bit tương ứng. | Quản lý rõ algorithm ID, key type, key size, version và quy trình migration. |
-| “Rotate khóa mới là dữ liệu cũ tự được bảo vệ lại.” | Bản mã có thể vẫn phụ thuộc khóa cũ hoặc KEK cũ. | Theo dõi key version, rewrap DEK hoặc re-encrypt theo loại khóa được đổi. |
+| "RSA-2048 is 2048-bit strong." | Modulus length does not equal security strength. | RSA-2048 is typically equivalent to roughly 112 bits of classical security. |
+| "ECC P-256 is weaker than RSA-3072 because 256 is smaller than 3072." | Algorithm families have different structures and attack methods. | Both achieve roughly 128 bits of classical security under common assumptions. |
+| "A password padded to 32 bytes is a secure AES-256 key." | String size does not compensate for low entropy. | Generate random keys via CSPRNG/KMS; if originating from a password, use an appropriate KDF. |
+| "Setting a 96-bit GCM nonce means using a 96-bit key." | Nonce and key serve different roles. | Key length, nonce length, and tag length are distinct parameters. |
+| "AES-256 prevents all types of attacks." | Key leaks, misconfigured permissions, duplicate nonces, and app bugs still cause harm. | Combine the algorithm with key policies, AEAD, permissions, and monitoring. |
+| "Larger key length always yields better performance." | Depends on algorithm; larger sizes usually incur higher compute, storage, or transmission costs. | Balance security requirements, protocol, performance, and compatibility. |
+| "Using the same key size allows swapping algorithms without changing formats." | RSA, ECC, AES, and post-quantum cryptography lack matching bit meanings or formats. | Explicitly manage algorithm ID, key type, key size, version, and migration workflows. |
+| "Rotating to a new key automatically re-protects old data." | Ciphertexts may still depend on old keys or old KEKs. | Track key versions, rewrap DEKs, or re-encrypt depending on the type of key changed. |
 
-## 7. Checklist lựa chọn và kiểm tra key length
+## 7. Checklist for Selecting and Checking Key Length
 
-Khi triển khai hoặc review một hệ thống mật mã, hãy xác nhận:
+When implementing or reviewing a cryptographic system, confirm:
 
-1. **Đúng loại khóa:** Đây là AES, HMAC, RSA, ECC, khóa ký, khóa trao đổi hay DEK/KEK?
-2. **Đúng thông số:** Bit đang chỉ số bit của key material, modulus, tham số đường cong, nonce, tag hay chữ ký?
-3. **Đúng độ mạnh:** Security strength phù hợp với loại dữ liệu, thời gian cần bảo vệ và chính sách hiện hành?
-4. **Đủ ngẫu nhiên:** Khóa được tạo bằng CSPRNG/KMS/HSM hoặc KDF có đầu vào, salt và tham số phù hợp?
-5. **Đúng cách sử dụng:** Mode/padding, nonce, AAD, xác thực danh tính và các điều kiện thuật toán có được áp dụng đầy đủ?
-6. **Đúng quyền:** Ai được sinh, sử dụng, xuất, xoay vòng, thu hồi hoặc hủy khóa? Những thao tác này có log kiểm toán?
-7. **Tương thích:** Java/JCE, KMS/HSM, protocol và bên liên quan có hỗ trợ đúng thuật toán và key length không?
-8. **Đổi được về sau:** Có key ID/version, kế hoạch migration, đọc lại dữ liệu cũ và khả năng ứng phó khi khóa bị lộ?
+1. **Right key type:** Is this AES, HMAC, RSA, ECC, signing key, key-exchange key, or DEK/KEK?
+2. **Right parameter:** Do bits refer to key material, modulus, curve parameters, nonce, tag, or signature?
+3. **Right strength:** Does security strength fit the data type, required protection duration, and current policies?
+4. **Sufficient randomness:** Was the key created by CSPRNG/KMS/HSM or a KDF with appropriate input, salt, and parameters?
+5. **Right usage:** Are mode/padding, nonce, AAD, identity authentication, and algorithm conditions fully applied?
+6. **Right permissions:** Who can generate, use, export, rotate, revoke, or destroy the key? Are these operations audit-logged?
+7. **Compatibility:** Do Java/JCE, KMS/HSM, protocols, and counterparties support the exact algorithm and key length?
+8. **Future replaceability:** Are there key ID/versions, migration plans, historical data reads, and compromise response readiness?
 
-## 8. Ghi nhớ
+## 8. Remember
 
-**Key length** mô tả kích thước một tham số khóa, còn **security strength** mô tả mức độ khó phá theo mô hình tấn công; **entropy** cho biết khóa thực sự khó đoán đến mức nào. Ba khái niệm này liên quan nhưng không thay thế cho nhau.
+**Key length** describes the size of a key parameter, whereas **security strength** describes difficulty to break under an attack model; **entropy** indicates how genuinely unpredictable the key is. These three concepts are related but not interchangeable.
 
-Một khóa **AES-256** dài 256 bit, một khóa **RSA-3072** có modulus 3072 bit và một khóa **ECC P-256** sử dụng tham số đường cong cỡ 256 bit. Tên gọi và số bit của chúng chỉ có ý nghĩa khi gắn với **thuật toán và mục đích sử dụng**.
+An **AES-256** key is 256 bits long, an **RSA-3072** key has a 3072-bit modulus, and an **ECC P-256** key uses curve parameters around 256 bits. Their names and bit counts only have meaning when tied to **algorithm and usage purpose**.
 
-Trong quản lý khóa thực tế, độ dài khóa chỉ là điểm khởi đầu. Thiết kế an toàn còn cần **nguồn sinh khóa đúng, mã hóa/xác thực đúng, kiểm soát truy cập, KMS/HSM, envelope encryption, kiểm toán, xoay vòng và quy trình thu hồi/hủy** phù hợp với toàn bộ vòng đời dữ liệu.
+In practical key management, key length is only the starting point. Secure design also requires **proper key generation sources, proper encryption/authentication, access control, KMS/HSM, envelope encryption, auditing, rotation, and revocation/destruction processes** aligned with the entire data lifecycle.

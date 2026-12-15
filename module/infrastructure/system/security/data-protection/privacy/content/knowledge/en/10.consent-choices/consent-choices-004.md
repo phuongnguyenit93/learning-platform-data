@@ -1,268 +1,268 @@
-# Tùy chọn mặc định và thiết kế không ép buộc
+# Privacy-Friendly Defaults and Non-Coercive Design
 
-> **Chương:** Đồng ý và lựa chọn  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_PRIVACY  
-> **Trọng tâm:** Thiết kế các lựa chọn xử lý dữ liệu cá nhân theo hướng bảo vệ quyền riêng tư ngay từ trạng thái mặc định; cho phép cá nhân đồng ý, từ chối hoặc thay đổi lựa chọn một cách thực chất, dễ hiểu và không bị ép buộc; bảo đảm giao diện và hệ thống phía sau hoạt động nhất quán.
+> **Chapter:** Consent and Choices  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY  
+> **Focus:** Designing personal data processing choices to protect privacy from the default state; enabling individuals to consent, refuse, or change choices substantively, understandably, and without coercion; ensuring interfaces and backend systems behave consistently.
 
-Một ứng dụng học tập muốn gửi bản tin và dùng lịch sử học để cá nhân hóa quảng cáo. Ở màn hình đăng ký, ứng dụng hiển thị hai lựa chọn đã được tích sẵn, nút “Đồng ý và tiếp tục” rất nổi bật và đường dẫn từ chối nhỏ khó thấy. Người dùng cần hoàn tất đăng ký nên có thể bấm tiếp mà không hiểu mình vừa cho phép điều gì. Trong khi đó, SDK quảng cáo đã tải và gửi sự kiện trước cả lúc màn hình lựa chọn xuất hiện.
+A learning app wants to send newsletters and use study history to personalize ads. On the signup screen, the app shows two pre-ticked options, a very prominent "Agree and continue" button, and a tiny, hard-to-spot refusal link. Users needing to finish registration may click through without understanding what they just permitted. Meanwhile, the advertising SDK has already loaded and sent events before the choice screen even appears.
 
-Tình huống này cho thấy **một tùy chọn trên giao diện không có giá trị bảo vệ nếu lựa chọn không tự do, thông tin không rõ ràng hoặc hệ thống xử lý dữ liệu trước khi đủ điều kiện**.
+This scenario shows that **a UI choice provides no protective value if the choice is not free, the notice is unclear, or the system processes data before conditions are met**.
 
-Chủ đề **“Tùy chọn mặc định và thiết kế không ép buộc”** nằm ở giao điểm của thiết kế trải nghiệm người dùng (UX), kỹ thuật phần mềm và trách nhiệm quyền riêng tư. Nó yêu cầu tổ chức kiểm soát không chỉ lời nhắc “Bạn có đồng ý không?”, mà cả **trạng thái mặc định, cách trình bày, số bước từ chối, cơ chế thay đổi ý định, lưu bằng chứng và hành vi thực tế của các luồng dữ liệu**.
+The topic **"Privacy-Friendly Defaults and Non-Coercive Design"** sits at the intersection of user experience (UX) design, software engineering, and privacy accountability. It requires organizations to control not just the "Do you agree?" prompt, but **default states, presentation, refusal steps, mechanisms for changing one's mind, evidence storage, and actual behavior of data flows**.
 
-Trong mô-đun **SECURITY_DATA_PROTECTION_PRIVACY**, các quyết định đó phải phù hợp với việc xác định mục đích, tối thiểu hóa dữ liệu, thông báo minh bạch, Privacy by Design, kiểm soát chia sẻ, lưu giữ, xóa, quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư.
+Within the **SECURITY_DATA_PROTECTION_PRIVACY** module, those decisions must align with purpose specification, data minimization, transparent notice, Privacy by Design, sharing controls, retention, deletion, data subject rights, and privacy impact assessment.
 
-> **Lưu ý pháp lý:** “Opt-in”, “opt-out”, “sự đồng ý”, “quyền phản đối” và “cấu hình bảo vệ quyền riêng tư mặc định” không có cùng ý nghĩa hoặc điều kiện trong mọi hệ thống pháp luật. Bài học trình bày nguyên tắc thiết kế và những tiêu chí thường gặp, có tham chiếu khái niệm trong GDPR khi hữu ích, **không giả định GDPR tự động áp dụng tại Việt Nam**. Phải xác định cơ sở xử lý, yêu cầu đối với dữ liệu cụ thể, tuổi của chủ thể, điều kiện hiệu lực của sự đồng ý và quyền của cá nhân theo quy định đang áp dụng trước khi quyết định cơ chế cho sản phẩm thật.
+> **Legal Note:** "Opt-in", "opt-out", "consent", "right to object", and "privacy-by-default configuration" do not carry identical meanings or conditions across all legal systems. This lesson presents design principles and common criteria, referencing GDPR concepts where helpful, **without assuming GDPR automatically applies in Vietnam**. One must determine the processing basis, requirements for specific data, subject age, consent validity conditions, and individual rights under applicable regulations before deciding mechanisms for a real product.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **thiết lập mặc định ưu tiên quyền riêng tư** và sự khác nhau giữa mặc định kỹ thuật, mặc định của giao diện và lựa chọn có hiệu lực về mặt xử lý.
-2. Phân biệt **opt-in**, **opt-out**, **từ chối**, **rút lại sự đồng ý**, **thay đổi tùy chọn** và các hoạt động không dựa trên sự đồng ý.
-3. Nhận diện những kiểu thiết kế tạo áp lực, đánh lừa, làm khó người dùng hoặc khiến họ vô tình chấp thuận một mục đích xử lý.
-4. Thiết kế lựa chọn theo từng mục đích, dễ hiểu, dễ sử dụng và không bắt người dùng chấp nhận mục đích không cần thiết để nhận dịch vụ chính khi không có căn cứ phù hợp.
-5. Hiện thực hóa tùy chọn bằng **trạng thái xử lý, API, SDK, queue, nhà cung cấp và hệ thống lưu trữ**, không chỉ bằng checkbox.
-6. Xây dựng cơ chế thay đổi hoặc rút lại lựa chọn, quản lý bằng chứng và thực hiện các quyền liên quan trên toàn bộ vòng đời dữ liệu cá nhân.
-7. Lập bảng kiểm UX – kỹ thuật – pháp lý và thực hiện rà soát Privacy by Design trước khi phát hành một luồng xin lựa chọn.
+1. Explain **privacy-first default settings** and the differences between technical defaults, UI defaults, and processing-effective choices.
+2. Distinguish **opt-in**, **opt-out**, **refusal**, **consent withdrawal**, **preference changes**, and activities not based on consent.
+3. Identify design patterns that create pressure, deceive, obstruct users, or cause accidental approval of a processing purpose.
+4. Design understandable, usable, per-purpose choices that do not force users to accept unnecessary purposes to receive the core service when no appropriate basis exists.
+5. Realize choices through **processing states, APIs, SDKs, queues, vendors, and storage systems**, not just checkboxes.
+6. Build mechanisms to change or withdraw choices, manage evidence, and execute related rights across the entire personal data lifecycle.
+7. Build a UX–technical–legal checklist and conduct a Privacy by Design review before releasing a choice-collection flow.
 
-## 2. Từ “quyền lựa chọn” đến kết quả xử lý thực tế
+## 2. From "Right to Choose" to Actual Processing Outcomes
 
-### 2.1. Tùy chọn mặc định là gì?
+### 2.1. What Is a Default Setting?
 
-**Tùy chọn mặc định (default setting)** là trạng thái sản phẩm áp dụng khi người dùng **chưa thực hiện lựa chọn tương ứng**. Nó có thể chi phối:
+A **default setting** is the state a product applies when a user **has not yet made the corresponding choice**. It can govern:
 
-- Tính năng có tự bật ngay khi cài đặt hay không.
-- Trường dữ liệu, sự kiện và định danh nào được thu ở nền.
-- Dữ liệu có được chia sẻ cho đối tác hoặc SDK không.
-- Thời hạn lưu và phạm vi hiển thị nội dung cá nhân.
-- Ai có thể xem thông tin, tham gia hồ sơ hoặc nhận thông báo.
-- Liệu một hoạt động tùy chọn có chỉ bắt đầu sau khi người dùng chủ động lựa chọn hay không.
+- Whether a feature auto-enables right upon installation.
+- Which data fields, events, and identifiers are collected in the background.
+- Whether data is shared with partners or SDKs.
+- Retention duration and visibility scope of personal content.
+- Who can view information, join profiles, or receive notifications.
+- Whether an optional activity starts only after the user actively selects it.
 
-Ví dụ, một tài khoản học tập mới được mặc định **không chia sẻ tiến độ học công khai** là lựa chọn quyền riêng tư ngay ở cấp tính năng. Nếu quảng cáo cá nhân hóa cần một sự đồng ý hợp lệ theo luật áp dụng, hệ thống có thể phải **chưa kích hoạt xử lý tùy chọn** trước khi có hành động đồng ý phù hợp.
+For example, a new learning account defaulting to **not sharing learning progress publicly** is a feature-level privacy choice. If personalized advertising requires valid consent under applicable law, the system may need to **keep optional processing unactivated** until an appropriate consent action occurs.
 
-Mặc định không chỉ là ô “đã tích” hay “chưa tích”. Nếu giao diện để ô trống nhưng SDK vẫn gửi dữ liệu tới bên quảng cáo từ lúc mở ứng dụng, thì **mặc định xử lý thực tế** không khớp với giao diện.
+Defaults are not merely a "checked" or "unchecked" box. If the UI leaves a box empty yet an SDK already transmits data to advertisers on app launch, then the **actual processing default** contradicts the UI.
 
-### 2.2. Thiết kế không ép buộc là gì?
+### 2.2. What Is Non-Coercive Design?
 
-**Thiết kế không ép buộc** giúp cá nhân ra quyết định trên cơ sở thông tin phù hợp và khả năng lựa chọn thực chất, thay vì dựa trên áp lực, đánh lừa, bất cân xứng thao tác hoặc sự phụ thuộc không cần thiết giữa các mục đích.
+**Non-coercive design** helps individuals make decisions based on appropriate information and genuine choice capability, rather than pressure, deception, interaction asymmetry, or unnecessary dependencies between purposes.
 
-Những nguyên tắc thực hành:
+Practical principles:
 
-1. **Hiểu được:** Người dùng biết mục đích nào được bật, loại dữ liệu, nhóm bên nhận và tác động đáng kể của lựa chọn.
-2. **Chủ động khi cần:** Nếu cơ sở xử lý yêu cầu hành động đồng ý khẳng định, giao diện không tự coi im lặng hoặc bỏ qua là đồng ý.
-3. **Tự do trong phạm vi luật áp dụng:** Không ràng buộc một mục đích không cần thiết vào dịch vụ chính theo cách khiến sự lựa chọn không còn thực chất.
-4. **Không đánh lừa:** Màu sắc, nhãn, thứ tự và nội dung không tạo ấn tượng sai rằng lựa chọn phụ là điều kiện bắt buộc.
-5. **Có thể thay đổi:** Người dùng tìm thấy nơi điều chỉnh và việc thay đổi có tác dụng thực tế đối với xử lý tương ứng.
-6. **Có thể kiểm chứng:** Tổ chức biết trạng thái đã lưu và các hệ thống có thực hiện đúng theo trạng thái đó hay không.
+1. **Understandable:** Users know which purposes are enabled, data categories, recipient groups, and significant impacts of the choice.
+2. **Active when required:** If the processing basis requires an affirmative consent action, the UI does not treat silence or skipping as consent.
+3. **Free within applicable law:** Do not tie an unnecessary purpose to the core service in a way that strips the choice of genuine substance.
+4. **Non-deceptive:** Colors, labels, ordering, and wording do not create the false impression that optional items are mandatory conditions.
+5. **Changeable:** Users can locate where to adjust settings and changes take real effect on corresponding processing.
+6. **Verifiable:** The organization knows what state is saved and whether systems enforce that exact state.
 
-Không phải mọi tình huống đều bắt buộc cung cấp hai nút giống hệt nhau hay cho phép tắt mọi xử lý. Điều kiện cụ thể phụ thuộc **mục đích, cơ sở xử lý và pháp luật áp dụng**. Tuy vậy, khi sản phẩm **thực sự xin một lựa chọn tùy chọn**, không nên thiết kế để người dùng bị dẫn dắt hoặc khó thực hiện quyền của mình.
+Not every scenario mandates two identical buttons or turning off every processing activity. Specific conditions depend on **purpose, processing basis, and applicable law**. Nevertheless, when a product **genuinely requests an optional choice**, it should not be designed to steer users or make exercising their rights difficult.
 
-## 3. Phân biệt các hình thức lựa chọn
+## 3. Distinguishing Forms of Choice
 
-| Khái niệm | Hành động của cá nhân | Ý nghĩa cần kiểm tra | Điều dễ nhầm |
+| Concept | Individual's Action | Meaning to Verify | Common Misconception |
 | --- | --- | --- | --- |
-| **Opt-in** | Chủ động bật hoặc lựa chọn tham gia một hoạt động | Có thể là một cách thu thập hành động đồng ý trong trường hợp pháp luật quy định | Không phải cứ nhấn một nút là sự đồng ý đã hợp lệ |
-| **Opt-out** | Chủ động tắt hoặc từ chối một hoạt động đang được đề xuất hoặc đang diễn ra | Có thể là quyền lựa chọn hoặc quyền phản đối theo điều kiện áp dụng | Không tự thay thế opt-in nếu luật đòi hỏi phải có đồng ý trước |
-| **Từ chối** | Không chấp thuận một mục đích khi được hỏi | Không được diễn giải thành đồng ý; xử lý tiếp theo phụ thuộc căn cứ thực tế | Không có lựa chọn không đồng nghĩa người dùng đã chấp nhận |
-| **Rút lại sự đồng ý** | Thay đổi quyết định đối với xử lý dựa trên sự đồng ý | Cần có cơ chế thực thi theo quy định áp dụng | Không đồng nghĩa xóa ngay mọi hồ sơ có cơ sở xử lý khác |
-| **Điều chỉnh tùy chọn** | Đổi kênh liên hệ, hiển thị hồ sơ, mức cá nhân hóa | Có thể là cấu hình sản phẩm, quyền của cá nhân hoặc một phần cơ chế đồng ý | Không phải mọi cài đặt đều là cơ sở xử lý pháp lý |
-| **Quyền phản đối/hạn chế** | Yêu cầu ngừng hoặc giới hạn một hoạt động trong điều kiện luật định | Cần quy trình tiếp nhận và đánh giá theo pháp luật | Không luôn giống cơ chế rút lại sự đồng ý |
-| **Xử lý theo căn cứ khác** | Có thể không được điều khiển bằng một checkbox đồng ý | Cần mục đích, cơ sở, thông báo và quyền thích hợp | Không vì thiếu checkbox mà mặc định hoạt động trái luật hoặc hợp pháp |
+| **Opt-in** | Actively enables or chooses to join an activity | Can be a way to capture consent action where prescribed by law | Clicking a button does not automatically make consent valid |
+| **Opt-out** | Actively turns off or rejects a proposed or ongoing activity | May be a choice right or right to object under applicable conditions | Does not automatically replace opt-in if law requires prior consent |
+| **Refusal** | Does not approve a purpose when asked | Must not be interpreted as consent; subsequent processing depends on actual basis | Making no choice does not mean the user accepted |
+| **Consent withdrawal** | Changes decision regarding consent-based processing | Needs enforcement mechanisms under applicable rules | Does not mean immediate deletion of all records having other processing bases |
+| **Adjusting preferences** | Changes contact channel, profile visibility, personalization level | May be a product configuration, individual right, or part of a consent mechanism | Not every setting is a legal processing basis |
+| **Right to object / restrict** | Requests stopping or limiting an activity under statutory conditions | Needs intake and legal assessment workflows | Not always identical to consent withdrawal |
+| **Processing on another basis** | May not be controlled by a consent checkbox | Needs appropriate purpose, basis, notice, and rights | Lack of a checkbox does not automatically make an activity unlawful or lawful |
 
-### 3.1. “Mặc định tắt” áp dụng cho điều gì?
+### 3.1. What Does "Off by Default" Apply To?
 
-Mặc định ưu tiên quyền riêng tư thường khuyến khích **không kích hoạt những hoạt động thu thập/chia sẻ không cần thiết** khi người dùng chưa lựa chọn. Trong trường hợp phải dựa vào một sự đồng ý khẳng định trước khi xử lý, hành vi chưa lựa chọn **không được xem như đã đồng ý**.
+Privacy-first defaults generally encourage **not activating unnecessary collection/sharing activities** before the user chooses. Where affirmative consent is required prior to processing, inaction **must not be treated as consent**.
 
-Nhưng không nên hiểu “mặc định tắt mọi xử lý dữ liệu”. Một dịch vụ có thể phải xử lý những thông tin cần để xác thực tài khoản, thực hiện đơn hàng, ngăn chặn lạm dụng hoặc đáp ứng nghĩa vụ theo cơ sở và điều kiện phù hợp. Những hoạt động đó phải được xác định riêng, minh bạch và tối thiểu hóa; không cần giả vờ chúng là tùy chọn quảng cáo.
+Yet this should not be misread as "turn off all data processing by default." A service may need to process information required to authenticate accounts, fulfill orders, prevent abuse, or meet obligations under appropriate bases and conditions. Those activities must be separately identified, transparent, and minimized; there is no need to pretend they are optional advertising choices.
 
-### 3.2. Một lựa chọn không đủ cho mọi mục đích
+### 3.2. One Choice Is Not Enough for Every Purpose
 
-Người dùng có thể muốn:
+Users may want to:
 
-- Nhận thông báo về đơn hàng nhưng không nhận email khuyến mãi.
-- Sử dụng gợi ý học tập trong ứng dụng nhưng không chia sẻ lịch sử học cho quảng cáo bên ngoài.
-- Cho phép đo hiệu năng bằng số liệu cần thiết nhưng không chấp nhận theo dõi hành vi phục vụ mục đích độc lập.
-- Hiển thị tên trong lớp học nhưng không công khai hồ sơ trên Internet.
+- Receive order notifications without promotional emails.
+- Use in-app study recommendations without sharing study history for external advertising.
+- Allow performance measurement via necessary metrics without accepting behavioral tracking for independent purposes.
+- Display their name in a classroom without making their profile public on the Internet.
 
-Nếu các mục đích có sự khác biệt đáng kể, sản phẩm cần đánh giá yêu cầu **phân tách lựa chọn và thông tin** theo luật áp dụng. Tránh gom mọi mục đích vào một câu “Tôi đồng ý sử dụng dữ liệu của mình”.
+When purposes differ significantly, the product must assess requirements to **separate choices and notices** under applicable law. Avoid bundling every purpose into "I agree to the use of my data."
 
-## 4. Sự đồng ý phải có ý nghĩa thực chất
+## 4. Consent Must Carry Substantive Meaning
 
-Trong những khuôn khổ như GDPR, một sự đồng ý hợp lệ có các đặc tính như **tự nguyện, cụ thể, được thông tin và được thể hiện bằng hành động khẳng định rõ ràng**; một số hoạt động có yêu cầu bổ sung. Đây là chuẩn tham chiếu để nhận diện rủi ro thiết kế, không phải tuyên bố áp dụng nguyên xi cho mọi quốc gia.
+In frameworks such as GDPR, valid consent exhibits characteristics such as **freely given, specific, informed, and expressed by an unambiguous affirmative action**; some activities have extra requirements. This serves as a reference benchmark to identify design risks, not a claim of verbatim application in every country.
 
-### 4.1. Tự nguyện: người dùng có thật sự được quyết định?
+### 4.1. Freely Given: Can the User Really Decide?
 
-Một lựa chọn dễ bị nghi ngờ về tính tự nguyện nếu:
+A choice becomes questionable in voluntariness if:
 
-- Người dùng bị ép đồng ý với mục đích độc lập để sử dụng dịch vụ chính, dù mục đích đó không cần thiết và không có cơ sở phù hợp khác.
-- Họ chịu bất lợi không được giải thích hoặc không tương xứng chỉ vì từ chối mục đích tùy chọn.
-- Quan hệ giữa các bên tạo ra áp lực đáng kể, ví dụ trong một số bối cảnh lao động hoặc dịch vụ thiết yếu.
-- Nút từ chối bị che giấu, bị làm mờ, hoặc người dùng phải trải qua nhiều bước thuyết phục.
-- Màn hình xuất hiện lặp lại quá mức sau khi đã từ chối, gây mệt mỏi để người dùng bấm đồng ý.
+- Users are forced to consent to an independent purpose to use the core service, even though that purpose is unnecessary and lacks another appropriate basis.
+- They suffer unexplained or disproportionate disadvantage merely for refusing an optional purpose.
+- Power dynamics between parties create substantial pressure, such as in certain employment contexts or essential services.
+- The refuse button is hidden, dimmed, or users face multi-step persuasion hurdles.
+- Prompts reappear excessively after refusal, causing fatigue so the user clicks agree.
 
-Không thể xác định tính tự nguyện chỉ bằng cách kiểm tra một checkbox. Cần đánh giá **bối cảnh dịch vụ, quan hệ giữa các bên, hệ quả từ chối và hành trình thật**.
+Voluntariness cannot be verified merely by inspecting a checkbox. Evaluate **service context, party relationships, refusal consequences, and the real user journey**.
 
-### 4.2. Cụ thể: đồng ý với hoạt động nào?
+### 4.2. Specific: Consenting to Which Activity?
 
-Thông tin nên phân biệt các hoạt động đủ để cá nhân hiểu mình lựa chọn gì. Ví dụ:
+Information should distinguish activities clearly enough for individuals to understand what they are choosing. For example:
 
-- Nhận bản tin ưu đãi qua email.
-- Cá nhân hóa gợi ý khóa học từ lịch sử học trong nền tảng.
-- Chia sẻ sự kiện sử dụng với nhà cung cấp quảng cáo theo mục đích được mô tả.
+- Receiving promotional newsletters via email.
+- Personalizing course recommendations from study history within the platform.
+- Sharing usage events with an advertising provider for the described purpose.
 
-Không nên trộn các hoạt động có mục đích, dữ liệu, bên nhận hoặc hệ quả khác nhau thành một khối “đồng ý tất cả” duy nhất mà không xem xét khả năng lựa chọn riêng theo yêu cầu áp dụng.
+Do not mix activities having differing purposes, data, recipients, or consequences into a single "agree to all" block without considering separate choice options under applicable requirements.
 
-### 4.3. Được thông tin: thông tin ngắn nhưng không mơ hồ
+### 4.3. Informed: Brief Info Yet Unambiguous
 
-Người dùng thường cần biết **ai** xử lý, **để làm gì**, **dữ liệu nào**, **bên nhận hoặc nhóm bên nhận nào**, **thời hạn hoặc tiêu chí lưu**, **cách thay đổi lựa chọn** và những nội dung khác mà luật liên quan yêu cầu. Có thể dùng cách trình bày nhiều lớp:
+Users typically need to know **who** processes, **for what**, **which data**, **which recipients or recipient categories**, **retention periods or criteria**, **how to change choices**, and other items required by relevant law. A layered presentation can be used:
 
-- **Lớp ngắn ở thời điểm quyết định:** Mục đích, ảnh hưởng chính và lựa chọn có sẵn.
-- **Lớp chi tiết có thể mở:** Loại dữ liệu, công cụ, bên nhận, thời hạn, quyền, thông tin liên hệ và chính sách.
+- **Short layer at decision time:** Purpose, main impacts, and available choices.
+- **Expandable detail layer:** Data categories, tools, recipients, retention, rights, contact info, and policy.
 
-Phân lớp giúp dễ đọc nhưng **không được dùng để che giấu** thông tin quan trọng trong một đường dẫn khó nhận thấy. Những lời mô tả như “cải thiện trải nghiệm” hoặc “đối tác tin cậy” thường chưa giải thích đủ một hoạt động theo dõi hoặc chia sẻ cụ thể.
+Layering aids readability but **must not be used to hide** key info behind an inconspicuous link. Descriptions like "improve experience" or "trusted partners" typically fail to adequately explain a specific tracking or sharing activity.
 
-### 4.4. Hành động khẳng định, nếu được yêu cầu
+### 4.4. Affirmative Action, When Required
 
-Khi luật yêu cầu hành động đồng ý khẳng định, các cơ chế như **checkbox chưa tích mà người dùng chủ động tích**, **nút bật có mô tả rõ**, hoặc **lựa chọn có hiệu lực được xác định** có thể phù hợp tùy ngữ cảnh. Không mặc định rằng:
+When law requires an affirmative consent action, mechanisms like an **unchecked box actively ticked by the user**, an **explicitly described toggle**, or a **defined effective choice** may fit depending on context. Do not assume that:
 
-- Checkbox đã được tích sẵn.
-- Im lặng, tiếp tục cuộn hoặc đóng thông báo.
-- Một lựa chọn mặc định bị ẩn.
-- Việc cài đặt ứng dụng hoặc đăng ký tài khoản.
+- Pre-ticked checkboxes,
+- Silence, continued scrolling, or dismissing a notice,
+- A hidden default selection, or
+- Installing the app or registering an account
 
-…tự đáp ứng điều kiện đồng ý. Trong các trường hợp cần sự đồng ý, phải đánh giá **cách biểu đạt hành động và bằng chứng tương ứng** theo luật áp dụng.
+…automatically satisfy consent conditions. Where consent is needed, assess **how the action is expressed and the corresponding evidence** under applicable law.
 
-### 4.5. Có thể rút lại hoặc thay đổi
+### 4.5. Able to Be Withdrawn or Changed
 
-Đối với xử lý dựa trên sự đồng ý, việc rút lại phải được tổ chức hỗ trợ theo điều kiện và mức thuận tiện do pháp luật áp dụng quy định. Một chuẩn thực hành là **không khiến việc từ chối/rút lại khó hơn một cách bất hợp lý so với đồng ý**.
+For consent-based processing, withdrawal must be supported by the organization under conditions and ease prescribed by applicable law. A practical benchmark is **not making refusal or withdrawal unreasonably harder than consenting**.
 
-Ví dụ, nếu người dùng có thể tham gia chương trình tiếp thị bằng một thao tác trong ứng dụng, không nên yêu cầu họ gọi điện nhiều lần hoặc gửi thư giấy chỉ để ngừng một hoạt động đó khi không có lý do phù hợp.
+For example, if users can join a marketing program with one action in the app, do not require multiple phone calls or postal letters just to stop that activity when no valid reason exists.
 
-## 5. Những mô thức thiết kế gây ép buộc hoặc đánh lừa
+## 5. Coercive or Deceptive Design Patterns
 
-Các kỹ thuật thao túng lựa chọn thường được gọi là **deceptive patterns** hoặc **dark patterns**. Cần phân tích **tác động thực tế lên khả năng lựa chọn**, thay vì chỉ nhìn vào hình thức giao diện.
+Techniques that manipulate choices are commonly called **deceptive patterns** or **dark patterns**. Analyze **actual impact on choice capability**, rather than merely inspecting UI styling.
 
-| Mô thức rủi ro | Tình huống ví dụ | Vì sao có vấn đề | Cách thiết kế lại |
+| Risk Pattern | Example Scenario | Why Problematic | Redesign Approach |
 | --- | --- | --- | --- |
-| **Tích sẵn** | “Nhận quảng cáo” đã được bật khi đăng ký | Dễ khiến người dùng bị xem là chấp thuận dù chưa hành động | Chưa bật xử lý cần opt-in khi chưa có lựa chọn hợp lệ |
-| **Bất cân xứng nổi bật** | Nút “Đồng ý tất cả” lớn, từ chối là chữ nhỏ khó thấy | Có thể dẫn dắt quyết định và làm giảm khả năng từ chối thực chất | Trình bày rõ các phương án được yêu cầu, dễ tìm và dễ thao tác |
-| **Thêm bước gây cản trở** | Đồng ý một cú nhấp; từ chối phải đi qua nhiều trang | Làm từ chối khó hơn không cần thiết | Tối giản số bước và kiểm tra hành trình |
-| **Gây cảm giác tội lỗi** | “Không, tôi không quan tâm việc giúp chúng tôi phát triển” | Dùng cảm xúc để tạo áp lực thay vì giải thích mục đích | Dùng nhãn trung lập như “Không tham gia” |
-| **Gộp mục đích** | Một checkbox cho giao dịch, quảng cáo và chia sẻ đối tác | Khó hiểu phạm vi, thiếu lựa chọn theo mục đích | Tách mục đích độc lập và giải thích hệ quả |
-| **Tái hỏi liên tục** | Hỏi lại mỗi lần mở ứng dụng sau khi từ chối | Tạo mệt mỏi nhằm đổi quyết định | Lưu lựa chọn hợp lệ và chỉ hỏi lại khi có lý do thích hợp |
-| **Ngôn ngữ hai nghĩa** | “Tắt không theo dõi” với công tắc bật | Người dùng dễ hiểu ngược trạng thái | Dùng nhãn khẳng định rõ: “Cho phép quảng cáo cá nhân hóa” |
-| **Đồng ý giả** | Nút “Tắt theo dõi” nhưng SDK vẫn gửi sự kiện | Giao diện không phản ánh xử lý thực tế | Chặn ngay tại nguồn, xác minh luồng bên nhận |
-| **Chặn dịch vụ sai mục đích** | Bắt đồng ý phân tích quảng cáo mới được đọc tài liệu | Có thể tạo ràng buộc không phù hợp hoặc ảnh hưởng tính tự nguyện | Tách tính năng cốt lõi và xử lý tùy chọn khi cần |
-| **Chôn cất quyền rút lại** | Chỉ tìm được cách đổi lựa chọn sau nhiều màn hình ẩn | Làm mất khả năng thay đổi thực chất | Có điểm truy cập ổn định trong phần cài đặt quyền riêng tư |
+| **Pre-ticked** | "Receive ads" already enabled at signup | Risks treating users as consenting without action | Leave opt-in processing off until valid choice exists |
+| **Prominence asymmetry** | Huge "Agree all" button; refuse is tiny low-contrast text | Can steer decisions and weaken genuine refusal | Clearly present required options, easy to spot and click |
+| **Obstructive extra steps** | Agree in one click; refuse spans multiple pages | Makes refusal unnecessarily difficult | Minimize steps and audit journeys |
+| **Confirmshaming** | "No, I don't care about helping us grow" | Uses emotional pressure instead of explaining purpose | Use neutral labels like "Do not participate" |
+| **Bundled purposes** | One checkbox for transactions, ads, and partner sharing | Obscures scope; lacks per-purpose choice | Separate independent purposes and explain consequences |
+| **Repeated nagging** | Re-asks every app launch after refusal | Causes fatigue to flip decisions | Store valid choices and re-ask only with proper justification |
+| **Double-negative wording** | "Disable do-not-track" with an on toggle | Users easily invert state meaning | Use clear positive labels: "Allow personalized advertising" |
+| **Fake consent** | "Tracking off" button yet SDK still sends events | UI contradicts actual processing | Block at source, verify downstream recipient flows |
+| **Misplaced service gating** | Must consent to ad analytics to read documentation | May create improper tie-ins or undermine voluntariness | Separate core features and optional processing where needed |
+| **Buried withdrawal** | Choice changes hidden behind obscure nested screens | Erodes genuine ability to change mind | Provide a stable entry point in privacy settings |
 
-**Lưu ý:** Bảng là công cụ phát hiện rủi ro UX. Kết luận hành vi cụ thể có vi phạm pháp luật hay không phải dựa trên quy định áp dụng, loại xử lý, người dùng, ngữ cảnh và bằng chứng.
+**Note:** This table is a UX risk-detection tool. Determining whether specific conduct violates law depends on applicable regulations, processing type, users, context, and evidence.
 
-### 5.1. Cẩn trọng với lời giải thích “để miễn phí dịch vụ”
+### 5.1. Caution Regarding the "To Keep Service Free" Rationale
 
-Một sản phẩm có thể có mô hình kinh doanh phụ thuộc quảng cáo, thuê bao hoặc nhiều gói dịch vụ. Tuy nhiên, **mô hình thương mại không tự giải quyết câu hỏi sự đồng ý có tự nguyện hay không** và không tự làm mọi hình thức theo dõi cần thiết cho hợp đồng.
+A product may have a business model relying on ads, subscriptions, or tiered plans. However, **a commercial model does not automatically settle whether consent is freely given** nor automatically make every form of tracking necessary for a contract.
 
-Khi có lựa chọn “trả phí hoặc đồng ý”, cần đánh giá chuyên môn theo pháp luật và hoàn cảnh cụ thể, gồm dịch vụ tương đương, khả năng lựa chọn thực tế, hệ quả đối với cá nhân và yêu cầu liên quan. Không dùng bài học này để kết luận mặc định mọi mô hình như vậy đều hợp lệ hoặc đều bất hợp lệ.
+When presenting a "pay or consent" choice, conduct specialized assessment under applicable law and specific circumstances, including equivalent services, genuine choice capability, individual consequences, and relevant rules. Do not use this lesson to conclude by default that all such models are either valid or invalid.
 
-### 5.2. Không dùng quyền truy cập thiết bị để thay thế đồng ý về mục đích
+### 5.2. Never Substitute Device Permissions for Purpose Consent
 
-Một ứng dụng có thể yêu cầu quyền truy cập vị trí từ hệ điều hành để hiển thị bản đồ. Người dùng cấp quyền cho ứng dụng dùng vị trí **không tự có nghĩa** họ đồng ý chia sẻ lịch sử vị trí cho nhà quảng cáo hoặc dùng để lập hồ sơ dài hạn. Quyền hệ điều hành và cơ sở/điều kiện xử lý dữ liệu cho từng mục đích cần được xét riêng.
+An app may request OS location permission to display a map. A user granting the app access to location **does not automatically mean** they consent to sharing location history with advertisers or building long-term profiles. OS permissions and data processing bases/conditions for each purpose must be assessed separately.
 
-## 6. Thiết kế mặc định ưu tiên quyền riêng tư
+## 6. Privacy-First Default Design
 
-### 6.1. Tách xử lý cần cho dịch vụ khỏi xử lý tùy chọn
+### 6.1. Separating Service-Necessary Processing from Optional Processing
 
-Một sản phẩm nên có **bản đồ mục đích**, ví dụ:
+A product should maintain a **purpose map**, for example:
 
-| Mục đích | Dữ liệu có thể liên quan | Vai trò trong hành trình | Thiết kế mặc định cần cân nhắc |
+| Purpose | Data Potentially Involved | Role in Journey | Default Design to Consider |
 | --- | --- | --- | --- |
-| Xác thực tài khoản | Thông tin đăng nhập, trạng thái phiên | Thực hiện và bảo vệ tài khoản | Chỉ xử lý mức cần thiết trên cơ sở phù hợp; minh bạch |
-| Giao đơn hàng | Mã đơn, địa chỉ khi chọn giao, liên hệ phù hợp | Thực hiện yêu cầu giao dịch | Không hỏi địa chỉ trước khi cần; không gửi trường thừa |
-| Gửi thông báo trạng thái đơn | Mã đơn và kênh liên hệ cần thiết | Thực hiện thông báo giao dịch | Không tự gộp với email tiếp thị |
-| Nhận bản tin ưu đãi | Email và lựa chọn tham gia | Mục đích truyền thông riêng | Nếu phải dựa vào opt-in, không kích hoạt khi chưa đồng ý |
-| Cá nhân hóa quảng cáo | Sự kiện, định danh và dữ liệu hành vi theo thiết kế | Mục đích có thể độc lập với dịch vụ cốt lõi | Không tự bật khi chưa đủ điều kiện; giảm dữ liệu và người nhận |
-| Đo hiệu năng thiết yếu | Sự kiện kỹ thuật, thống kê lỗi phù hợp | Vận hành/an ninh hoặc đo hiệu năng | Xác định đúng cơ sở, tối thiểu hóa và hạn lưu; không gộp với quảng cáo |
-| Hiển thị hồ sơ công khai | Tên hiển thị và nội dung được chọn | Tính năng chia sẻ | Ưu tiên phạm vi riêng tư mặc định khi phù hợp; giải thích trước khi công khai |
+| Account authentication | Credentials, session state | Deliver and protect account | Process only what is necessary on appropriate basis; stay transparent |
+| Order fulfillment | Order ID, shipping address when delivery chosen, contact info | Execute transaction request | Do not ask address prematurely; do not send surplus fields |
+| Order status notifications | Order ID and needed contact channel | Deliver transaction notices | Never auto-bundle with marketing emails |
+| Promotional newsletters | Email and opt-in preference | Separate communication purpose | If opt-in required, do not activate without consent |
+| Ad personalization | Events, identifiers, behavioral data by design | Purpose potentially independent of core service | Do not auto-enable before conditions met; minimize data and recipients |
+| Essential performance metrics | Technical events, suitable error stats | Operations/security or performance measurement | Identify proper basis, minimize, limit retention; do not bundle with ads |
+| Public profile display | Display name and chosen content | Sharing feature | Prefer private default scope where appropriate; explain before publishing |
 
-Đây là **ví dụ phân tích thiết kế**, không khẳng định các hoạt động trong bảng luôn dựa trên cùng một cơ sở pháp lý hay có thể thu tất cả dữ liệu nêu trên.
+This is a **design analysis example**; it does not claim every listed activity always shares the same legal basis or may collect all mentioned data.
 
-### 6.2. “Không có lựa chọn” không có nghĩa “từ chối” trong mọi trường hợp
+### 6.2. "No Choice Yet" Does Not Mean "Refusal" in Every Case
 
-Đối với một mục đích chỉ được xử lý sau khi có sự đồng ý hợp lệ, hệ thống phải xem **chưa đồng ý** là chưa đủ điều kiện để kích hoạt xử lý đó. Về mặt lưu trữ trạng thái, có thể phân biệt **chưa hỏi/chưa quyết định** với **đã từ chối** để tránh hỏi lại vô lý hoặc đưa ra kết luận sai về lịch sử lựa chọn.
+For a purpose processed only after valid consent, the system must treat **not yet consented** as insufficient to activate that processing. For state storage, **not asked/undecided** can be distinguished from **declined** to avoid nagging prompts or misinterpreting choice history.
 
-Tuy nhiên, không được tự động áp dụng logic này lên hoạt động sử dụng cơ sở khác mà luật cho phép, hoặc biến trạng thái “từ chối quảng cáo” thành “từ chối xử lý đơn hàng”.
+However, do not blindly apply this logic to activities using another legally permitted basis, nor turn "declined ads" into "declined order processing."
 
-### 6.3. Mặc định riêng tư còn liên quan phạm vi công khai
+### 6.3. Privacy Defaults Also Govern Public Visibility
 
-Ví dụ trong nền tảng học tập:
+Examples in a learning platform:
 
-- Hồ sơ mới không tự công khai email cho tất cả người học.
-- Tên hiển thị có thể được chọn riêng nếu tính năng học nhóm yêu cầu.
-- Tiến độ học hoặc kết quả cá nhân không tự xuất hiện trên bảng xếp hạng công khai nếu chưa có cơ chế phù hợp.
-- Không mặc định chia sẻ vị trí hoặc danh bạ để “kết nối bạn học”.
+- New profiles do not auto-expose email addresses to all learners.
+- Display names can be chosen separately if group-study features require them.
+- Study progress or individual scores do not auto-appear on public leaderboards without appropriate mechanisms.
+- Location or contacts are not shared by default to "connect study buddies."
 
-Những quyết định này là một phần của **Privacy by Default**: giới hạn phạm vi thu thập, truy cập và chia sẻ khi chưa có nhu cầu hoặc điều kiện phù hợp.
+These decisions belong to **Privacy by Default**: limiting collection, access, and sharing scope when no need or valid condition exists.
 
-## 7. Thiết kế giao diện lựa chọn minh bạch và dễ tiếp cận
+## 7. Designing Transparent, Accessible Choice Interfaces
 
-### 7.1. Tên nút phải nói đúng hành động
+### 7.1. Button Labels Must State the True Action
 
-Tên như “Chấp nhận quảng cáo cá nhân hóa”, “Từ chối quảng cáo cá nhân hóa”, “Lưu lựa chọn” thường dễ hiểu hơn “Tôi đồng ý”, “Tiếp tục” hoặc những câu phủ định kép.
+Labels like "Accept personalized ads", "Decline personalized ads", and "Save choices" are usually clearer than "I agree", "Continue", or double negatives.
 
-Giao diện phải phân biệt **“tiếp tục dùng dịch vụ”**, **“lưu tùy chọn”** và **“đồng ý xử lý cho một mục đích”**. Nếu một nút có nhiều tác động, phải giải thích rõ để không khiến thao tác điều hướng bị hiểu thành đồng ý.
+Interfaces must distinguish **"continue using service"**, **"save preferences"**, and **"consent to processing for a purpose"**. If a button triggers multiple effects, explain clearly so navigation actions are not mistaken for consent.
 
-### 7.2. Trình bày các phương án tương xứng
+### 7.2. Presenting Balanced Options
 
-Khi một hoạt động thực sự yêu cầu lựa chọn giữa đồng ý và không đồng ý:
+When an activity genuinely requires choosing between consent and non-consent:
 
-- Các phương án cần dễ tìm, không bị che khuất hoặc khiến người dùng nhầm.
-- Nội dung từ chối không mang tính gây tội lỗi.
-- Có thể xem chi tiết và điều chỉnh từng mục đích khi yêu cầu áp dụng.
-- Tránh tạo đường vòng nhiều bước hoặc yêu cầu xác nhận lặp lại để làm khó từ chối.
-- Xác nhận lựa chọn rõ ràng, không tự bật lại sau khi chuyển màn hình hoặc cập nhật ứng dụng.
+- Options must be easy to find, unobscured, and non-misleading.
+- Refusal wording must not induce guilt.
+- Details and per-purpose adjustments must be accessible where required.
+- Avoid multi-step detours or repetitive confirmations making refusal harder.
+- Confirm choices clearly and never silently re-enable them after screen transitions or app updates.
 
-Khả năng tiếp cận (accessibility) là yêu cầu quan trọng: nhãn rõ, độ tương phản, điều hướng bàn phím, trạng thái focus, thông tin cho trình đọc màn hình và hoạt động trên màn hình nhỏ.
+Accessibility is a key requirement: clear labels, contrast, keyboard navigation, focus indicators, screen-reader information, and usability on small screens.
 
-### 7.3. Nội dung giải thích theo từng mục đích
+### 7.3. Purpose-by-Purpose Explanations
 
-Ví dụ:
+Examples:
 
-| Mô tả mơ hồ | Cách diễn đạt rõ hơn |
+| Vague Description | Clearer Wording |
 | --- | --- |
-| “Cải thiện dịch vụ” | “Đo số lần chức năng tải bài học bị lỗi để phát hiện và sửa lỗi; xem chi tiết dữ liệu được dùng” |
-| “Ưu đãi và đối tác” | “Gửi bản tin khuyến mãi qua email; bạn có thể ngừng nhận trong phần Cài đặt” |
-| “Cá nhân hóa trải nghiệm” | “Dùng lịch sử xem bài trong ứng dụng để đề xuất khóa học phù hợp” |
-| “Chia sẻ dữ liệu với đối tác” | “Chia sẻ những sự kiện và mã định danh được mô tả cho nhóm nhà cung cấp quảng cáo theo mục đích này” |
+| "Improve service" | "Count how often lesson loading fails to detect and fix bugs; view details on data used" |
+| "Offers and partners" | "Send promotional newsletters via email; you can stop receiving them in Settings" |
+| "Personalize experience" | "Use in-app lesson-viewing history to recommend suitable courses" |
+| "Share data with partners" | "Share the described events and identifiers with advertising providers for this purpose" |
 
-Không dùng câu minh họa như một thông báo hợp pháp sẵn có; phải kiểm tra loại dữ liệu, bên nhận, thời gian lưu, quyền và điều kiện thực tế. Ví dụ, nếu một SDK tự động chuyển IP hoặc ID thiết bị, mô tả “chỉ đo số lượt” có thể chưa phản ánh đúng hoạt động.
+Do not use sample sentences as ready-made legal notices; verify actual data categories, recipients, retention times, rights, and conditions. For example, if an SDK automatically transmits IP addresses or device IDs, saying "only counts views" may misrepresent the activity.
 
-### 7.4. Thiết kế nhiều lớp nhưng không giấu lựa chọn
+### 7.4. Layered Design Without Hiding Choices
 
-Có thể có một lớp tóm tắt và một màn hình “Tùy chỉnh”. Nhưng **không dùng nút “Tùy chỉnh” để biến từ chối thành một mê cung**: nếu luật đòi hỏi cơ chế từ chối ở lớp đầu, phải thực hiện theo đó; nếu không, vẫn cần đánh giá khả năng lựa chọn thực chất và yêu cầu thiết kế công bằng.
+A summary layer and a "Customize" screen may exist. Yet **never use a "Customize" button to turn refusal into a maze**: if law requires a refusal control on the first layer, implement it there; otherwise, still evaluate genuine choice capability and fair design requirements.
 
-Với những mục đích có nhiều nhà cung cấp, phải kiểm tra cách tổ chức danh sách và quyền lựa chọn để người dùng hiểu được phạm vi, không buộc họ mở hàng trăm mục mơ hồ để tìm nút cần thiết.
+For purposes involving numerous vendors, review list organization and controls so users grasp the scope without having to open hundreds of vague items to find needed toggles.
 
-## 8. Ví dụ HTML: lựa chọn chưa bật sẵn
+## 8. HTML Example: Unchecked-by-Default Choices
 
-Đoạn HTML dưới minh họa một màn hình lựa chọn cho **hai mục đích tùy chọn** trong ứng dụng học tập. Nó không thu sự đồng ý hợp lệ một cách tự động; để dùng trong sản phẩm, cần bổ sung cơ sở xử lý, nội dung thông báo, ghi nhận lựa chọn, quyền và tích hợp với các hệ thống xử lý tương ứng.
+The HTML snippet below illustrates a choice screen for **two optional purposes** in a learning app. It does not automatically capture valid consent; production use requires adding processing bases, notice content, choice recording, rights, and backend integrations.
 
 ~~~html
 <form method="post" action="/privacy/preferences">
-  <h2>Lựa chọn quyền riêng tư</h2>
+  <h2>Privacy Choices</h2>
   <p>
-    Các tùy chọn dưới đây không bắt buộc để truy cập bài học.
-    Bạn có thể thay đổi trong Cài đặt quyền riêng tư.
+    The options below are optional for accessing lessons.
+    You can change them anytime in Privacy Settings.
   </p>
 
   <fieldset>
-    <legend>Các hoạt động tùy chọn</legend>
+    <legend>Optional activities</legend>
 
     <div>
       <input type="checkbox" id="news" name="marketingEmail"
              value="yes">
-      <label for="news">Nhận bản tin khóa học qua email</label>
+      <label for="news">Receive course newsletters via email</label>
       <p id="news-desc">
-        Chúng tôi dùng địa chỉ email để gửi bản tin nếu bạn chọn tham gia.
+        We use your email address to send newsletters if you opt in.
       </p>
     </div>
 
@@ -270,97 +270,97 @@ Với những mục đích có nhiều nhà cung cấp, phải kiểm tra cách 
       <input type="checkbox" id="recs" name="personalizedRecs"
              value="yes">
       <label for="recs">
-        Dùng lịch sử học để gợi ý khóa học trong ứng dụng
+        Use study history to recommend courses in the app
       </label>
       <p id="recs-desc">
-        Lựa chọn này không quyết định việc bạn có thể học khóa đã mua hay không.
+        This choice does not affect your access to purchased courses.
       </p>
     </div>
   </fieldset>
 
-  <button type="submit" name="choice" value="save">Lưu lựa chọn</button>
+  <button type="submit" name="choice" value="save">Save choices</button>
   <button type="submit" name="choice" value="decline-optional">
-    Không tham gia các hoạt động tùy chọn
+    Do not join optional activities
   </button>
 </form>
 ~~~
 
-Điểm thiết kế:
+Design notes:
 
-1. Không có thuộc tính **checked** cho mục đích được minh họa là cần opt-in.
-2. Có cách **không tham gia** rõ ràng, không yêu cầu người dùng tích từng ô chỉ để từ chối.
-3. Hai mục đích độc lập được mô tả và lựa chọn riêng.
-4. Không gắn quyền sử dụng bài học vào hành động đồng ý tiếp thị.
-5. Nút “Lưu lựa chọn” cần được máy chủ xử lý chính xác; **không được hiểu thiếu trường gửi lên là đồng ý**.
+1. No **checked** attribute on purposes illustrated as requiring opt-in.
+2. Clear **opt-out / non-participation** action without forcing users to interact with every checkbox just to decline.
+3. Two independent purposes described and selected separately.
+4. Access to lessons is not conditioned on marketing consent.
+5. "Save choices" must be processed accurately by the server; **missing submitted fields must never be interpreted as consent**.
 
-Để cải thiện khả năng tiếp cận, triển khai thực tế cần liên kết nhãn và phần mô tả với các trường (ví dụ qua quan hệ mô tả phù hợp), xử lý thông báo lỗi/thành công, bảo vệ CSRF, kiểm tra phiên và hiển thị trạng thái lựa chọn hiện tại. Giao diện cần rõ nghĩa khi người dùng quay lại thay đổi lựa chọn.
+To improve accessibility, production implementations need programmatic associations between labels, descriptions, and controls (e.g., via appropriate description relationships), error/success handling, CSRF protection, session validation, and current choice state display. The UI must stay clear when users return to change choices.
 
-## 9. Trạng thái lựa chọn và vấn đề “chưa quyết định”
+## 9. Choice States and the "Undecided" Problem
 
-### 9.1. Không chỉ có true/false
+### 9.1. More Than True/False
 
-Một cờ nhị phân có thể không thể hiện đầy đủ lịch sử:
+A binary flag fails to represent full history:
 
-- **unknown:** Chưa có lựa chọn có thể sử dụng làm bằng chứng cho mục đích đang xét.
-- **granted:** Đã có hành động chấp thuận phù hợp và được ghi nhận trong phạm vi điều kiện áp dụng.
-- **denied:** Người dùng đã từ chối hoặc rút lựa chọn cho mục đích đang xét.
-- **needs_review:** Mục đích, thông báo, nhà cung cấp hoặc các điều kiện đã thay đổi khiến trạng thái cũ chưa thể dùng ngay cho phạm vi mới.
+- **unknown:** No usable choice yet as evidence for the purpose under review.
+- **granted:** Appropriate affirmative action recorded within applicable conditions.
+- **denied:** User refused or withdrew the choice for that purpose.
+- **needs_review:** Purpose, notice, vendor, or conditions changed such that prior state cannot immediately apply to the new scope.
 
-**unknown** và **denied** có thể cùng dẫn đến trạng thái kỹ thuật “không gửi sự kiện quảng cáo” trong một luồng cần opt-in, nhưng **khác nhau về lịch sử và thông điệp giao diện**. Khi người dùng đã từ chối, không nên cứ coi họ là “chưa được hỏi” để hiển thị lời nhắc lặp lại vô hạn.
+**unknown** and **denied** may both yield the technical effect "do not send ad events" in an opt-in flow, yet **differ in history and UI messaging**. Once users refuse, do not keep treating them as "unasked" to show endless prompts.
 
-### 9.2. Vòng đời đề xuất
+### 9.2. Proposed Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Unknown
-    Unknown --> Granted: Hành động đồng ý hợp lệ
-    Unknown --> Denied: Từ chối
-    Granted --> Denied: Rút lại
-    Denied --> Granted: Đồng ý mới, khi phù hợp
-    Granted --> NeedsReview: Mục đích hoặc phạm vi thay đổi
-    Denied --> NeedsReview: Mục đích hoặc phạm vi thay đổi
-    NeedsReview --> Granted: Lựa chọn hợp lệ cho phạm vi mới
-    NeedsReview --> Denied: Không tham gia
+    Unknown --> Granted: Valid consent action
+    Unknown --> Denied: Refusal
+    Granted --> Denied: Withdrawal
+    Denied --> Granted: New consent, when appropriate
+    Granted --> NeedsReview: Purpose or scope changed
+    Denied --> NeedsReview: Purpose or scope changed
+    NeedsReview --> Granted: Valid choice for new scope
+    NeedsReview --> Denied: Do not participate
 ~~~
 
-Đây là mô hình thiết kế, không yêu cầu luật nào cũng phải có đúng bốn trạng thái. Với hoạt động có **cơ sở khác sự đồng ý**, cần mô hình quyền hoặc quy trình riêng; không ép mọi xử lý vào sơ đồ “Granted/Denied”.
+This is a design model, not a mandate that every law use four exact states. For activities having **a basis other than consent**, use an appropriate rights or workflow model; do not force every processing activity into a "Granted/Denied" diagram.
 
-### 9.3. Định nghĩa phạm vi của một lựa chọn
+### 9.3. Defining the Scope of a Choice
 
-Một lựa chọn nên có khả năng gắn với:
+A choice should be linkable to:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| **purpose_id** | Mục đích cụ thể nào? |
-| **purpose_version** | Mô tả/điều kiện của mục đích tại thời điểm người dùng quyết định? |
-| **subject_reference** | Trạng thái thuộc người hoặc tài khoản nào, với mức định danh cần thiết? |
-| **choice_status** | Chưa xác định, đã đồng ý, đã từ chối hay cần xem xét lại? |
-| **captured_at** | Lựa chọn được ghi nhận khi nào? |
-| **collection_surface** | Ở ứng dụng, web, email, thiết bị hoặc luồng nào? |
-| **notice_reference** | Nội dung thông báo và danh sách mục đích đã được trình bày? |
-| **effective_from** | Từ thời điểm nào các luồng xử lý phải thay đổi? |
-| **recipients_scope** | Các hệ thống hoặc nhóm nhà cung cấp nào nằm trong phạm vi? |
-| **evidence** | Bằng chứng tối thiểu có thể xác minh được tính hợp lệ, không thu dư dữ liệu? |
+| **purpose_id** | Which specific purpose? |
+| **purpose_version** | Which purpose description/conditions at decision time? |
+| **subject_reference** | Which person or account, at the needed identification level? |
+| **choice_status** | Undecided, granted, denied, or needs review? |
+| **captured_at** | When was the choice recorded? |
+| **collection_surface** | In which app, web page, email, device, or flow? |
+| **notice_reference** | Which notice content and purpose list were shown? |
+| **effective_from** | From when must processing flows change? |
+| **recipients_scope** | Which systems or provider categories lie within scope? |
+| **evidence** | Minimal verifiable proof of validity without over-collecting data? |
 
-Không nên lưu toàn bộ thông tin thiết bị, địa chỉ IP chi tiết hoặc ảnh chụp màn hình chứa dữ liệu cá nhân trong hồ sơ lựa chọn nếu không cần thiết hoặc không có cơ sở phù hợp. **Chứng minh lựa chọn** không có nghĩa lập thêm một kho theo dõi cá nhân vô hạn.
+Do not store full device profiles, granular IP addresses, or screenshots containing personal data in choice records unless necessary with an appropriate basis. **Proving choices** does not mean building an unbounded personal tracking database.
 
-## 10. Thực thi lựa chọn trong kỹ thuật: kiểm soát ở nguồn
+## 10. Technical Enforcement of Choices: Control at the Source
 
-Một luồng xin sự đồng ý có thể thất bại theo nhiều cách: màn hình hiển thị chính xác nhưng script tải quá sớm; giao diện lưu trạng thái nhưng API không kiểm tra; nhà cung cấp vẫn giữ sự kiện trong queue; hoặc người dùng rút lại nhưng những SDK đang chạy không nhận thông báo thay đổi.
+A consent flow can fail in many ways: the screen looks right yet scripts load too early; UI saves state yet APIs skip checks; vendors retain queued events; or users withdraw while running SDKs never receive notice of change.
 
-### 10.1. Nguyên tắc kỹ thuật
+### 10.1. Technical Principles
 
-1. **Phân loại mục đích trước:** Chỉ những hoạt động được xác định là cần lựa chọn theo điều kiện áp dụng mới dùng cơ chế chặn/cho phép tương ứng.
-2. **Không kích hoạt sớm:** Đối với luồng phải có sự đồng ý trước xử lý, chặn thu thập và chuyển dữ liệu tùy chọn cho đến khi có trạng thái hợp lệ.
-3. **Kiểm tra ở máy chủ:** Không dựa vào checkbox hoặc mã JavaScript phía client như bằng chứng duy nhất cho việc được quyền gửi dữ liệu.
-4. **Tách mục đích:** Một trạng thái đồng ý bản tin không tự cấp quyền dùng dữ liệu cho quảng cáo hoặc huấn luyện mô hình.
-5. **Phạm vi thiết bị/tài khoản:** Xác định việc đồng bộ lựa chọn giữa web, mobile, thiết bị mới và trạng thái đăng nhập theo cơ chế phù hợp.
-6. **Có cơ chế rút lại:** Dừng luồng đang diễn ra, xử lý hàng đợi và phối hợp với bên nhận theo nghĩa vụ.
-7. **Giám sát và kiểm thử:** Xác minh request thực sự phát ra trước/sau lựa chọn và sau khi đổi trạng thái.
+1. **Classify purposes first:** Only activities determined to need choices under applicable conditions use corresponding block/allow gating.
+2. **Do not activate early:** For flows requiring prior consent, block optional collection and transfer until valid state exists.
+3. **Check on the server:** Never rely on client-side checkboxes or JavaScript as sole proof of permission to send data.
+4. **Separate purposes:** Newsletter consent does not grant permission to use data for ads or model training.
+5. **Device/account scope:** Define choice syncing across web, mobile, new devices, and login states via appropriate mechanisms.
+6. **Support withdrawal:** Stop running flows, handle queues, and coordinate with recipients per obligations.
+7. **Monitor and test:** Verify actual outbound requests before/after choices and after state changes.
 
-### 10.2. Ví dụ TypeScript: chặn sự kiện tùy chọn
+### 10.2. TypeScript Example: Blocking Optional Events
 
-Đoạn mã dưới đây chỉ minh họa **gating tại một dịch vụ**. Nó không tự tạo sự đồng ý hợp lệ, không mô tả đầy đủ giao thức xác thực người dùng và không thay thế phân tích cơ sở xử lý.
+The snippet below illustrates **gating at a single service**. It does not create valid consent on its own, fully describe user authentication protocols, or replace processing-basis analysis.
 
 ~~~ts
 type OptionalPurpose = "marketing_email" | "personalized_recs";
@@ -378,8 +378,8 @@ type OptionalEvent = {
   properties: Record<string, string | number | boolean>;
 };
 
-// Đây chỉ là trạng thái ví dụ trong bộ nhớ.
-// Ứng dụng thật phải có nguồn trạng thái đã xác thực và cơ chế đồng bộ an toàn.
+// In-memory example state only.
+// Real apps need an authenticated state source and safe sync mechanisms.
 const choiceByPurpose: Record<OptionalPurpose, PurposeChoice> = {
   marketing_email: {
     purpose: "marketing_email",
@@ -406,11 +406,11 @@ function mayProcessOptional(purpose: OptionalPurpose): boolean {
 
 async function dispatchOptionalEvent(event: OptionalEvent):
   Promise<"sent" | "blocked"> {
-  // Quyết định được kiểm tra ngay trước khi chuyển dữ liệu.
+  // Decision checked right before transmitting data.
   if (!mayProcessOptional(event.purpose)) return "blocked";
 
-  // Một dịch vụ phía server thật phải kiểm tra lại quyền/mục đích
-  // và chỉ chuyển dữ liệu đã được phép theo data contract.
+  // A real server service must re-verify permissions/purpose
+  // and transfer only data allowed by the data contract.
   await sendToPurposeSpecificService(event);
   return "sent";
 }
@@ -418,8 +418,8 @@ async function dispatchOptionalEvent(event: OptionalEvent):
 async function sendToPurposeSpecificService(
   event: OptionalEvent
 ): Promise<void> {
-  // Hàm minh họa: triển khai thật phải có kiểm tra xác thực,
-  // allowlist trường dữ liệu, bên nhận và giới hạn thời hạn lưu.
+  // Illustrative function: real implementation must enforce auth checks,
+  // field allowlists, recipients, and retention limits.
   void event;
 }
 
@@ -435,16 +435,16 @@ function applyChoice(
     return;
   }
   choiceByPurpose[purpose] = { purpose, status, version };
-  // Nếu denied, hệ thống thật còn phải phối hợp dừng các luồng,
-  // xử lý queue và những nhà cung cấp tương ứng.
+  // If denied, real systems must also coordinate stopping flows,
+  // handling queues, and notifying relevant providers.
 }
 ~~~
 
-**Giới hạn của ví dụ:** Trạng thái trong bộ nhớ không bền vững, không hỗ trợ nhiều người dùng, có rủi ro race condition giữa kiểm tra và gửi, không xác minh chứng cứ đồng ý và không xử lý dữ liệu đã chuyển trước khi rút lại. Trong sản phẩm thật, cần kiểm tra trạng thái **gắn với đúng chủ thể, mục đích, phiên bản và thời điểm** ở ranh giới hệ thống phù hợp; cân nhắc hàng đợi, retry, khóa/cơ chế đồng bộ, phản hồi nhà cung cấp và cơ chế loại bỏ sự kiện không còn điều kiện xử lý.
+**Limitations of this example:** In-memory state is non-persistent, lacks multi-user support, risks race conditions between check and send, omits consent-evidence verification, and ignores data sent before withdrawal. In production, verify state **bound to the exact subject, purpose, version, and time** at appropriate system boundaries; account for queues, retries, locking/sync mechanisms, vendor acknowledgments, and purging ineligible events.
 
-### 10.3. Trạng thái “tắt” phải có hiệu lực trước khi tải SDK
+### 10.3. "Off" Must Take Effect Before Loading SDKs
 
-Đối với SDK tùy chọn yêu cầu đồng ý trước, việc tải một script bên thứ ba có thể **tự phát sinh request, thu metadata hoặc ghi cookie** ngay khi tải, trước cả lệnh gửi sự kiện do ứng dụng gọi. Vì vậy không đủ để chỉ đặt:
+For optional SDKs requiring prior consent, loading a third-party script can **automatically generate requests, collect metadata, or write cookies** upon load, even before the app calls any track method. Thus it is insufficient to write only:
 
 ~~~text
 if (consent) {
@@ -452,334 +452,334 @@ if (consent) {
 }
 ~~~
 
-Nếu thư viện đã khởi tạo và gửi dữ liệu trước đó. Thiết kế cần kiểm tra **thời điểm tải script**, thứ tự khởi tạo, cấu hình mặc định, chế độ consent do nhà cung cấp hỗ trợ và request thực tế. Khi không thể kiểm soát một SDK để đáp ứng yêu cầu, cân nhắc không tải hoặc thay đổi giải pháp.
+if the library already initialized and sent data earlier. Design must inspect **script load timing**, initialization order, default configuration, vendor-supported consent modes, and actual requests. When an SDK cannot be controlled to meet requirements, consider not loading it or switching solutions.
 
-### 10.4. Server, queue và job nền cũng phải tuân thủ
+### 10.4. Servers, Queues, and Background Jobs Must Also Comply
 
-Một số dữ liệu được gửi qua:
+Data is also transmitted via:
 
-- API từ web hoặc ứng dụng.
-- Các sự kiện ghi vào message queue.
-- Tác vụ đồng bộ định kỳ từ cơ sở dữ liệu.
-- Batch export cho nhà cung cấp tiếp thị.
-- Email campaign đã xếp lịch.
-- Kho phân tích hoặc hệ thống huấn luyện mô hình.
+- APIs from web or mobile apps.
+- Events written to message queues.
+- Periodic database sync tasks.
+- Batch exports to marketing providers.
+- Scheduled email campaigns.
+- Analytics warehouses or model-training systems.
 
-Nếu người dùng thay đổi lựa chọn, chỉ cập nhật giao diện là chưa đủ. Cần có đường truyền thay đổi trạng thái, cơ chế xử lý các event đã xếp hàng, kiểm tra trước khi gửi, hạn lưu và biện pháp tại bên nhận. Không nên hứa mọi dữ liệu đã được gửi trước khi rút lại sẽ tự động biến mất; nghĩa vụ xử lý dữ liệu cũ phải được đánh giá riêng.
+When users change choices, updating only the UI is insufficient. State-change propagation paths, queued-event handling, pre-send checks, retention limits, and recipient safeguards are needed. Never promise that all data sent before withdrawal will automatically vanish; handling legacy data must be evaluated separately.
 
-## 11. Cookie, SDK, đo lường và lựa chọn trên nhiều kênh
+## 11. Cookies, SDKs, Measurement, and Multi-Channel Choices
 
-### 11.1. Đừng coi mọi cookie là một mục đích giống nhau
+### 11.1. Do Not Treat All Cookies as One Purpose
 
-Một trang web có thể dùng thông tin lưu trên thiết bị hoặc các cơ chế theo dõi cho những mục đích khác nhau:
+A website may use device-stored info or tracking technologies for varied purposes:
 
-| Nhóm chức năng | Ví dụ | Việc cần đánh giá |
+| Functional Group | Example | What to Assess |
 | --- | --- | --- |
-| Phiên đăng nhập | Duy trì trạng thái đăng nhập | Tính cần thiết, cơ sở xử lý, bảo mật, thời hạn và nghĩa vụ riêng về truy cập/lưu trên thiết bị |
-| Lưu lựa chọn quyền riêng tư | Ghi nhớ quyết định của người dùng | Giảm dữ liệu, phạm vi, thời hạn, khả năng thay đổi |
-| Phân tích hiệu năng | Đo lỗi, tốc độ và lượt sử dụng | Mức định danh, công cụ, điều kiện pháp lý và phương án tổng hợp ít dữ liệu hơn |
-| Cá nhân hóa nội dung | Dùng hành vi để đề xuất nội dung | Mục đích, loại dữ liệu, mức theo dõi và lựa chọn phù hợp |
-| Quảng cáo/đo lường đa nền tảng | Định danh hoặc sự kiện được chia sẻ cho nhà cung cấp | Điều kiện xin đồng ý khi áp dụng, vai trò bên nhận, theo dõi và lưu giữ |
+| Login sessions | Maintaining logged-in state | Necessity, processing basis, security, duration, and device access/storage rules |
+| Saving privacy choices | Remembering user decisions | Data minimization, scope, duration, editability |
+| Performance analytics | Measuring errors, speed, and usage counts | Identifiability level, tools, legal conditions, and lower-data aggregate options |
+| Content personalization | Using behavior to suggest content | Purpose, data categories, tracking depth, and appropriate choices |
+| Cross-platform ads/measurement | Identifiers or events shared with providers | Consent rules where applicable, recipient roles, tracking, and retention |
 
-Việc một dữ liệu “không phải cookie” mà là local storage, SDK event, device ID hoặc fingerprint không tự loại nó khỏi các yêu cầu pháp lý liên quan. Ngược lại, không thể kết luận mọi thông tin dùng cho phiên cần có cùng cơ chế đồng ý như quảng cáo. Cần đánh giá **hoạt động cụ thể và khung pháp luật áp dụng**.
+Being "not a cookie" but local storage, SDK events, device IDs, or fingerprints does not exempt it from relevant legal obligations. Conversely, one cannot assume session storage requires the same consent mechanism as advertising. Assess the **specific activity and applicable legal framework**.
 
-### 11.2. Kiểm thử ngay cả trước khi người dùng lựa chọn
+### 11.2. Test Even Before User Choice
 
-Một bài kiểm tra quan trọng:
+An essential test procedure:
 
-1. Mở trang trong trạng thái phiên mới, chưa có lựa chọn.
-2. Kiểm tra request mạng và dữ liệu lưu trên thiết bị phát sinh trước khi thao tác.
-3. Từ chối hoạt động tùy chọn, tải lại trang và kiểm tra lần nữa.
-4. Chỉ bật một mục đích, kiểm tra chỉ những luồng liên quan được kích hoạt.
-5. Rút lại, tải lại, đăng nhập lại và kiểm tra hành vi các hệ thống nhận.
+1. Open the page in a fresh session with no choice made.
+2. Inspect network requests and device storage generated prior to interaction.
+3. Decline optional activities, reload the page, and re-verify.
+4. Enable only one purpose and verify only related flows activate.
+5. Withdraw, reload, re-login, and inspect receiving systems' behavior.
 
-Không nên gửi dữ liệu cá nhân thật vào công cụ thử nghiệm không được kiểm soát. Hãy dùng môi trường, tài khoản và dữ liệu kiểm thử phù hợp để xác minh payload thực tế.
+Never send real personal data into uncontrolled test tools. Use appropriate test environments, accounts, and test data to verify actual payloads.
 
-### 11.3. Đồng bộ lựa chọn giữa thiết bị
+### 11.3. Syncing Choices Across Devices
 
-Một người có thể dùng web, iOS, Android và trình duyệt khác. Cần xác định:
+One person may use web, iOS, Android, and other browsers. Determine:
 
-- Trạng thái lựa chọn áp dụng cho **tài khoản**, **thiết bị**, **trình duyệt** hay một tổ hợp phù hợp?
-- Nếu người dùng chưa đăng nhập, hệ thống xử lý trạng thái thế nào?
-- Nếu cùng một tài khoản có hai thiết bị với trạng thái khác nhau, điều gì được ưu tiên và dựa vào bằng chứng nào?
-- Khi tài khoản bị xóa, dữ liệu lựa chọn được xử lý ra sao theo nghĩa vụ lưu giữ?
-- Khi cập nhật mục đích hoặc danh sách nhà cung cấp, trạng thái nào cần xem xét lại?
+- Does choice state apply per **account**, **device**, **browser**, or an appropriate combination?
+- When unauthenticated, how does the system handle state?
+- If two devices on the same account hold conflicting states, which takes precedence and based on what evidence?
+- When an account is deleted, how is choice data handled under retention obligations?
+- When updating purposes or vendor lists, which states require re-evaluation?
 
-Không nên “đồng bộ” bằng cách âm thầm kết hợp định danh giữa thiết bị vượt phạm vi người dùng đã được thông tin và điều kiện xử lý áp dụng. **Khả năng quản lý lựa chọn phải được thiết kế cùng với nguyên tắc tối thiểu hóa định danh.**
+Never "sync" by silently linking cross-device identifiers beyond user notice and applicable processing conditions. **Choice management must be designed alongside identifier minimization.**
 
-## 12. Người dùng thay đổi ý định: rút lại, sửa lựa chọn và phản đối
+## 12. Users Changing Their Mind: Withdrawal, Editing Choices, and Objection
 
-### 12.1. Nơi để người dùng quay lại
+### 12.1. Where Users Return
 
-Một hành trình có thể gồm:
+A journey may include:
 
-1. Người dùng mở **Cài đặt quyền riêng tư**.
-2. Xem các mục đích và trạng thái đang có hiệu lực.
-3. Tắt một hoặc nhiều hoạt động trong phạm vi có thể điều khiển.
-4. Xác nhận thay đổi bằng thao tác đơn giản, không bị cản trở vô lý.
-5. Hệ thống thông báo rõ trạng thái đã được áp dụng và các giới hạn liên quan.
+1. User opens **Privacy Settings**.
+2. Views purposes and currently effective states.
+3. Turns off one or more controllable activities.
+4. Confirms change via a simple action without unreasonable obstruction.
+5. System clearly communicates the applied state and related limitations.
 
-Khi là quyền rút lại sự đồng ý, cơ chế phải tuân thủ các điều kiện cụ thể theo luật áp dụng. Khi là quyền phản đối hoặc hạn chế xử lý theo cơ sở khác, cần đánh giá và vận hành quy trình riêng; không coi các quyền là một công tắc kỹ thuật giống nhau.
+When it is the right to withdraw consent, the mechanism must follow specific legal conditions under applicable law. When it is a right to object or restrict processing under another basis, evaluate and operate a separate workflow; do not treat distinct rights as identical technical switches.
 
-### 12.2. Điều gì xảy ra sau rút lại?
+### 12.2. What Happens After Withdrawal?
 
-Một hệ thống tốt phải xác định:
+A sound system defines:
 
-- **Thu thập mới:** Luồng thu cho mục đích đã rút cần ngừng khi nghĩa vụ yêu cầu.
-- **Truyền mới:** Không tiếp tục đẩy sự kiện qua SDK, API hoặc hàng đợi chỉ vì đã xếp lịch.
-- **Xử lý đang chạy:** Các tác vụ nền, chiến dịch hoặc mô hình phải được rà soát cách dừng/hạn chế trong phạm vi yêu cầu.
-- **Dữ liệu đã lưu:** Xem có cần xóa, hạn chế, giữ lại theo một cơ sở hợp lệ khác hoặc thực hiện quyền tương ứng không.
-- **Bên nhận:** Phối hợp các processor/đối tác theo nghĩa vụ và vai trò thực tế.
-- **Bằng chứng:** Lưu đủ thông tin để chứng minh đã tiếp nhận và thực hiện lựa chọn mà không giữ dữ liệu không cần thiết.
+- **New collection:** Collection flows for the withdrawn purpose must stop when obligations require.
+- **New transmission:** Do not keep pushing events via SDKs, APIs, or queues merely because they were scheduled.
+- **Running processing:** Review how to stop/limit background jobs, campaigns, or models within required scope.
+- **Stored data:** Assess whether to delete, restrict, retain under another valid basis, or fulfill corresponding rights.
+- **Recipients:** Coordinate processors/partners per actual obligations and roles.
+- **Evidence:** Retain enough info to prove receipt and enforcement of the choice without hoarding unnecessary data.
 
-Với các dữ liệu đã xử lý **hợp lệ trước khi rút lại**, pháp luật có thể có quy tắc riêng về tác động của việc rút lại và quyền xóa. Không hứa hoặc giả định rằng việc rút lại luôn làm mọi hoạt động đã hoàn thành trở nên bất hợp pháp hoặc toàn bộ bản sao phải bị xóa ngay lập tức.
+For data **validly processed prior to withdrawal**, law may set specific rules on withdrawal impact and deletion rights. Never promise or assume withdrawal always makes completed processing unlawful or wipes every copy instantaneously.
 
-### 12.3. Tránh việc “từ chối rồi bị hỏi lại”
+### 12.3. Avoiding "Decline Then Prompt Again"
 
-Một người đã từ chối quảng cáo không nên liên tục gặp màn hình yêu cầu đồng ý mỗi khi chuyển trang hoặc mở ứng dụng. Cơ chế ghi nhớ lựa chọn cần cân bằng việc tôn trọng quyết định, giới hạn lưu giữ, cập nhật thông tin thực sự cần thiết và những điều kiện pháp lý khi mục đích hoặc phạm vi thay đổi.
+Someone who declined ads should not encounter a consent modal on every page transition or app launch. Choice-persistence mechanisms must balance respecting decisions, limiting retention, updating truly needed info, and legal conditions when purposes or scopes change.
 
-## 13. Minh bạch và bằng chứng lựa chọn
+## 13. Transparency and Choice Evidence
 
-### 13.1. Chứng minh đúng điều gì?
+### 13.1. What Exactly Should Be Proven?
 
-Đối với những hoạt động dựa vào sự đồng ý, tổ chức có thể cần chứng minh **người liên quan đã được cung cấp thông tin gì, đã thực hiện hành động nào, trong phạm vi mục đích nào và khi nào** theo luật áp dụng. Bằng chứng phải phản ánh trải nghiệm thực tế, không chỉ là cột “consent=true” được nhập thủ công.
+For consent-based activities, organizations may need to demonstrate **what information was given to the individual, what action they took, within which purpose scope, and when** under applicable law. Evidence must reflect the real experience, not a manually populated `consent=true` column.
 
-Một bản ghi tối thiểu có thể mô tả:
+A minimal record may describe:
 
 ~~~yaml
 purpose_id: "course_marketing_email"
 purpose_version: "v2"
 choice_status: "denied"
 subject_reference: "pseudonymous-account-reference"
-captured_at: "Thời điểm được ghi nhận theo hệ thống"
+captured_at: "Timestamp recorded by system"
 collection_surface: "web-privacy-settings"
-notice_reference: "Bản thông báo quyền riêng tư tương ứng"
-effective_from: "Thời điểm đồng bộ lựa chọn có hiệu lực"
-evidence_scope: "Chỉ metadata cần chứng minh lựa chọn"
-retention: "Theo thời hạn và nghĩa vụ đã đánh giá"
+notice_reference: "Corresponding privacy notice copy"
+effective_from: "Timestamp synced choice takes effect"
+evidence_scope: "Only metadata needed to prove choice"
+retention: "Per assessed period and obligations"
 review_trigger:
-  - "Thay đổi mục đích"
-  - "Thay đổi bên nhận"
-  - "Thay đổi điều kiện pháp lý áp dụng"
+  - "Purpose change"
+  - "Recipient change"
+  - "Applicable legal condition change"
 ~~~
 
-Đây là **mẫu quản trị minh họa**, không phải cấu trúc phải dùng ở mọi hệ thống. Giá trị **subject_reference** phải được thay bằng cơ chế định danh thật theo quyền và phạm vi cần thiết; không đưa khóa bí mật, token phiên hoặc thông tin nhận dạng nhạy cảm vào tài liệu mẫu.
+This is an **illustrative governance template**, not a mandatory schema for every system. `subject_reference` must be replaced with an actual identifier mechanism matching required permissions and scope; never place secret keys, session tokens, or sensitive identifiers into sample docs.
 
-### 13.2. Những vấn đề cần tránh
+### 13.2. Pitfalls to Avoid
 
-- Chỉ lưu ngày giờ mà không biết người dùng đã được xem **mục đích phiên bản nào**.
-- Lưu “đồng ý tất cả” nhưng không có danh sách những mục đích và bên nhận được bao phủ.
-- Ghi trạng thái “granted” từ việc người dùng **im lặng hoặc đóng banner** khi luật yêu cầu hành động khẳng định.
-- Gán cùng một lựa chọn cho những tài khoản khác nhau do nhầm định danh.
-- Giữ ảnh chụp màn hình, IP hoặc dữ liệu nhận dạng chi tiết không có mục đích/bằng chứng phù hợp.
-- Không ghi nhận thời điểm rút lại hoặc không truyền thay đổi đến hệ thống liên quan.
+- Storing timestamps without knowing **which purpose version** the user saw.
+- Storing "agree all" without listing covered purposes and recipients.
+- Recording "granted" from **silence or closing a banner** when law requires affirmative action.
+- Applying one choice across different accounts due to identifier mix-ups.
+- Retaining screenshots, IPs, or granular identifiers lacking appropriate purpose/evidence justification.
+- Failing to log withdrawal timestamps or propagate changes to relevant systems.
 
-### 13.3. Ai cần truy cập bằng chứng?
+### 13.3. Who Needs Access to Evidence?
 
-Không phải mọi nhóm kinh doanh đều cần xem lịch sử lựa chọn đầy đủ của từng cá nhân. Có thể phân quyền cho nhóm hỗ trợ, quyền riêng tư và hệ thống thực thi đúng phần cần thiết; nhóm phân tích có thể sử dụng tỷ lệ tổng hợp khi phù hợp. **Bản ghi lựa chọn cũng là dữ liệu cần được bảo vệ và quản lý vòng đời.**
+Not every business team needs full per-individual choice histories. Grant support, privacy teams, and enforcement systems strictly needed access; analytics teams can use aggregate ratios where suitable. **Choice records are themselves data requiring protection and lifecycle management.**
 
-## 14. Liên hệ với toàn bộ vòng đời dữ liệu
+## 14. Connection Across the Entire Data Lifecycle
 
-Đồng ý và lựa chọn không bắt đầu cũng không kết thúc ở một popup.
+Consent and choices neither begin nor end at a popup.
 
-| Giai đoạn | Câu hỏi về mặc định và không ép buộc | Kiểm soát đề xuất |
+| Stage | Defaults & Non-Coercion Question | Recommended Control |
 | --- | --- | --- |
-| **Xác định mục đích** | Hoạt động tùy chọn nào thực sự cần cơ chế đồng ý hoặc quyền lựa chọn riêng? | Bản đồ mục đích – cơ sở xử lý – quyền liên quan |
-| **Thiết kế biểu mẫu** | Có trường không cần thiết đang bị đánh dấu bắt buộc không? | Giảm thu thập, chỉ hỏi khi cần, nhãn rõ |
-| **Thông báo** | Người dùng hiểu loại dữ liệu, mục đích, bên nhận và hệ quả không? | Thông tin theo ngữ cảnh, nhiều lớp phù hợp |
-| **Trạng thái ban đầu** | SDK/script có xử lý dữ liệu tùy chọn trước khi đủ điều kiện không? | Không kích hoạt sớm, kiểm tra lưu lượng |
-| **Thu thập** | Có thể từ chối mục đích tùy chọn mà vẫn thực hiện công việc chính không? | Tách mục đích, không chặn sai hành trình |
-| **Truyền/nhận** | API và đối tác có kiểm tra trạng thái theo mục đích không? | Data contract, phân quyền và gating |
-| **Sử dụng/phân tích** | Dữ liệu có bị tái sử dụng ngoài phạm vi đã lựa chọn không? | Phân vùng mục đích, audit và quản lý thay đổi |
-| **Chia sẻ** | Bên nhận có mục đích riêng hoặc nhà thầu phụ không? | Đánh giá vai trò, điều kiện chia sẻ và giới hạn xử lý |
-| **Lưu giữ** | Dữ liệu tùy chọn có bị giữ cùng dữ liệu giao dịch vô thời hạn không? | Lịch lưu theo mục đích và từng loại bản sao |
-| **Rút lại/quyền** | Việc thay đổi có đến queue, job, SDK và nhà cung cấp không? | Luồng đồng bộ, xử lý yêu cầu và bằng chứng |
-| **Xóa** | Có thể xóa hoặc hạn chế dữ liệu theo phạm vi hợp lệ không? | Truy vết bản sao, backup, dữ liệu suy luận |
-| **Rà soát** | Đã thay nội dung lựa chọn hoặc thêm mục đích mới chưa? | Kiểm soát phiên bản và đánh giá lại khi cần |
+| **Purpose specification** | Which optional activities genuinely need consent or separate choice rights? | Map of purpose – processing basis – related rights |
+| **Form design** | Are unnecessary fields marked mandatory? | Minimize collection, ask only when needed, clear labels |
+| **Notice** | Do users understand data categories, purposes, recipients, and consequences? | Contextual info, appropriate layers |
+| **Initial state** | Do SDKs/scripts process optional data before conditions are met? | Avoid early activation, inspect traffic |
+| **Collection** | Can users decline optional purposes and still complete primary tasks? | Separate purposes, avoid wrongly blocking journeys |
+| **Transmission/receipt** | Do APIs and partners verify purpose-specific state? | Data contracts, access control, and gating |
+| **Use/analysis** | Is data reused beyond chosen scope? | Purpose partitioning, audits, and change management |
+| **Sharing** | Do recipients have independent purposes or subprocessors? | Assess roles, sharing conditions, and processing limits |
+| **Retention** | Is optional data retained indefinitely alongside transaction records? | Retention schedules per purpose and copy type |
+| **Withdrawal/rights** | Do changes reach queues, jobs, SDKs, and providers? | Sync flows, request handling, and evidence |
+| **Deletion** | Can data be deleted or restricted within valid scope? | Trace copies, backups, inferred data |
+| **Review** | Has choice wording changed or have new purposes been added? | Version control and re-assessment when needed |
 
-### 14.1. Lựa chọn không thay thế giới hạn mục đích
+### 14.1. Choices Do Not Replace Purpose Limitation
 
-Ngay cả khi một người đã đồng ý với một hoạt động, tổ chức vẫn cần hạn chế **dữ liệu được xử lý**, **bên nhận**, **thời hạn** và **mục đích** tương ứng. Một sự đồng ý cho nhận bản tin qua email không phải là sự cho phép lưu toàn bộ lịch sử vị trí hoặc chia sẻ thông tin sức khỏe với mọi đối tác.
+Even after a person consents to an activity, the organization must still restrict **processed data**, **recipients**, **duration**, and **purpose**. Consent to receive email newsletters is not permission to store full location history or share health details with every partner.
 
-### 14.2. Lựa chọn không thay thế quyền được thông tin và quyền khác
+### 14.2. Choices Do Not Replace Information and Other Rights
 
-Đối với một số hoạt động không dựa trên sự đồng ý, cá nhân vẫn có thể có quyền được thông tin, truy cập, chỉnh sửa, xóa, hạn chế hoặc phản đối theo luật áp dụng. Không nên thiết kế một trang “Quản lý đồng ý” như thể đây là **nơi duy nhất** để cá nhân thực hiện mọi quyền về dữ liệu cá nhân.
+For activities not based on consent, individuals may still have rights to information, access, rectification, deletion, restriction, or objection under applicable law. Never design a "Consent Management" page as if it were **the sole place** for individuals to exercise all personal data rights.
 
-### 14.3. Dữ liệu đã thu trước khi có lựa chọn
+### 14.3. Data Collected Prior to Choice
 
-Nếu phát hiện một SDK đã gửi dữ liệu trước khi có điều kiện xử lý phù hợp, việc sửa giao diện cho tương lai chưa đủ. Cần xem dữ liệu **đã gửi tới đâu, bên nào giữ, có thể ngừng xử lý hoặc xóa theo yêu cầu nào và có phát sinh nghĩa vụ xử lý sự cố** hay không.
+If an SDK is found to have sent data before proper processing conditions existed, fixing the UI going forward is not enough. Investigate **where data went, who holds it, what stoppage or deletion requests apply, and whether incident-handling obligations arise**.
 
-## 15. Quy trình review Privacy by Design trước khi phát hành
+## 15. Pre-Release Privacy by Design Review Workflow
 
-### 15.1. Sàng lọc lựa chọn theo mục đích
+### 15.1. Purpose-Based Choice Screening
 
-Trước khi đội UX vẽ banner hoặc popup, nhóm sản phẩm và người phụ trách quyền riêng tư cần xác định:
+Before UX draws a banner or popup, product teams and privacy owners must establish:
 
-1. Hoạt động nào có dữ liệu cá nhân, dữ liệu được thu từ đâu và đến những bên nào?
-2. Mục đích nào cần để thực hiện dịch vụ, mục đích nào độc lập hoặc tùy chọn?
-3. Mỗi mục đích dựa vào cơ sở/điều kiện xử lý nào theo luật áp dụng?
-4. Khi nào cần sự đồng ý; khi nào cần quyền phản đối, hạn chế hoặc chỉ cần minh bạch theo quy định?
-5. Loại dữ liệu, độ chi tiết và thời hạn có thể giảm được không?
-6. Khi người dùng không đồng ý một hoạt động, sản phẩm hoạt động thế nào?
-7. Có rủi ro liên quan trẻ em, dữ liệu nhạy cảm, theo dõi lâu dài, liên kết nhiều nguồn hoặc xử lý tự động đáng kể không?
+1. Which activities involve personal data, where is it collected, and which parties receive it?
+2. Which purposes are necessary to deliver the service, and which are independent or optional?
+3. What processing basis/condition does each purpose rely on under applicable law?
+4. When is consent needed; when are objection, restriction rights, or transparency alone required?
+5. Can data categories, granularity, and retention be reduced?
+6. When users decline an activity, how does the product behave?
+7. Are there risks involving children, sensitive data, long-term tracking, multi-source linking, or significant automated processing?
 
-Không lấy yêu cầu “thiết kế banner đồng ý” làm bằng chứng rằng tất cả các mục đích bên trong banner đều phải hoặc có thể dựa vào sự đồng ý. **Phải phân tích cơ sở xử lý trước khi thiết kế biểu mẫu lựa chọn.**
+Do not treat a ticket saying "design a consent banner" as proof that all purposes inside it must or can rely on consent. **Analyze processing bases before designing choice forms.**
 
-### 15.2. Vòng đánh giá và triển khai
+### 15.2. Review and Rollout Loop
 
 ~~~mermaid
 flowchart TD
-    A[Liệt kê mục đích, dữ liệu và bên nhận] --> B[Xác định cơ sở xử lý và quyền tương ứng]
-    B --> C[Thiết kế mặc định, thông báo và các lựa chọn]
-    C --> D[Đánh giá tính tự nguyện, rõ ràng và khả năng tiếp cận]
-    D --> E[Đưa trạng thái vào API, SDK, queue và đối tác]
-    E --> F[Kiểm thử trước lựa chọn, đồng ý, từ chối và rút lại]
-    F --> G{Giao diện và dữ liệu thực tế có khớp?}
-    G -- Không --> H[Sửa luồng và kiểm thử lại]
+    A[List purposes, data, and recipients] --> B[Determine processing bases and corresponding rights]
+    B --> C[Design defaults, notices, and choices]
+    C --> D[Assess voluntariness, clarity, and accessibility]
+    D --> E[Enforce states in APIs, SDKs, queues, and partners]
+    E --> F[Test pre-choice, consent, refusal, and withdrawal]
+    F --> G{Do UI and actual data match?}
+    G -- No --> H[Fix flow and re-test]
     H --> F
-    G -- Có --> I[Phê duyệt, ghi bằng chứng và phát hành]
-    I --> J[Theo dõi thay đổi mục đích và nhà cung cấp]
+    G -- Yes --> I[Approve, record evidence, and release]
+    I --> J[Monitor purpose and vendor changes]
 ~~~
 
-### 15.3. Khi nào cần đánh giá tác động?
+### 15.3. When Is an Impact Assessment Needed?
 
-**Privacy Impact Assessment (PIA)** hoặc, ở khung pháp luật có quy định tương ứng, **Data Protection Impact Assessment (DPIA)** có thể cần được xem xét khi:
+A **Privacy Impact Assessment (PIA)** or, in frameworks with corresponding mandates, a **Data Protection Impact Assessment (DPIA)** may need consideration when:
 
-- Theo dõi hành vi hoặc vị trí chi tiết trên quy mô đáng kể.
-- Sử dụng thông tin nhạy cảm hoặc thông tin của nhóm dễ bị tổn thương.
-- Liên kết dữ liệu từ nhiều dịch vụ để lập hồ sơ, suy luận cá nhân.
-- Chuyển cho nhiều nhà cung cấp với các mục đích độc lập.
-- Đưa ra quyết định tự động có khả năng tác động đáng kể tới cá nhân.
-- Có rủi ro một nhóm người không thể thực sự từ chối trong bối cảnh dịch vụ.
+- Tracking detailed behavior or location at substantial scale.
+- Using sensitive info or data of vulnerable groups.
+- Linking data across services for profiling or personal inference.
+- Transferring to multiple providers with independent purposes.
+- Making automated decisions potentially carrying significant individual impact.
+- Risking a group being unable to genuinely refuse within the service context.
 
-Đánh giá nên xem mức cần thiết, tính tương xứng, kỳ vọng của cá nhân, cách trình bày lựa chọn, rủi ro gây hại, khả năng giảm dữ liệu và biện pháp kỹ thuật. **Điều kiện phải thực hiện PIA/DPIA, hình thức và thủ tục phụ thuộc pháp luật áp dụng**; danh sách này chỉ là gợi ý sàng lọc rủi ro.
+Assessments should examine necessity, proportionality, individual expectations, choice presentation, risk of harm, data minimization, and technical safeguards. **Whether PIA/DPIA is mandatory, its form, and its procedures depend on applicable law**; this list is merely a risk-screening guide.
 
-## 16. Các tình huống thực hành
+## 16. Practice Scenarios
 
-### Tình huống A — Banner có nút đồng ý nổi bật, từ chối khó tìm
+### Scenario A — Banner with Prominent Agree Button, Hard-to-Find Refuse
 
-Một website hiển thị “Chấp nhận tất cả” màu nổi, còn từ chối nằm trong màn hình tùy chỉnh với nhiều mục và yêu cầu xác nhận lần hai. Người dùng cần đọc tài liệu, không cần quảng cáo cá nhân hóa.
+A website displays a brightly colored "Accept all", while refusal sits inside a customization screen with many items and a second confirmation. Users only need to read documentation, not personalized ads.
 
-**Phân tích:** Giao diện có nguy cơ tạo bất cân xứng và cản trở quyết định từ chối. Cần xác định những hoạt động nào thực sự cần xin đồng ý, yêu cầu về cách trình bày và khả năng từ chối theo luật áp dụng.
+**Analysis:** The UI risks creating asymmetry and obstructing refusal decisions. Determine which activities genuinely need consent, presentation rules, and refusal capabilities under applicable law.
 
-**Hướng xử lý:** Cung cấp phương án rõ ràng, nhãn trung lập, giảm số bước không cần thiết, tách mục đích độc lập, kiểm tra khả năng tiếp cận và bảo đảm SDK tùy chọn chưa gửi dữ liệu trước khi đủ điều kiện xử lý.
+**Resolution:** Provide clear options, neutral labels, remove unnecessary steps, separate independent purposes, test accessibility, and ensure optional SDKs transmit no data before processing conditions are met.
 
-**Bài học:** Quyết định hợp lệ phải dựa trên **khả năng lựa chọn thực chất** và hành vi xử lý đúng, không chỉ việc có xuất hiện một nút “Tùy chỉnh”.
+**Lesson:** Valid decisions must rest on **genuine choice capability** and proper processing behavior, not merely showing a "Customize" button.
 
-### Tình huống B — Ứng dụng học tập buộc đồng ý tiếp thị mới đăng ký
+### Scenario B — Learning App Forces Marketing Consent to Register
 
-Biểu mẫu đăng ký khóa học gồm email, mật khẩu và một checkbox đã tích sẵn: “Đồng ý nhận bản tin, cá nhân hóa quảng cáo và chia sẻ thông tin với các đối tác”. Bỏ dấu tích khiến nút đăng ký bị vô hiệu hóa.
+A course registration form has email, password, and a pre-ticked checkbox: "Agree to receive newsletters, ad personalization, and sharing with partners." Unchecking disables the register button.
 
-**Phân tích:** Cần tách dữ liệu phục vụ tạo tài khoản với hoạt động tiếp thị, quảng cáo và chia sẻ. Dấu tích sẵn có thể không đáp ứng yêu cầu hành động khẳng định trong trường hợp phải opt-in; việc chặn dịch vụ chính cần được đánh giá về tính tự nguyện và căn cứ pháp lý.
+**Analysis:** Separate account-creation data from marketing, advertising, and sharing. Pre-ticking may fail affirmative-action rules where opt-in is required; blocking core service requires assessing voluntariness and legal basis.
 
-**Hướng xử lý:** Thiết kế dữ liệu tài khoản tối thiểu; tách các mục đích độc lập, dùng cơ chế lựa chọn phù hợp, kiểm tra luồng đăng ký hoạt động khi người dùng không tham gia mục đích tùy chọn, đồng thời xác minh trạng thái của SDK và email marketing.
+**Resolution:** Design minimal account data; separate independent purposes, use proper choice controls, verify registration works when optional purposes are declined, and check SDK and email marketing states.
 
-**Bài học:** Một sản phẩm có thể cần email để đăng nhập, nhưng **không thể lấy lý do đó để tự coi người dùng đã đồng ý nhận mọi nội dung quảng cáo**.
+**Lesson:** A product may need an email to log in, yet **cannot use that as an excuse to treat users as consenting to all advertising content**.
 
-### Tình huống C — Người dùng từ chối, SDK vẫn gửi sự kiện
+### Scenario C — User Refuses, SDK Keeps Sending Events
 
-Người dùng chọn “Không tham gia phân tích hành vi”. Giao diện lưu trạng thái **denied**, nhưng SDK được tải ngay khi ứng dụng khởi động và tự gửi user ID, IP và danh sách màn hình đã xem.
+A user picks "Do not join behavioral analytics." UI saves **denied**, yet the SDK loads at app startup and automatically sends user ID, IP, and visited screens.
 
-**Phân tích:** Dòng dữ liệu thực tế không khớp với lựa chọn. Một cờ trong cơ sở dữ liệu không ngăn được quá trình khởi tạo SDK hoặc các event tự phát.
+**Analysis:** Actual data flow contradicts the choice. A database flag cannot stop SDK initialization or automatic events.
 
-**Hướng xử lý:** Đánh giá mục đích và điều kiện xử lý của dữ liệu SDK; cấu hình để không tải/không gửi trước khi đủ điều kiện đối với hoạt động cần opt-in; kiểm thử mọi trạng thái; truy vết dữ liệu đã chuyển, phối hợp bên nhận theo nghĩa vụ áp dụng; thêm bài kiểm tra tự động cho lần chạy đầu và lần rút lại.
+**Resolution:** Assess SDK data purpose and conditions; configure not to load/send prior to meeting conditions for opt-in activities; test all states; trace transferred data and coordinate with recipients under applicable obligations; add automated tests for first launch and withdrawal.
 
-**Bài học:** **Ưu tiên chặn ở nguồn** thay vì chỉ ẩn dữ liệu trên dashboard sau khi đã gửi.
+**Lesson:** **Prioritize blocking at the source** rather than merely hiding data on dashboards after transmission.
 
-### Tình huống D — Đồng ý dễ, rút lại phải gọi tổng đài
+### Scenario D — Easy to Consent, Must Call Support to Withdraw
 
-Một ứng dụng cho bật bản tin bằng một nút ở màn hình đầu. Nhưng muốn ngừng, người dùng phải liên hệ tổng đài, chờ nhiều ngày và trả lời câu hỏi giữ chân khách.
+An app lets users turn on newsletters with one button on the welcome screen. Yet to stop, users must call a hotline, wait days, and answer retention questions.
 
-**Phân tích:** Hành trình thay đổi ý định có nguy cơ gây cản trở không phù hợp; cần xem yêu cầu rút lại sự đồng ý và thời hạn thực thi theo luật áp dụng.
+**Analysis:** The mind-changing journey risks creating improper obstruction; check consent withdrawal rules and enforcement timelines under applicable law.
 
-**Hướng xử lý:** Cung cấp cơ chế trong Cài đặt quyền riêng tư hoặc kênh phù hợp có mức thuận tiện tương xứng; thực thi trên danh sách gửi, chiến dịch đã lập lịch, các nhà cung cấp và hệ thống đồng bộ; lưu bằng chứng tối thiểu về trạng thái có hiệu lực.
+**Resolution:** Provide a mechanism in Privacy Settings or an appropriate channel with commensurate convenience; enforce across mailing lists, scheduled campaigns, providers, and sync systems; save minimal evidence of effective state.
 
-**Bài học:** **Có quyền thay đổi thực sự** mới làm lựa chọn có ý nghĩa lâu dài.
+**Lesson:** **Genuine ability to change** is what gives a choice lasting meaning.
 
-### Tình huống E — Người dùng cấp quyền vị trí cho bản đồ
+### Scenario E — User Grants Location Permission for Maps
 
-Ứng dụng du lịch xin quyền truy cập vị trí để hiển thị điểm tham quan gần người dùng. Người dùng cấp quyền “chỉ khi dùng ứng dụng”. Ứng dụng sau đó dùng lịch sử vị trí để phân nhóm quảng cáo và chia sẻ cho nền tảng khác.
+A travel app requests location access to show nearby attractions. The user grants "only while using the app." The app then uses location history to segment ads and share with another platform.
 
-**Phân tích:** Quyền vị trí ở hệ điều hành là điều kiện kỹ thuật truy cập cảm biến, không tự thay thế việc xác định **mục đích và cơ sở xử lý** cho quảng cáo hoặc chia sẻ. Việc lưu lịch sử dài hạn cũng cần đánh giá khác với tính toán điểm gần nhất trong phiên.
+**Analysis:** OS location permission is a technical sensor-access gate, not a substitute for determining **purpose and processing basis** for ads or sharing. Storing long-term history also needs different assessment from computing the nearest point in-session.
 
-**Hướng xử lý:** Giảm độ chính xác và thời gian giữ, tính toán cục bộ khi khả thi, tách xử lý vị trí phục vụ bản đồ khỏi xử lý quảng cáo, minh bạch và cung cấp lựa chọn phù hợp; kiểm tra dữ liệu ở hệ thống nhận và loại trừ luồng phụ khi không đủ điều kiện.
+**Resolution:** Reduce precision and retention, compute locally when feasible, separate map location processing from ad processing, provide transparency and appropriate choices; inspect downstream data and exclude secondary flows when ineligible.
 
-**Bài học:** “Đã cho phép thiết bị truy cập” không đồng nghĩa “đã chấp thuận mọi cách dùng dữ liệu tạo ra từ quyền đó”.
+**Lesson:** "Allowed device access" does not equal "approved every use of data derived from that permission."
 
-### Tình huống F — Từ chối quảng cáo nhưng thông báo đơn hàng cũng bị tắt
+### Scenario F — Refusing Ads Also Turns Off Order Notifications
 
-Một nền tảng bán hàng có duy nhất cờ **marketingAllowed**. Khi người dùng tắt tiếp thị, hệ thống cũng ngừng gửi thông báo quan trọng về việc giao đơn, bởi cả hai loại email được gắn với cùng trạng thái.
+An e-commerce platform has one **marketingAllowed** flag. When users disable marketing, the system also stops sending vital delivery notifications because both email types share the same state.
 
-**Phân tích:** Hai hoạt động khác nhau đã bị gộp vào một cơ chế. Điều kiện và cơ sở xử lý của thông báo giao dịch có thể khác với mục đích quảng cáo, tùy trường hợp pháp lý và dịch vụ.
+**Analysis:** Two distinct activities were collapsed into one mechanism. Conditions and processing bases for transactional notices may differ from advertising, depending on law and service.
 
-**Hướng xử lý:** Xây dựng danh mục mục đích và quy tắc kỹ thuật riêng, định nghĩa chính xác email nào là giao dịch và email nào là tiếp thị, cập nhật dữ liệu lựa chọn, kiểm thử các trạng thái và thông tin cho người dùng.
+**Resolution:** Build a purpose catalog and separate technical rules, precisely define transactional vs. marketing emails, update choice data, and test states and user notices.
 
-**Bài học:** Tôn trọng quyền lựa chọn không có nghĩa **vô hiệu hóa nhầm các hoạt động khác**; cần phân biệt mục đích và cơ sở xử lý.
+**Lesson:** Respecting choices does not mean **mistakenly disabling other activities**; separate purposes and processing bases.
 
-## 17. Bảng kiểm triển khai mặc định và lựa chọn không ép buộc
+## 17. Checklist for Deploying Defaults and Non-Coercive Choices
 
-| Câu hỏi trước khi phát hành | Bằng chứng mong đợi |
+| Pre-Release Question | Expected Evidence |
 | --- | --- |
-| Đã phân loại từng mục đích và cơ sở xử lý theo luật áp dụng chưa? | Bản đồ mục đích – dữ liệu – cơ sở và người phê duyệt |
-| Mục đích cần opt-in có được chặn trước khi có sự đồng ý hợp lệ không? | Kiểm tra script, SDK, request, cookie và trạng thái ban đầu |
-| Đã tách xử lý cần cho dịch vụ khỏi xử lý tùy chọn chưa? | Hành trình người dùng, data contract và quyền truy cập |
-| Có dữ liệu nào có thể không thu hoặc giảm độ chính xác không? | Quyết định tối thiểu hóa và biện pháp kỹ thuật |
-| Giao diện có giải thích rõ mục đích, dữ liệu và bên nhận không? | Thông báo và kiểm thử khả năng hiểu của người dùng |
-| Các nút đồng ý, từ chối và tùy chỉnh có rõ, không gây hiểu nhầm không? | Review UX và đánh giá rủi ro deceptive patterns |
-| Việc từ chối có bị nhiều bước, nhắc đi nhắc lại hoặc gây áp lực không? | Kiểm thử đường đi thực tế từ chối/rút lại |
-| Người dùng có thể tiếp tục dịch vụ chính khi từ chối mục đích độc lập không? | Kiểm thử chức năng và đánh giá điều kiện pháp lý |
-| Mục đích độc lập có lựa chọn riêng khi cần không? | Cấu hình mục đích và trạng thái chi tiết |
-| Chưa quyết định và đã từ chối có được phân biệt không? | State machine và mẫu bản ghi lựa chọn |
-| Máy chủ có kiểm tra trạng thái theo đúng người, mục đích và phiên bản không? | Kiểm thử API, phân quyền và logic truy cập |
-| SDK, queue, batch job và đối tác có thực thi lựa chọn không? | Truy vết dữ liệu và thử nghiệm trước/sau rút lại |
-| Có lối quay lại Cài đặt quyền riêng tư dễ thấy không? | Điều hướng và kiểm thử khả năng tiếp cận |
-| Có cơ chế xử lý dữ liệu đã gửi trước khi rút lại không? | Quy trình, bản đồ bản sao và phối hợp nhà cung cấp |
-| Có thời hạn lưu cho dữ liệu lựa chọn và dữ liệu tùy chọn không? | Retention schedule, chính sách xóa và backup |
-| Có phân biệt rút lại đồng ý với quyền phản đối và quyền xóa không? | Quy trình quyền của chủ thể dữ liệu |
-| Khi mục đích, SDK hoặc bên nhận thay đổi, có rà soát lựa chọn cũ không? | Hồ sơ quản lý thay đổi và versioning |
-| Có kiểm tra dữ liệu nhạy cảm hoặc rủi ro cần PIA/DPIA không? | Hồ sơ sàng lọc và phê duyệt khi phù hợp |
+| Classified each purpose and processing basis under applicable law? | Map of purpose – data – basis and approvers |
+| Are opt-in purposes blocked prior to valid consent? | Checks on scripts, SDKs, requests, cookies, and initial state |
+| Separated service-necessary processing from optional processing? | User journeys, data contracts, and access permissions |
+| Can any data be omitted or reduced in precision? | Minimization decisions and technical safeguards |
+| Does the UI clearly explain purposes, data, and recipients? | Notices and user comprehension testing |
+| Are agree, refuse, and customize buttons clear and non-misleading? | UX review and deceptive-patterns risk evaluation |
+| Is refusal free from extra steps, nagging, or pressure? | Real-path testing of refusal/withdrawal |
+| Can users continue core service after declining independent purposes? | Functional tests and legal condition assessment |
+| Do independent purposes have separate choices where needed? | Purpose config and granular states |
+| Are undecided and declined states distinguished? | State machine and sample choice records |
+| Does the server verify state by exact user, purpose, and version? | API tests, authorization, and access logic |
+| Do SDKs, queues, batch jobs, and partners enforce choices? | Data tracing and before/after withdrawal tests |
+| Is there an easy-to-spot path back to Privacy Settings? | Navigation and accessibility testing |
+| Is there a process for data sent prior to withdrawal? | Workflows, copy map, and vendor coordination |
+| Are retention limits set for choice data and optional data? | Retention schedule, deletion policy, and backups |
+| Are consent withdrawal, objection, and deletion distinguished? | Data subject rights workflows |
+| When purposes, SDKs, or recipients change, are prior choices reviewed? | Change management records and versioning |
+| Checked sensitive data or risks needing a PIA/DPIA? | Screening records and approvals where appropriate |
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misunderstandings
 
-**“Chỉ cần để checkbox không tích sẵn là đã hoàn thành bảo vệ quyền riêng tư.”** Chưa đủ. Phải kiểm tra nội dung lựa chọn, cách từ chối, trạng thái ở API, SDK và bên nhận.
+**"Just leave checkboxes unticked and privacy protection is done."** Insufficient. Check choice wording, refusal flows, and states across APIs, SDKs, and recipients.
 
-**“Không thấy người dùng từ chối nghĩa là họ đã đồng ý.”** Không thể kết luận như vậy; đặc biệt khi điều kiện áp dụng đòi hỏi hành động khẳng định.
+**"No refusal seen means they consented."** Cannot be concluded, especially when applicable rules require affirmative action.
 
-**“Mọi xử lý dữ liệu đều phải có nút đồng ý.”** Không đúng như một nguyên tắc chung. Cơ sở xử lý và điều kiện phụ thuộc hoạt động và luật áp dụng; quyền liên quan cũng có thể khác.
+**"Every data processing activity must have a consent button."** Untrue as a blanket rule. Bases and conditions depend on activities and applicable law; related rights may also differ.
 
-**“Mục đích tùy chọn có thể bị gộp vào điều khoản dịch vụ chính.”** Cần đánh giá tính cụ thể, tự nguyện và điều kiện xử lý; việc đưa vào văn bản chung không tự làm lựa chọn hợp lệ.
+**"Optional purposes can be tucked into main terms of service."** Must evaluate specificity, voluntariness, and processing conditions; putting text in general terms does not validate a choice.
 
-**“Nút từ chối tồn tại ở đâu đó nên không thể gọi là ép buộc.”** Phải xem khả năng tìm thấy, số bước, tính dễ hiểu và áp lực trong hành trình thực tế.
+**"A refuse button exists somewhere, so it isn't coercive."** Inspect discoverability, step count, understandability, and pressure in the real journey.
 
-**“Người dùng tự chọn cung cấp dữ liệu tức đồng ý cho mọi mục đích.”** Không. Một người cung cấp địa chỉ để giao hàng không tự cho phép dùng địa chỉ để quảng cáo vị trí.
+**"Users voluntarily provided data, meaning consent to all purposes."** No. Providing an address for shipping does not authorize using it for location ads.
 
-**“Đã bật quyền vị trí của điện thoại tức đồng ý chia sẻ vị trí cho đối tác.”** Không tự động. Quyền hệ điều hành và mục đích xử lý/chia sẻ là những vấn đề khác nhau.
+**"Enabling phone location permission means consenting to share location with partners."** Not automatically. OS permissions and processing/sharing purposes are separate issues.
 
-**“Rút lại sự đồng ý luôn buộc xóa tất cả dữ liệu, kể cả chứng từ hợp đồng.”** Không thể mặc định; phải đánh giá mục đích, cơ sở, quyền xóa và ngoại lệ theo luật áp dụng.
+**"Withdrawing consent always forces deleting all data, including contract records."** Cannot be assumed; assess purposes, bases, deletion rights, and exceptions under applicable law.
 
-**“Chỉ cần lưu trường consent=true để chứng minh.”** Chưa đủ nếu không biết mục đích, phiên bản thông báo, hành động và lịch sử rút lại trong phạm vi cần chứng minh.
+**"Just storing `consent=true` proves it."** Insufficient without knowing purpose, notice version, action, and withdrawal history within required proof scope.
 
-**“Chặn gọi hàm track là đã chặn mọi thu thập.”** Một SDK có thể gửi dữ liệu khi khởi tạo, thông qua metadata hoặc cơ chế tự động; phải kiểm tra request thật.
+**"Blocking `track()` calls stops all collection."** An SDK may send data at initialization via metadata or automatic hooks; inspect actual network requests.
 
-**“Từ chối quảng cáo có nghĩa tắt cả email xác nhận đơn.”** Không. Các hoạt động có mục đích/cơ sở khác nhau cần có cơ chế riêng.
+**"Refusing ads means turning off order confirmation emails too."** No. Activities with distinct purposes/bases need separate mechanisms.
 
-**“Một khi được đồng ý thì được giữ vô thời hạn.”** Không. Giới hạn mục đích, tối thiểu hóa và thời gian lưu vẫn phải được xem xét.
+**"Once consented, data can be kept indefinitely."** No. Purpose limitation, minimization, and retention limits still apply.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Một website có nút “Đồng ý tất cả” ngay trên banner, còn nút từ chối nằm sau ba màn hình. Bạn cần kiểm tra những yếu tố nào để đánh giá sự lựa chọn có thực chất?
-2. Một SDK gửi sự kiện thiết bị khi trang vừa tải, trong khi banner chưa xuất hiện. Vì sao việc bỏ dấu tích khỏi checkbox không khắc phục được vấn đề này?
-3. Người dùng tắt quảng cáo cá nhân hóa nhưng vẫn cần nhận email xác nhận đơn hàng. Hãy xác định cách tách mục đích và trạng thái kỹ thuật.
-4. Một người đã từ chối bản tin, ứng dụng lại hỏi mỗi lần đăng nhập. Có những cách nào giúp ghi nhớ lựa chọn mà không tạo kho dữ liệu quá mức?
-5. Trong hồ sơ lựa chọn, tại sao chỉ có trạng thái true/false là không đủ ở một số kiến trúc?
-6. Một ứng dụng xin quyền vị trí để dẫn đường rồi dùng vị trí để suy luận sở thích quảng cáo. Những mục đích, thông báo và điều kiện xử lý nào cần đánh giá riêng?
-7. Người dùng đã rút sự đồng ý cho mục đích tiếp thị. Những thành phần nào ngoài giao diện cần nhận và thực thi thay đổi?
-8. Khi thêm nhà cung cấp SDK và trường dữ liệu mới, tại sao không thể mặc định sử dụng lại toàn bộ lựa chọn cũ?
+1. A website has an "Accept all" button on the banner while the refuse button lies three screens deep. Which factors must you check to assess whether the choice is genuine?
+2. An SDK sends device events on page load before the banner appears. Why does unchecking a checkbox fail to fix this?
+3. A user disables personalized ads yet still needs order confirmation emails. Specify how to separate purposes and technical states.
+4. A person declined newsletters, yet the app asks on every login. How can the choice be remembered without creating an excessive data store?
+5. In choice records, why is a `true/false` state alone insufficient in certain architectures?
+6. An app requests location permission for navigation, then uses location to infer ad interests. Which purposes, notices, and processing conditions require separate review?
+7. A user withdrew consent for marketing. Which components beyond the UI must receive and enforce the change?
+8. When adding a new SDK provider and data fields, why cannot all previous choices simply be reused by default?
 
-**Gợi ý phân tích:** Đối với từng câu hỏi, lần lượt xem **mục đích → cơ sở xử lý → trạng thái mặc định → thông tin và tính tự nguyện → luồng dữ liệu thực tế → bằng chứng → quyền thay đổi/rút lại → thời hạn lưu và bản sao → rà soát khi thay đổi**.
+**Analysis Hint:** For each question, sequentially examine **purpose → processing basis → default state → notice and voluntariness → actual data flow → evidence → change/withdrawal rights → retention and copies → review on change**.
 
-## Kết luận
+## Conclusion
 
-**Tùy chọn mặc định và thiết kế không ép buộc** không chỉ là việc bỏ tích một ô trên biểu mẫu. Đó là cách bảo đảm người dùng hiểu, có thể quyết định một cách thực chất và có thể thay đổi những lựa chọn liên quan đến dữ liệu cá nhân của mình, trong khi hệ thống không thu thập hoặc chia sẻ dữ liệu vượt phạm vi được phép.
+**Privacy-friendly defaults and non-coercive design** are not merely leaving a form box unticked. They ensure users understand, can decide substantively, and can change choices regarding their personal data, while systems neither collect nor share data beyond permitted bounds.
 
-Một triển khai đáng tin cậy cần **xác định cơ sở xử lý theo từng mục đích, mặc định giảm dữ liệu và quyền truy cập, tránh thiết kế gây áp lực, trình bày lựa chọn rõ ràng, không kích hoạt sớm xử lý tùy chọn cần đồng ý, đồng bộ trạng thái đến API/SDK/đối tác, hỗ trợ rút lại, quản lý bằng chứng và hạn lưu**. Khi giao diện và đường đi dữ liệu khớp với nhau, **Privacy by Design** mới trở thành cơ chế bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân, thay vì một thông điệp chỉ xuất hiện lúc đăng ký.
+A trustworthy implementation requires **determining processing bases per purpose, minimizing data and access by default, avoiding pressuring designs, presenting clear choices, preventing early activation of consent-requiring optional processing, syncing states to APIs/SDKs/partners, supporting withdrawal, and managing evidence and retention limits**. Only when UI and data paths match does **Privacy by Design** become real privacy protection across the personal data lifecycle, rather than a message shown only at signup.

@@ -1,67 +1,67 @@
 # Device context
 
-## 1. Ngữ cảnh thiết bị đóng vai trò gì trong Zero Trust?
+## 1. What role does device context play in Zero Trust?
 
-**Device context** là tập thông tin về thiết bị và trạng thái liên quan đến một yêu cầu truy cập. Trong IAM theo hướng Zero Trust, hệ thống có thể dùng những thông tin này cùng danh tính, quyền, tài nguyên và điều kiện môi trường để quyết định có cho phép một hành động hay không.
+**Device context** is the set of information about a device and its state associated with an access request. In Zero Trust-oriented IAM, systems can combine this information with identity, permissions, resources, and environmental conditions to decide whether to permit an action.
 
-Ví dụ, cùng một nhân viên có quyền đọc báo cáo tài chính:
+For example, the same employee with permission to read financial reports:
 
-- Trên máy tính được tổ chức quản lý, có trạng thái bảo vệ phù hợp và bằng chứng còn mới, nhân viên có thể được tải báo cáo.
-- Trên một thiết bị chưa xác định trạng thái, hệ thống có thể chỉ cho xem một phần nội dung qua một môi trường được kiểm soát.
-- Trên thiết bị có cảnh báo rủi ro nghiêm trọng, hệ thống có thể chặn truy cập báo cáo dù người dùng nhập đúng mật khẩu và đã hoàn thành MFA.
+- On an organization-managed computer with appropriate protection state and fresh evidence, the employee may be allowed to download the report.
+- On a device of undetermined state, the system may only allow viewing partial content inside a controlled environment.
+- On a device with a critical risk alert, the system may block report access even if the user entered the right password and completed MFA.
 
-Các kết quả trên là ví dụ policy của một tổ chức, không phải quy tắc cố định cho mọi hệ thống.
+The outcomes above are illustrative organization policies, not fixed rules for every system.
 
-Device context bổ sung câu hỏi **“yêu cầu này xuất phát từ thiết bị nào và thiết bị đang ở trạng thái gì?”** vào các câu hỏi IAM vốn có:
+Device context adds the question **"which device does this request originate from and what state is that device in?"** to existing IAM questions:
 
 ```text
-Ai đang yêu cầu?
-Có quyền thực hiện hành động này không?
-Trên tài nguyên và tenant nào?
-Bằng phiên hoặc credential nào?
-Thiết bị và ngữ cảnh hiện tại có đáp ứng policy không?
+Who is requesting?
+Do they have permission to perform this action?
+On which resource and tenant?
+Using which session or credential?
+Do the device and current context satisfy policy?
 ```
 
-Thiết bị đạt yêu cầu không làm người dùng tự có thêm quyền nghiệp vụ. Ngược lại, người dùng có quyền nghiệp vụ cũng không mặc nhiên được dùng mọi thiết bị để thực hiện hành động nhạy cảm.
+A compliant device does not automatically grant the user additional business permissions. Conversely, a user with business permissions is not automatically allowed to use any arbitrary device for sensitive actions.
 
-## 2. Phân biệt định danh, quản lý và trạng thái thiết bị
+## 2. Distinguishing device identity, management, and posture
 
-Một quyết định sai thường bắt đầu từ việc coi nhiều khái niệm khác nhau là một cờ `trusted_device=true`.
+A flawed decision often starts by collapsing multiple distinct concepts into a single `trusted_device=true` flag.
 
-| Khái niệm | Câu hỏi | Ví dụ | Giới hạn |
+| Concept | Question | Example | Limitation |
 | --- | --- | --- | --- |
-| Device identifier | Hệ thống đang tham chiếu thiết bị nào? | Mã thiết bị trong registry nội bộ | Một chuỗi ID tự khai không chứng minh nguồn request |
-| Device registration | Thiết bị đã được đăng ký theo quy trình nào? | Đăng ký khóa thiết bị với tổ chức | Đăng ký không chứng minh thiết bị luôn an toàn |
-| Device management | Thiết bị có nằm trong phạm vi quản lý không? | Thiết bị thuộc hệ thống quản lý endpoint | Có bản ghi quản lý chưa đủ chứng minh trạng thái hiện tại |
-| Device posture | Trạng thái thiết bị có đáp ứng điều kiện cụ thể không? | Mã hóa ổ đĩa, khóa màn hình, bản vá theo policy | Tín hiệu có thể cũ, thiếu hoặc sai |
-| Device risk | Có dấu hiệu khiến mức rủi ro tăng không? | Cảnh báo từ giải pháp bảo vệ endpoint | Không có cảnh báo không đồng nghĩa chắc chắn không bị xâm nhập |
-| Binding với phiên hoặc request | Bằng chứng thiết bị có thực sự thuộc yêu cầu này không? | Chứng minh sở hữu khóa đã liên kết với thiết bị | Phải xác minh theo cơ chế được hỗ trợ |
+| Device identifier | Which device is the system referencing? | Device ID in an internal registry | A self-declared ID string does not prove request origin |
+| Device registration | Under what process was the device enrolled? | Registering a device key with the organization | Registration does not prove the device is always safe |
+| Device management | Is the device within management scope? | Device belongs to an endpoint management system | Having a management record does not prove current state |
+| Device posture | Does device state meet specific conditions? | Disk encryption, screen lock, patches per policy | Signals can be stale, missing, or inaccurate |
+| Device risk | Are there indicators raising the risk level? | Alert from an endpoint protection solution | No alerts does not guarantee the device is uncompromised |
+| Binding to session or request | Does the device evidence truly belong to this request? | Proof of possession of a key bound to the device | Must be verified via a supported mechanism |
 
-Một thiết bị được quản lý có thể không đáp ứng policy vì thiếu bản vá. Một thiết bị đạt kiểm tra ở buổi sáng có thể xuất hiện cảnh báo vào buổi chiều. Một cookie “ghi nhớ thiết bị” có thể giúp trải nghiệm đăng nhập nhưng không tự chứng minh trạng thái bảo vệ của hệ điều hành.
+A managed device can fail policy due to missing patches. A device passing checks in the morning can trigger an alert in the afternoon. A "remember this device" cookie can smooth login UX, yet it does not prove OS protection posture.
 
-Trong ứng dụng web, User-Agent hoặc fingerprint trình duyệt thường chỉ là tín hiệu phụ. Chúng có thể thay đổi, bị giả mạo hoặc trùng giữa nhiều thiết bị. Không nên dùng chúng làm bằng chứng duy nhất để xác định một thiết bị được quản lý và đủ điều kiện truy cập.
+In web applications, User-Agent or browser fingerprints are typically only secondary signals. They can change, be spoofed, or collide across devices. Do not rely on them as sole evidence to establish that a device is managed and eligible for access.
 
-## 3. Những tín hiệu thường được dùng
+## 3. Commonly used signals
 
-### 3.1. Nhóm tín hiệu
+### 3.1. Signal groups
 
-| Nhóm | Ví dụ thuộc tính | Câu hỏi khi sử dụng |
+| Group | Example attributes | Questions when using |
 | --- | --- | --- |
-| Định danh và đăng ký | Device ID, khóa hoặc chứng thư đã đăng ký | Ai cấp phát và ai xác minh quyền sở hữu? |
-| Quản lý | Đơn vị quản lý, trạng thái đăng ký, phân loại sở hữu | Bản ghi còn hiệu lực và có đúng tenant không? |
-| Hệ điều hành | Họ OS, phiên bản, thời điểm cập nhật | Có đáp ứng baseline của tổ chức không? |
-| Bảo vệ dữ liệu | Trạng thái mã hóa lưu trữ, khóa màn hình | Nguồn báo cáo có đủ tin cậy không? |
-| Bảo vệ endpoint | Trạng thái agent, cảnh báo rủi ro | Agent có hoạt động và dữ liệu có còn mới không? |
-| Tính toàn vẹn | Kết quả kiểm tra hoặc attestation nếu có | Bằng chứng thực sự khẳng định điều gì và giới hạn ở đâu? |
-| Quan hệ với request | Liên kết khóa, phiên, phương thức xác thực | Có ngăn việc gán trạng thái thiết bị khác vào request không? |
+| Identification and registration | Device ID, registered key or certificate | Who issues it and who verifies ownership? |
+| Management | Managing unit, registration status, ownership classification | Is the record still valid and in the right tenant? |
+| Operating system | OS family, version, last update time | Does it meet the organization's baseline? |
+| Data protection | Storage encryption state, screen lock | Is the reporting source trustworthy enough? |
+| Endpoint protection | Agent status, risk alerts | Is the agent active and is data still fresh? |
+| Integrity | Inspection results or attestation if available | What does the evidence actually assert and where are its limits? |
+| Relationship to request | Key binding, session, authentication method | Does it prevent attaching another device's state to the request? |
 
-Không phải nền tảng nào cũng cung cấp được mọi thuộc tính. Đặc biệt, một trình duyệt thông thường không thể tự chứng minh đầy đủ trạng thái mã hóa ổ đĩa hay phần mềm bảo vệ endpoint chỉ bằng JavaScript trên trang web.
+Not every platform can supply every attribute. In particular, an ordinary browser cannot fully prove disk encryption status or endpoint protection software solely through webpage JavaScript.
 
-Khi thiếu năng lực thu thập, policy phải xử lý tình trạng chưa biết một cách rõ ràng. Không tự đổi `UNKNOWN` thành `COMPLIANT` để tránh lỗi giao diện.
+When collection capability is missing, policy must handle the unknown state explicitly. Do not turn `UNKNOWN` into `COMPLIANT` just to avoid UI errors.
 
-### 3.2. Thuộc tính cần có nguồn gốc và thời gian
+### 3.2. Attributes need provenance and timestamps
 
-Một bản ghi khái niệm:
+A conceptual record:
 
 ```json
 {
@@ -77,17 +77,17 @@ Một bản ghi khái niệm:
 }
 ```
 
-Đây là schema minh họa, không phải định dạng chuẩn bắt buộc. Khoảng năm phút chỉ minh họa thời gian hiệu lực; hệ thống phải xác định giới hạn phù hợp với từng tín hiệu và hành động.
+This is an illustrative schema, not a mandatory standard format. The five-minute window merely illustrates validity duration; systems must determine bounds appropriate to each signal and action.
 
-Các trạng thái tổng hợp như `COMPLIANT` cần truy được về baseline hoặc phiên bản policy đã dùng để đánh giá. Nếu policy thay đổi nhưng kết quả vẫn dựa trên baseline cũ, hệ thống không nên coi hai kết quả đó đương nhiên tương đương.
+Aggregated states such as `COMPLIANT` must trace back to the baseline or policy version used for evaluation. If policy changes while a result still rests on an old baseline, the system should not treat those two results as automatically equivalent.
 
-Không chỉ nhìn thời điểm nhận báo cáo. Một báo cáo mới được gửi lại có thể chứa quan sát đã cũ. Cần phân biệt thời gian quan sát, thời gian tiếp nhận và thời điểm hết hiệu lực.
+Do not look only at when a report was received. A newly resent report may carry stale observations. Distinguish observation time, ingestion time, and expiration time.
 
-## 4. Nguồn tin cậy và việc ràng buộc với request
+## 4. Trusted sources and binding to the request
 
-### 4.1. Client tự khai không đủ để cấp quyền
+### 4.1. Client self-assertions are insufficient to grant access
 
-Request sau không chứng minh thiết bị đáp ứng policy:
+The following request does not prove the device meets policy:
 
 ```http
 GET /tenants/tenant_a/financial-reports
@@ -96,115 +96,115 @@ X-Device-ID: device_7d2
 X-Device-Compliant: true
 ```
 
-Nếu client được tự đặt header, nó có thể gửi ID của một thiết bị khác hoặc đặt trạng thái tùy ý.
+If clients can set headers freely, they can send another device's ID or assert arbitrary status.
 
-Máy chủ cần xác minh bằng chứng qua cơ chế đã được thiết kế, chẳng hạn nguồn quản lý endpoint có xác thực, dịch vụ đánh giá posture, agent được quản trị hoặc một cơ chế attestation phù hợp với nền tảng.
+The server must verify evidence via a designed mechanism, such as an authenticated endpoint management source, posture evaluation service, managed agent, or platform-appropriate attestation mechanism.
 
-Ngay cả khi báo cáo có nguồn hợp lệ, vẫn cần xác định nó thuộc đúng thiết bị và đúng phiên hoặc request đang xét.
-
-```text
-Báo cáo hợp lệ cho thiết bị A
-  không tự chứng minh
-request hiện tại được gửi từ thiết bị A.
-```
-
-### 4.2. Chứng minh sở hữu khóa và giới hạn của nó
-
-Một thiết bị có thể được liên kết với khóa đã đăng ký. Cơ chế xác thực hoặc credential phù hợp có thể yêu cầu chứng minh sở hữu khóa đó khi truy cập.
-
-Tuy vậy, cần phân biệt:
-
-- Chứng minh sở hữu khóa cho biết bên gọi kiểm soát khóa theo cơ chế đang dùng.
-- Bằng chứng posture cho biết một nguồn đã quan sát hoặc đánh giá một số thuộc tính thiết bị.
-- Policy quyết định kết hợp hai loại bằng chứng đó như thế nào.
-
-mTLS hoặc một cơ chế token ràng buộc với bên gửi có thể hỗ trợ ràng buộc credential với khóa khi được triển khai đúng. Chúng không tự chứng minh máy đã được vá đầy đủ, không có mã độc hoặc đang tuân thủ mọi chính sách.
-
-Tương tự, một claim `device_id` trong token có chữ ký có thể là thông tin đáng tin từ bên phát hành về ngữ cảnh lúc cấp token, nhưng không tự bảo đảm token chỉ được sử dụng từ thiết bị đó. Với bearer token, bên sở hữu token có thể sử dụng nó nếu không có biện pháp ràng buộc bổ sung mà resource server thực thi.
-
-### 4.3. Attestation phải được diễn giải đúng phạm vi
-
-Khi nền tảng hỗ trợ attestation, bên xác minh cần kiểm tra nguồn, hiệu lực, tính mới và khả năng liên kết bằng chứng với thiết bị hoặc phiên theo giao thức tương ứng.
-
-Attestation không phải lời khẳng định chung rằng “thiết bị không thể bị xâm nhập”. Nó chứng minh một tập thuộc tính trong một mô hình tin cậy nhất định. Kết quả tại một thời điểm cũng không bảo đảm mọi trạng thái runtime về sau đều không thay đổi.
-
-Chỉ nên dùng những thuộc tính mà cơ chế thực sự chứng minh được. Không suy diễn thêm trạng thái bảo vệ từ một bằng chứng chỉ xác nhận nguồn gốc hoặc quyền sở hữu khóa.
-
-## 5. Đưa device context vào quyết định IAM
-
-### 5.1. Xác thực và quyền nghiệp vụ vẫn là điều kiện nền
-
-Một policy cho tải báo cáo nhạy cảm có thể yêu cầu:
+Even when a report comes from a valid source, it must still be verified to belong to the right device and the right session or request under evaluation.
 
 ```text
-Principal đang hoạt động
-AND có quyền report.export trong tenant đích
-AND resource thuộc phạm vi được phép
-AND mức xác thực phù hợp
-AND bằng chứng thiết bị được xác minh và ràng buộc đúng request
-AND thiết bị được quản lý
-AND posture đáp ứng baseline hiện hành
-AND rủi ro không vượt giới hạn
-AND các tín hiệu bắt buộc còn mới.
+A valid report for device A
+  does not by itself prove
+the current request was sent from device A.
 ```
 
-Đây là policy minh họa. Việc một hành động có bắt buộc thiết bị được quản lý hay không phụ thuộc nhu cầu và rủi ro của tổ chức.
+### 4.2. Proof of key possession and its limits
 
-Không nên dùng điểm thiết bị tốt để bù cho việc người dùng không có quyền trên tài nguyên. Cũng không nên cộng nhiều tín hiệu yếu thành một mức điểm đủ để bỏ qua một điều kiện bắt buộc như tài khoản đã bị vô hiệu hóa.
+A device may be associated with a registered key. An authentication or credential mechanism can require proving possession of that key during access.
 
-### 5.2. Cho phép, hạn chế, yêu cầu bổ sung và từ chối
+Even so, distinguish:
 
-| Tình huống minh họa | Quyết định có thể phù hợp theo policy | Điều phải thực thi |
+- Proof of key possession indicates the caller controls the key under the mechanism in use.
+- Posture evidence indicates a source observed or evaluated certain device attributes.
+- Policy decides how to combine those two forms of evidence.
+
+mTLS or a sender-constrained token mechanism can help bind credentials to a key when implemented properly. They do not by themselves prove the machine is fully patched, malware-free, or compliant with all policies.
+
+Similarly, a `device_id` claim inside a signed token can be trustworthy information from the issuer about context at issuance time, yet it does not guarantee the token is only used from that device. With bearer tokens, anyone possessing the token can use it unless additional binding is enforced by the resource server.
+
+### 4.3. Attestation must be interpreted within its exact scope
+
+When platforms support attestation, the verifier must check source, validity, freshness, and binding of the evidence to the device or session per the corresponding protocol.
+
+Attestation is not a blanket claim that "the device cannot be compromised." It proves a set of attributes within a defined trust model. A point-in-time result also does not guarantee all future runtime states stay unchanged.
+
+Only rely on attributes that the mechanism actually proves. Do not extrapolate additional protection state from evidence that only confirms origin or key possession.
+
+## 5. Incorporating device context into IAM decisions
+
+### 5.1. Authentication and business permissions remain baseline conditions
+
+A policy for downloading sensitive reports might require:
+
+```text
+Principal is active
+AND holds report.export permission in target tenant
+AND resource is within permitted scope
+AND appropriate authentication level
+AND device evidence is verified and bound to the request
+AND device is managed
+AND posture meets current baseline
+AND risk does not exceed threshold
+AND mandatory signals are still fresh.
+```
+
+This is an illustrative policy. Whether an action mandates a managed device depends on the organization's needs and risk profile.
+
+Do not use a good device score to compensate for lacking permission on the resource. Nor should you add multiple weak signals into a score high enough to override a mandatory condition like a disabled account.
+
+### 5.2. Allow, restrict, step-up, and deny
+
+| Illustrative scenario | Potentially appropriate policy decision | What must be enforced |
 | --- | --- | --- |
-| Người dùng có quyền, thiết bị đáp ứng yêu cầu, bằng chứng còn mới | Cho phép | Giữ giới hạn hành động, tài nguyên và thời gian |
-| Hành động nhạy cảm yêu cầu xác thực gần đây hơn | Yêu cầu xác thực bổ sung | Ràng buộc kết quả với đúng phiên và hành động |
-| Thiết bị chưa được quản lý nhưng sản phẩm cho phép xem hạn chế | Cấp chế độ hạn chế | Backend thực sự ngăn tải xuống hoặc hành động bị cấm |
-| Posture không đáp ứng yêu cầu bắt buộc | Chặn và hướng dẫn khắc phục | Không cấp quyền chỉ vì người dùng hoàn thành MFA |
-| Thiết bị có cảnh báo rủi ro nghiêm trọng | Từ chối hoặc ngắt phiên theo policy | Truyền quyết định đến các điểm thực thi |
-| Tín hiệu bắt buộc đã cũ hoặc không xác minh được | Không cấp quyền dựa trên tín hiệu ấy | Áp dụng quy tắc lỗi và cập nhật bằng chứng |
+| User has permission, device meets requirements, evidence is fresh | Allow | Preserve limits on action, resource, and duration |
+| Sensitive action requires more recent authentication | Require additional authentication | Bind result to exact session and action |
+| Device is unmanaged, yet product permits restricted viewing | Grant restricted mode | Backend genuinely blocks downloads or forbidden actions |
+| Posture fails mandatory requirements | Block and guide remediation | Do not grant access simply because user completes MFA |
+| Device has a critical risk alert | Deny or terminate session per policy | Propagate decision to enforcement points |
+| Mandatory signal is stale or unverifiable | Do not grant access based on that signal | Apply failure rules and refresh evidence |
 
-**Step-up authentication** giúp tăng độ tin cậy về xác thực người dùng. Nó không trực tiếp sửa tình trạng ổ đĩa chưa mã hóa, agent bị tắt hoặc thiết bị có cảnh báo mã độc.
+**Step-up authentication** increases confidence in user authentication. It does not directly fix an unencrypted disk, a disabled agent, or a device with malware alerts.
 
-Nếu policy yêu cầu đồng thời MFA và posture phù hợp, vượt qua MFA chỉ thỏa một điều kiện.
+If policy requires both MFA and compliant posture, passing MFA satisfies only one condition.
 
-Chế độ hạn chế cũng cần được hiểu thực tế. Ẩn nút tải xuống trên giao diện không ngăn người dùng gọi thẳng API tải file. Việc cho phép xem dữ liệu cũng không bảo đảm có thể ngăn hoàn toàn chụp ảnh hoặc sao chép thủ công. Các cam kết phải phù hợp với cơ chế thực thi.
+Restricted mode must also be understood realistically. Hiding a download button in the UI does not stop users from calling the file download API directly. Allowing data viewing also cannot guarantee preventing manual screenshots or copying. Commitments must match enforcement mechanisms.
 
-### 5.3. Không coi mạng nội bộ là bằng chứng thay thế
+### 5.3. Do not treat internal network as substitute evidence
 
-Địa chỉ IP hoặc vị trí mạng có thể là tín hiệu ngữ cảnh. Tuy nhiên, kết nối từ mạng văn phòng hoặc VPN không tự chứng minh thiết bị được quản lý và đang đáp ứng baseline.
+IP address or network location can be a contextual signal. However, connecting from an office network or VPN does not prove the device is managed and meets the baseline.
 
-Tương tự, một thiết bị ở ngoài mạng văn phòng không tự động là thiết bị không hợp lệ. Policy nên dựa trên các điều kiện đã xác định thay vì suy ra độ tin cậy chỉ từ vị trí mạng.
+Similarly, a device outside the office network is not automatically invalid. Policy should rely on defined conditions rather than inferring trust purely from network location.
 
-## 6. Luồng thu thập, đánh giá và thực thi
+## 6. Collection, evaluation, and enforcement flow
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```mermaid
 flowchart TD
-    A[Request truy cập tài nguyên] --> B[Xác thực principal và ngữ cảnh tenant]
-    B --> C[Xác minh binding với thiết bị]
-    C --> D[Lấy tín hiệu từ nguồn được tin cậy]
-    D --> E[Kiểm tra thời gian và baseline]
-    E --> F[Đánh giá quyền và policy ngữ cảnh]
-    F --> G[Thực thi cho phép, hạn chế hoặc từ chối]
-    G --> H[Ghi lý do và theo dõi thay đổi]
+    A[Resource access request] --> B[Authenticate principal and tenant context]
+    B --> C[Verify binding to device]
+    C --> D[Fetch signals from trusted source]
+    D --> E[Check freshness and baseline]
+    E --> F[Evaluate permissions and contextual policy]
+    F --> G[Enforce allow, restrict, or deny]
+    G --> H[Log reasons and monitor changes]
     H --> F
 ```
 
-Mũi tên quay lại thể hiện khả năng đánh giá lại khi có thay đổi hoặc theo chu kỳ. Nó không có nghĩa hệ thống biết tức thời mọi sự kiện trên thiết bị.
+The return arrow represents the capability to re-evaluate upon changes or periodically. It does not mean the system knows every device event instantaneously.
 
-Trong một kiến trúc phân tách trách nhiệm:
+In a separation-of-responsibilities architecture:
 
-- Nguồn tín hiệu cung cấp thuộc tính và bằng chứng.
-- Thành phần quyết định đánh giá policy.
-- Điểm thực thi nằm ở gateway, ứng dụng, API hoặc nơi bảo vệ tài nguyên.
-- Các cơ chế phiên và sự kiện hỗ trợ cập nhật hay thu hồi khi điều kiện thay đổi.
+- Signal sources supply attributes and evidence.
+- The decision component evaluates policy.
+- Enforcement points sit at the gateway, application, API, or wherever resources are protected.
+- Session and event mechanisms support updates or revocation when conditions change.
 
-Nếu quyết định yêu cầu “chỉ xem”, “không export” hoặc “hết hiệu lực sau thời điểm X”, điểm thực thi phải hỗ trợ điều kiện đó. Trả về một danh sách điều kiện mà không có bên áp dụng không làm thay đổi mức truy cập thực tế.
+If a decision requires "view-only," "no export," or "expires after time X," the enforcement point must support that condition. Returning a list of conditions with nothing enforcing them does not change effective access.
 
-Không để request đi đường tắt bỏ qua điểm thực thi. Một API phía sau gateway vẫn cần được bảo vệ theo mô hình tin cậy nội bộ đã thiết kế.
+Do not leave shortcut paths bypassing enforcement points. An API behind a gateway still needs protection under the designed internal trust model.
 
-### 6.1. Ví dụ pseudocode
+### 6.1. Pseudocode example
 
 ```java
 Decision authorizeExport(AccessRequest request) {
@@ -245,119 +245,119 @@ Decision authorizeExport(AccessRequest request) {
 }
 ```
 
-Đây là mã minh họa kiến trúc, không phải chương trình hoàn chỉnh. Các đối tượng và phương thức cần được hiện thực theo cơ chế xác minh của hệ thống.
+This is architectural illustrative code, not a complete program. Objects and methods must be implemented according to the system's verification mechanisms.
 
-`allowUntil` chỉ có ý nghĩa nếu điểm thực thi thật sự kiểm tra thời điểm hết hiệu lực. Khi có thay đổi rủi ro, hệ thống có thể cần đánh giá lại trước thời điểm này.
+`allowUntil` is meaningful only if the enforcement point actually enforces expiration. When risk changes, the system may need to re-evaluate before that timestamp.
 
-Hàm kiểm tra thiết bị không được chỉ so sánh `device_id` client gửi với một bản ghi posture tốt. Nó phải dựa trên binding đã được xác minh.
+The device check function must not merely compare a client-sent `device_id` with a healthy posture record. It must rely on verified binding.
 
-## 7. Độ mới, cache và phiên đang hoạt động
+## 7. Freshness, caches, and active sessions
 
-### 7.1. Đạt policy lúc đăng nhập chưa đủ cho cả phiên
+### 7.1. Passing policy at login is not enough for the whole session
 
-Ví dụ:
+Example:
 
 ```text
-08:00  Thiết bị có bằng chứng phù hợp; người dùng đăng nhập.
-08:20  Nguồn bảo vệ endpoint phát cảnh báo rủi ro.
-08:21  Người dùng yêu cầu tải báo cáo nhạy cảm.
+08:00  Device has compliant evidence; user logs in.
+08:20  Endpoint protection source raises a risk alert.
+08:21  User requests downloading a sensitive report.
 ```
 
-Nếu hệ thống chỉ lưu `device_compliant=true` lúc 08:00 rồi không đánh giá lại, quyết định lúc 08:21 có thể dựa trên thông tin lỗi thời.
+If the system simply stored `device_compliant=true` at 08:00 and never re-evaluated, the 08:21 decision could rely on outdated information.
 
-Có thể kết hợp các cơ chế:
+Mechanisms that can be combined:
 
-- Bằng chứng có thời hạn sử dụng theo độ nhạy của hành động.
-- Đánh giá lại trước một thao tác nhạy cảm.
-- Làm mới posture theo chu kỳ phù hợp.
-- Nhận sự kiện thay đổi trạng thái từ nguồn được hỗ trợ.
-- Vô hiệu hóa cache hoặc đánh dấu phiên phải đánh giá lại.
-- Hạn chế hoặc ngắt truy cập theo policy khi có rủi ro.
+- Evidence lifetimes tailored to action sensitivity.
+- Re-evaluation before sensitive operations.
+- Periodic posture refreshes on an appropriate cadence.
+- Ingesting state-change events from supported sources.
+- Invalidating caches or flagging sessions for re-evaluation.
+- Restricting or terminating access per policy when risk arises.
 
-Việc gọi là đánh giá liên tục không bảo đảm độ trễ bằng không. Cần biết thời gian thu thập, truyền sự kiện, cache và áp dụng quyết định.
+Calling it continuous evaluation does not guarantee zero latency. Collection, event propagation, cache, and decision-application times must be understood.
 
-### 7.2. Token tự chứa có thể giữ trạng thái cũ
+### 7.2. Self-contained tokens can hold stale state
 
-Claim posture trong access token thường phản ánh thông tin bên cấp token biết tại thời điểm phát hành. Resource server chỉ kiểm tra chữ ký và thời hạn sẽ không tự biết thiết bị vừa đổi trạng thái.
+Posture claims inside an access token typically reflect what the issuer knew at issuance time. A resource server checking only signature and expiration will not automatically know the device just changed state.
 
-Thời hạn token ngắn có thể giới hạn một phần khoảng trễ nhưng không tự tạo khả năng thu hồi ngay. Nếu yêu cầu cần phản ứng nhanh hơn, phải có cơ chế kiểm tra hoặc cập nhật trạng thái được resource server thực thi.
+Short token lifetimes can bound part of the delay, yet they do not create instant revocation. If requirements demand faster response, there must be state checks or updates enforced by the resource server.
 
-Refresh token cũng không nên tự động tái cấp quyền dựa mãi trên posture cũ. Luồng cấp mới cần đáp ứng các điều kiện hiện hành theo hợp đồng của hệ thống.
+Refresh tokens must also not automatically keep re-issuing access based on stale posture. Refresh flows must satisfy current conditions per the system's contract.
 
-### 7.3. Cache cần giữ đúng phạm vi
+### 7.3. Caches must keep proper scope
 
-Một cache quyết định truy cập có thể phụ thuộc đồng thời vào:
+An access decision cache may simultaneously depend on:
 
 ```text
 principal + session + device + tenant
 + action/resource class
 + posture/baseline version
-+ policy version + thời gian hiệu lực
++ policy version + validity window
 ```
 
-Không phải mọi hệ thống đều cần đúng tập khóa này, nhưng khóa cache phải bao quát các thuộc tính thực sự ảnh hưởng đến quyết định.
+Not every system needs this exact key set, yet cache keys must cover the attributes that genuinely influence the decision.
 
-Một kết quả thiết bị phù hợp tại tenant A không nên tự động thỏa baseline khác của tenant B. Quyết định cho đọc tài liệu công khai nội bộ cũng không mặc nhiên áp dụng cho export dữ liệu nhạy cảm.
+A compliant device result in tenant A should not automatically satisfy tenant B's different baseline. A decision for reading internal public documents does not automatically apply to exporting sensitive data.
 
-Khi cập nhật policy, nguồn posture hoặc quan hệ quản lý thiết bị, cần xử lý các kết quả cache không còn thích hợp.
+When policies, posture sources, or device management relationships change, stale cached results must be handled appropriately.
 
-## 8. Trạng thái không xác định và sự cố nguồn tín hiệu
+## 8. Unknown states and signal-source outages
 
-Nguồn quản lý thiết bị có thể chậm phản hồi hoặc tạm không truy cập được. Thiết bị cũng có thể mất kết nối và không gửi báo cáo mới.
+Device management sources can respond slowly or become temporarily unreachable. Devices can also go offline and fail to submit fresh reports.
 
-Cần phân biệt:
+Distinguish:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `COMPLIANT` | Có bằng chứng đáp ứng baseline trong phạm vi và thời gian quy định |
-| `NON_COMPLIANT` | Có bằng chứng không đáp ứng một hoặc nhiều điều kiện |
-| `UNKNOWN` | Chưa đủ thông tin để kết luận |
-| `STALE` | Có thông tin nhưng đã vượt giới hạn thời gian sử dụng |
-| `ERROR` | Quá trình thu thập hoặc xác minh bị lỗi |
+| `COMPLIANT` | Evidence shows baseline met within defined scope and time |
+| `NON_COMPLIANT` | Evidence shows one or more conditions not met |
+| `UNKNOWN` | Insufficient information to conclude |
+| `STALE` | Information exists but exceeded its usable time limit |
+| `ERROR` | Collection or verification encountered an error |
 
-`UNKNOWN` không đồng nghĩa với thiết bị có mã độc; đồng thời cũng không chứng minh thiết bị an toàn. Cách xử lý phải gắn với hành động đang bảo vệ.
+`UNKNOWN` does not equate to a malware-infected device; neither does it prove the device is safe. Handling must match the action being protected.
 
-Đối với một điều kiện bắt buộc để tải dữ liệu nhạy cảm, không xác minh được điều kiện đó không được tự biến thành cho phép. Policy có thể chặn thao tác, yêu cầu cập nhật bằng chứng hoặc cho dùng một chức năng khác ít nhạy cảm hơn nếu chức năng đó có policy riêng.
+For a condition mandatory to download sensitive data, failing to verify that condition must not automatically turn into allow. Policy may block the action, request fresh evidence, or allow a less sensitive feature that has its own policy.
 
-Nếu tổ chức chấp nhận dùng bằng chứng gần nhất trong một khoảng giới hạn khi dịch vụ gặp sự cố, phải xác định rõ phạm vi hành động, tuổi tối đa của bằng chứng và các điều kiện làm ngoại lệ mất hiệu lực. Đây là một lựa chọn rủi ro cụ thể, không phải lý do để bỏ qua kiểm tra vô thời hạn.
+If an organization accepts using the most recent evidence within a limited window during a service outage, it must define the action scope, maximum evidence age, and conditions invalidating the exception. That is a concrete risk choice, not a reason to skip checks indefinitely.
 
-Quy trình truy cập khẩn cấp, nếu có, cần được thiết kế riêng với danh tính, thời hạn, quyền tối thiểu và audit. Không tạo một cờ client có thể gửi để bỏ qua posture.
+Emergency access procedures, if any, must be designed separately with identity, duration, least privilege, and auditing. Never create a client-sendable flag to bypass posture.
 
-## 9. Vòng đời thiết bị và bảo vệ dữ liệu thu thập
+## 9. Device lifecycle and protecting collected data
 
-### 9.1. Đăng ký, thay đổi và thu hồi
+### 9.1. Enrollment, changes, and revocation
 
-Device context cần theo vòng đời thiết bị:
+Device context must follow the device lifecycle:
 
 ```text
-Đăng ký
-  → xác lập quan hệ quản lý và khóa
-  → thu thập trạng thái
-  → sử dụng có đánh giá
-  → thay đổi chủ sở hữu hoặc cấu hình
-  → mất, nghỉ sử dụng hoặc thu hồi.
+Enrollment
+  → establish management relationship and keys
+  → collect state
+  → evaluate on use
+  → owner or configuration changes
+  → lost, decommissioned, or revoked.
 ```
 
-Khi thiết bị bị báo mất hoặc loại khỏi hệ thống quản lý, cần xử lý đăng ký, khóa, chứng thư, phiên và grant liên quan theo thiết kế. Chỉ xóa một dòng hiển thị trên giao diện quản lý không tự bảo đảm credential cũ mất hiệu lực.
+When a device is reported lost or removed from management, associated enrollments, keys, certificates, sessions, and grants must be handled per design. Simply deleting a display row in a management UI does not automatically invalidate old credentials.
 
-Thiết bị dùng chung cũng cần được phân biệt với người dùng. Một máy phù hợp policy không làm mọi người đăng nhập vào máy đó có cùng quyền. Máy được chuyển cho nhân viên khác không nên làm phiên của chủ cũ tiếp tục được xem là hợp lệ chỉ vì device ID không đổi.
+Shared devices must also be distinguished from users. A policy-compliant machine does not give everyone logging onto it the same permissions. A machine reassigned to another employee should not let the former owner's session remain valid simply because the device ID did not change.
 
-Đối với thiết bị cá nhân, khả năng quản lý và quyền thu thập có thể khác thiết bị thuộc tổ chức. Policy và trải nghiệm đăng ký cần phản ánh đúng phạm vi này.
+For personal devices, management capabilities and collection rights may differ from organization-owned devices. Policies and enrollment experiences must accurately reflect this scope.
 
-### 9.2. Chỉ thu thập những gì phục vụ quyết định
+### 9.2. Collect only what serves decisions
 
-Có thể chỉ cần biết thiết bị đáp ứng baseline hoặc còn được quản lý, thay vì sao chép toàn bộ danh sách phần mềm và dữ liệu cá nhân vào IAM.
+It may suffice to know whether a device meets the baseline or remains managed, rather than copying the full installed-software list and personal data into IAM.
 
-Các nguyên tắc thực tế:
+Practical principles:
 
-- Chọn thuộc tính liên quan trực tiếp đến policy.
-- Kiểm soát người và dịch vụ có quyền xem dữ liệu posture.
-- Giới hạn thời gian lưu và mục đích sử dụng.
-- Bảo vệ liên kết giữa device ID, người dùng và tenant.
-- Tránh dùng fingerprint khó giải thích làm yếu tố duy nhất để chặn người dùng.
-- Cung cấp lý do và hướng khắc phục đủ rõ mà không lộ chi tiết kiểm soát nhạy cảm.
+- Select attributes directly tied to policy.
+- Control which people and services can view posture data.
+- Limit retention duration and usage purpose.
+- Protect linkages between device ID, user, and tenant.
+- Avoid using opaque fingerprints as the sole factor to block users.
+- Provide sufficiently clear reasons and remediation steps without leaking sensitive control details.
 
-Nếu cần audit quyết định, có thể ghi:
+When auditing decisions, you can log:
 
 ```text
 principal_id=user_41
@@ -371,24 +371,24 @@ policy_version=device-export-v3
 request_id=req_581
 ```
 
-Không ghi khóa riêng, access token hoặc toàn bộ bằng chứng nhạy cảm vào log thông thường. Quyền xem log và thời gian lưu cần phù hợp với mức nhạy cảm của dữ liệu liên kết thiết bị.
+Do not log private keys, access tokens, or full sensitive evidence in ordinary logs. Log read permissions and retention periods must align with the sensitivity of device-linked data.
 
-## 10. Các tình huống kiểm tra cần có
+## 10. Test scenarios to include
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Required outcome |
 | --- | --- |
-| Người có quyền, thiết bị đáp ứng policy, bằng chứng còn mới | Được thực hiện đúng hành động và phạm vi đã cấp |
-| Thiết bị tốt nhưng người dùng không có quyền tài nguyên | Không được cấp quyền chỉ nhờ trạng thái thiết bị |
-| Client tự khai header thiết bị phù hợp | Không được coi là bằng chứng đã xác minh |
-| Client gửi ID của thiết bị khác có posture tốt | Binding không hợp lệ phải bị phát hiện |
-| Bằng chứng có nguồn hợp lệ nhưng đã cũ | Không được tiếp tục dùng ngoài giới hạn policy |
-| Baseline thay đổi trong khi cache còn kết quả cũ | Quyết định được cập nhật theo phiên bản và hiệu lực phù hợp |
-| Thiết bị phát cảnh báo sau khi người dùng đăng nhập | Phiên và hành động tiếp theo được đánh giá lại theo mục tiêu độ trễ |
-| Người dùng hoàn thành MFA trên thiết bị không đáp ứng yêu cầu bắt buộc | MFA không làm mất điều kiện posture |
-| Token chứa device ID bị dùng từ nơi khác | Hệ thống không giả định claim tự ngăn replay; kiểm tra binding theo cơ chế đã thiết kế |
-| Dịch vụ posture không phản hồi | Áp dụng rõ policy cho trạng thái lỗi, không tự bỏ qua điều kiện bắt buộc |
-| Cùng thiết bị truy cập hai tenant có baseline khác nhau | Quyết định của tenant này không tự áp sang tenant kia |
-| Thiết bị bị thu hồi nhưng còn phiên hoặc credential cũ | Xử lý đúng mục tiêu vô hiệu hóa đã quy định |
-| Chế độ hạn chế ẩn nút export | API export vẫn thực thi giới hạn khi bị gọi trực tiếp |
+| Authorized user, policy-compliant device, fresh evidence | Permitted exact granted action and scope |
+| Healthy device, yet user lacks resource permission | Access not granted solely on device state |
+| Client self-asserts compliant device header | Not treated as verified evidence |
+| Client sends ID of another device with healthy posture | Invalid binding must be detected |
+| Evidence from valid source, but stale | Not reused beyond policy limits |
+| Baseline changes while cache still holds old result | Decision updated per appropriate version and validity |
+| Device raises alert after user logs in | Session and subsequent actions re-evaluated per latency target |
+| User completes MFA on device failing mandatory requirement | MFA does not waive posture condition |
+| Token containing device ID used from elsewhere | System does not assume claims prevent replay; checks binding per design |
+| Posture service unresponsive | Explicit error policy applied; mandatory conditions not bypassed |
+| Same device accesses two tenants with different baselines | Decision from one tenant does not auto-apply to the other |
+| Device revoked yet old sessions or credentials exist | Handled per defined invalidation target |
+| Restricted mode hides export button | Export API still enforces limits when called directly |
 
-Device context hữu ích khi mỗi tín hiệu có nguồn đáng tin, có thời hạn sử dụng và được liên kết đúng với yêu cầu. Trong IAM theo hướng Zero Trust, trạng thái thiết bị là một đầu vào có giới hạn của quyết định truy cập; nó cần phối hợp với xác thực, quyền tối thiểu, phạm vi tenant và cơ chế thực thi tại tài nguyên.
+Device context is useful when each signal has a trusted source, a validity bound, and accurate binding to the request. In Zero Trust-oriented IAM, device state is one bounded input to access decisions; it must work alongside authentication, least privilege, tenant scope, and resource-side enforcement.

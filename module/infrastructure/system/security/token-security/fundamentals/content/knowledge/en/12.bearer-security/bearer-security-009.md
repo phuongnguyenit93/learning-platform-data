@@ -1,41 +1,41 @@
-# Phát hiện reuse bất thường
+# Detecting anomalous reuse
 
-Một **Bearer token** trao quyền cho bên đang nắm giữ nó: nếu token được cấp hợp lệ, chưa hết hạn và đúng audience/scope, resource server thường không thể biết ai là người *thực sự* gửi request chỉ từ giá trị token. Vì vậy, token bị lấy trộm qua XSS, log, cấu hình proxy sai hoặc thiết bị bị xâm nhập có thể được **phát lại (*replay*)** để thực hiện request dưới danh nghĩa chủ thể đã được cấp quyền.
+A **Bearer token** grants authority to whoever holds it: if the token was validly issued, has not expired, and has the right audience/scope, the resource server normally cannot tell who *actually* sent the request from the token value alone. Thus a token stolen via XSS, logs, proxy misconfigurations, or compromised devices can be **replayed** to execute requests on behalf of the authorized subject.
 
-Tuy nhiên, **không phải mọi lần “dùng lại token” đều là tấn công**. Một access token Bearer được thiết kế để có thể dùng trong nhiều request trong thời hạn của nó. Ngược lại, **refresh token rotation** khiến một refresh token cũ mất hiệu lực sau lần sử dụng thành công; việc giá trị cũ xuất hiện trở lại là tín hiệu đáng chú ý về rò rỉ, lỗi đồng bộ hoặc request bị retry. Bài học này giải thích cách **phát hiện reuse bất thường mà không nhầm hành vi hợp lệ với dấu hiệu xâm nhập**.
+However, **not every "token reuse" is an attack**. A Bearer access token is designed to be used across many requests during its lifetime. By contrast, **refresh token rotation** invalidates an old refresh token after a successful use; seeing the old value reappear is a notable signal of leakage, concurrency bugs, or retried requests. This lesson explains how to **detect anomalous reuse without mistaking normal behavior for intrusion**.
 
-Trong chương **Bearer security** của module bảo mật token, chúng ta kết nối mô hình tin cậy OAuth 2.0/OIDC, JWT và opaque token, access/refresh token, scope, audience, lưu trữ, thu hồi, chống đánh cắp và phát lại. Trọng tâm là **tín hiệu quan sát, thuật toán phát hiện, phản ứng khi có nghi vấn và kiểm thử**.
+In the **Bearer security** chapter of the token security module, we connect the OAuth 2.0/OIDC trust model, JWT and opaque tokens, access/refresh tokens, scopes, audiences, storage, revocation, and theft/replay prevention. The focus is on **observable signals, detection algorithms, incident response upon suspicion, and testing**.
 
-> **Nguyên tắc cốt lõi:** Dùng lại **access token** không tự chứng minh bị tấn công; dùng lại **refresh token đã được rotation** là sự kiện bảo mật cần xử lý. Mọi kết luận đều cần ngữ cảnh, chính sách và các biện pháp giảm báo động nhầm.
+> **Core principle:** Reusing an **access token** does not by itself prove an attack; reusing a **rotated refresh token** is a security event requiring action. Every conclusion requires context, policy, and false-positive controls.
 
-## 1. Reuse là gì? Phân biệt với replay và token theft
+## 1. What is reuse? Distinguishing it from replay and token theft
 
-- **Token reuse:** cùng một credential xuất hiện trong nhiều lần sử dụng. Với access token Bearer, điều này thường **bình thường**; với refresh token cũ đã bị vô hiệu hóa sau rotation, điều này có thể là bất thường.
-- **Token replay:** một credential hoặc bằng chứng đã dùng bị gửi lại ở ngữ cảnh không được phép, ví dụ attacker sử dụng access token đánh cắp hoặc tái sử dụng DPoP proof có `jti` đã được xử lý.
-- **Token theft:** credential bị lộ cho bên không được phép. Việc quan sát reuse **không luôn chứng minh** token theft; kẻ tấn công cũng có thể dùng token một lần hoặc dùng cùng mạng/thiết bị với user.
-- **Refresh token rotation:** authorization server (AS) cấp refresh token mới khi refresh thành công và vô hiệu hóa token cũ, đồng thời duy trì quan hệ giữa các token trong cùng grant/token family.
-- **Reuse detection:** nhận diện request dùng token/proof không còn được phép hoặc mẫu hành vi khó phù hợp với cách hệ thống hoạt động bình thường.
+- **Token reuse:** the same credential appears across multiple uses. For Bearer access tokens, this is normally **expected**; for an old refresh token invalidated after rotation, this can be anomalous.
+- **Token replay:** a previously used credential or proof is resent in an unauthorized context, e.g., an attacker using a stolen access token or reusing a DPoP proof whose `jti` was already processed.
+- **Token theft:** a credential is exposed to an unauthorized party. Observing reuse **does not always prove** theft; conversely, an attacker may use a token once or share the user's network/device.
+- **Refresh token rotation:** the authorization server (AS) issues a new refresh token upon successful refresh and invalidates the old one, while tracking relationships across tokens within the same grant/token family.
+- **Reuse detection:** identifying requests presenting disallowed tokens/proofs or behavioral patterns inconsistent with normal system operation.
 
-| Credential | Có thường được dùng nhiều lần? | Tín hiệu reuse cần hiểu thế nào? |
+| Credential | Normally used multiple times? | How should reuse signals be interpreted? |
 | --- | --- | --- |
-| **Access token Bearer** | **Có**, cho nhiều API requests trong thời hạn | Cùng token xuất hiện nhiều lần là bình thường; chỉ ngữ cảnh bất thường mới đáng điều tra |
-| **JWT access token có `jti`** | Có, nếu profile không quy định một lần | `jti` giúp định danh/correlation; **không tự biến token thành one-time token** |
-| **Opaque access token** | Thường có, theo chính sách | AS/RS có thể theo dõi trạng thái và hành vi nếu có log/introspection |
-| **Refresh token có rotation** | Token **hiện hành** thường chỉ đổi thành công **một lần** | Token đã dùng bị trình lại: nghi reuse, cần phản ứng theo policy |
-| **Refresh token sender-constrained** | Tùy thiết kế; có thể không dùng rotation | Ràng buộc với khóa/chứng chỉ giảm giá trị của bản sao token bị lộ |
-| **DPoP proof JWT** | **Không** được chấp nhận lặp lại trong cửa sổ replay | `jti` trong DPoP proof cần kiểm tra không lặp với các ràng buộc tương ứng |
-| **Authorization code OAuth** | Không, code được đổi token một lần | Đổi lại code đã sử dụng cần bị từ chối; có thể là lỗi/rủi ro tùy ngữ cảnh |
-| **Session cookie** | Có, trong nhiều HTTP requests | Dùng lặp là bình thường; session hijacking cần tín hiệu bổ sung |
+| **Bearer access token** | **Yes**, across many API requests while valid | Seeing the same token repeatedly is normal; only anomalous context warrants investigation |
+| **JWT access token with `jti`** | Yes, unless profile specifies single-use | `jti` aids identification/correlation; **does not turn the token into a one-time token** |
+| **Opaque access token** | Usually yes, per policy | AS/RS can track state and behavior if logging/introspection exists |
+| **Rotated refresh token** | The **current** token normally exchanges successfully **once** | Re-presenting a spent token: suspected reuse, respond per policy |
+| **Sender-constrained refresh token** | Design-dependent; may omit rotation | Key/certificate binding cuts the value of exposed token copies |
+| **DPoP proof JWT** | **Must not** be accepted repeatedly within replay window | Proof `jti` must be checked for uniqueness with matching constraints |
+| **OAuth authorization code** | No, codes exchange for tokens once | Re-exchanging a spent code must be rejected; may indicate bug or risk per context |
+| **Session cookie** | Yes, across many HTTP requests | Repeated use is normal; session hijacking requires additional signals |
 
-**Điểm dễ nhầm:** `access_token.jti` khác `dpop_proof.jti`. Nếu từ chối access token chỉ vì `jti` đã xuất hiện ở một request trước, hầu hết ứng dụng sẽ ngừng hoạt động bình thường. Trong khi đó, replay protection cho **DPoP proof** yêu cầu phát hiện việc tái sử dụng proof theo cửa sổ hiệu lực.
+**Common confusion:** `access_token.jti` differs from `dpop_proof.jti`. Rejecting an access token simply because `jti` appeared on an earlier request will break nearly all applications. Meanwhile, replay protection for **DPoP proofs** requires detecting proof reuse within the validity window.
 
-## 2. Mô hình tin cậy: ai phát hiện được hành vi nào?
+## 2. Trust model: who can observe which behavior?
 
-Một hệ thống điển hình có các thành phần:
+A typical system has these components:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> C["Browser / Mobile / BFF"]
+    U["User"] --> C["Browser / Mobile / BFF"]
     C -->|"Access token"| GW["Gateway"]
     GW --> RS["Resource server / API"]
     C -->|"Refresh token"| AS["Authorization server"]
@@ -48,18 +48,18 @@ flowchart LR
     RESP --> RS
 ~~~
 
-| Thành phần | Quan sát đáng tin có thể có | Giới hạn |
+| Component | Reliable observations available | Limitations |
 | --- | --- | --- |
-| **Authorization server** | Refresh token đã/đang active, token family, client/grant, thời điểm refresh, reuse token cũ | Không tự thấy mọi API request nếu access token được xác minh offline |
-| **Gateway/resource server** | Token đã xác minh, API, thời gian, session/request ID, mạng và tín hiệu dùng access token | Không tự biết token đã bị lấy trộm nếu attacker sử dụng như user |
-| **Client/BFF** | Số luồng refresh, tab, network retries, trạng thái token đang giữ | JavaScript client có thể bị XSS; không tự chứng minh môi trường an toàn |
-| **Hệ thống phát hiện rủi ro** | Liên kết sự kiện theo grant/client/user, tốc độ, thiết bị, địa lý, hành vi | Phải quản lý false positive, quyền riêng tư và thời gian lưu dữ liệu |
+| **Authorization server** | Past/active refresh tokens, token family, client/grant, refresh timing, old token reuse | Does not automatically see every API request if access tokens are verified offline |
+| **Gateway/resource server** | Verified tokens, APIs, timestamps, session/request IDs, network and access token usage signals | Cannot automatically tell if a token was stolen when an attacker mimics the user |
+| **Client/BFF** | Refresh concurrency, tabs, network retries, held token state | JavaScript clients can suffer XSS; cannot self-attest a clean environment |
+| **Risk detection system** | Cross-event correlation by grant/client/user, velocity, devices, geography, behavior | Must manage false positives, privacy, and data retention |
 
-Không hệ thống nào có thể kết luận “đây là chính chủ” chỉ từ `Authorization: Bearer ...`. **Bearer semantics không ràng buộc việc sở hữu token với một khóa thiết bị**. Các cơ chế *sender-constrained tokens* như DPoP hoặc mTLS có thể tạo lớp chứng minh sở hữu bổ sung, nhưng vẫn cần xác thực/kiểm tra quyền đúng.
+No system can conclude "this is the rightful owner" solely from `Authorization: Bearer ...`. **Bearer semantics do not bind token possession to a device key**. Mechanisms for *sender-constrained tokens* like DPoP or mTLS add a possession-proof layer, while still requiring proper authentication/authorization.
 
-## 3. Access token được dùng nhiều lần là hành vi chuẩn
+## 3. Multi-use access tokens are standard behavior
 
-Giả sử browser lấy access token hạn 15 phút cho API:
+Suppose a browser obtains a 15-minute access token for the API:
 
 ~~~http
 GET /api/profile HTTP/1.1
@@ -79,16 +79,16 @@ Host: api.example.com
 Authorization: Bearer <same-access-token>
 Content-Type: application/json
 
-{"note":"đã kiểm tra"}
+{"note":"verified"}
 ~~~
 
-Ba request có thể hợp lệ nếu token đúng `iss`, `aud`, `exp`, scope và user đủ quyền với các tài nguyên. **Không bắt buộc AS cấp token mới cho từng API call**.
+All three requests are valid if the token matches `iss`, `aud`, `exp`, scope, and the user has permission on the resources. **The AS is not expected to issue a fresh token per API call.**
 
-### 3.1. `jti` là định danh token, không mặc định là nonce sử dụng một lần
+### 3.1. `jti` is a token identifier, not a single-use nonce by default
 
-Claim `jti` trong JWT (RFC 7519) cung cấp một identifier duy nhất do issuer định nghĩa, hữu ích cho audit, tương quan sự kiện, denylist và phát hiện mẫu dùng. Nhưng **JWT access token có `jti` không tự là one-time token**.
+The `jti` claim in JWT (RFC 7519) provides an issuer-defined unique identifier useful for auditing, event correlation, denylists, and usage pattern detection. However, **a JWT access token carrying `jti` is not automatically a one-time token**.
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ~~~json
 {
@@ -102,28 +102,28 @@ Ví dụ payload minh họa:
 }
 ~~~
 
-Cùng `jti=at-4db3d2` trên nhiều requests **không phải bằng chứng replay nguy hiểm**. Nó chỉ giúp xác định cùng một token được dùng. Nếu token xuất hiện đồng thời trong các môi trường rất khác biệt hoặc truy cập khác thường, mới có cơ sở tăng điểm rủi ro.
+The same `jti=at-4db3d2` across multiple requests **is not evidence of dangerous replay**. It merely identifies that the same token is in use. Only if the token appears concurrently across sharply divergent environments or unusual access patterns is there grounds to raise risk scores.
 
-### 3.2. Vì sao access token bị đánh cắp khó phát hiện?
+### 3.2. Why are stolen access tokens hard to detect?
 
-Một bearer access token được ký hợp lệ vẫn được API chấp nhận nếu attacker gửi lại từ nơi khác **trước `exp`**, trừ khi đã bị thu hồi hoặc có kiểm soát bổ sung. JWT chữ ký hợp lệ chứng minh **issuer đã phát hành token**, không chứng minh **người cầm token hiện tại là client ban đầu**.
+A validly signed bearer access token remains accepted by the API if an attacker replays it from elsewhere **before `exp`**, unless revoked or blocked by extra controls. A valid JWT signature proves **the issuer minted the token**, not that **the current holder is the original client**.
 
-Vì thế biện pháp chống replay không chỉ là analytics. Cần song song:
+Thus replay defense cannot rely on analytics alone. Combine:
 
-- Hạn access token ngắn, scope/audience hẹp, kiểm tra resource ownership/tenant.
-- HTTPS mọi hop, bảo vệ credential ở client, proxy và backend; không đưa token vào URL/log.
-- Xem xét DPoP/mTLS sender-constrained token khi phù hợp.
-- Thu hồi/denylist, introspection hoặc kiểm tra session/grant cho tài nguyên có rủi ro cao.
+- Short access token lifetimes, narrow scope/audience, resource ownership/tenant checks.
+- HTTPS on every hop, protecting credentials across clients, proxies, and backends; keeping tokens out of URLs/logs.
+- Considering DPoP/mTLS sender-constrained tokens where appropriate.
+- Revocation/denylists, introspection, or session/grant checks for high-risk resources.
 
-## 4. Refresh token rotation: nguồn tín hiệu reuse mạnh hơn
+## 4. Refresh token rotation: a stronger reuse signal
 
-Trong OAuth 2.0, **refresh token** được client dùng với AS để xin access token mới. Với **refresh token rotation**, mỗi lần refresh thành công:
+In OAuth 2.0, **refresh tokens** are used by clients at the AS to obtain new access tokens. With **refresh token rotation**, on each successful refresh:
 
-1. Client xuất trình refresh token hiện hành `RT-1`.
-2. AS xác thực grant/client và kiểm tra trạng thái `RT-1`.
-3. AS vô hiệu hóa `RT-1`, cấp access token và refresh token mới `RT-2`, lưu quan hệ chúng trong cùng **token family/grant**.
-4. Client thay `RT-1` bằng `RT-2` một cách an toàn.
-5. Nếu `RT-1` xuất hiện trở lại, AS biết có **credential đã bị rotation được sử dụng thêm**, cần phản ứng.
+1. The client presents the current refresh token `RT-1`.
+2. The AS validates the grant/client and checks `RT-1` state.
+3. The AS invalidates `RT-1`, issues a new access token and refresh token `RT-2`, storing their relationship in the same **token family/grant**.
+4. The client safely replaces `RT-1` with `RT-2`.
+5. If `RT-1` reappears later, the AS knows a **rotated credential was used again** and responds.
 
 ~~~mermaid
 sequenceDiagram
@@ -131,86 +131,86 @@ sequenceDiagram
     participant C as Client
     participant AS as Authorization server
     participant DB as Token family store
-    participant X as Attacker hoặc retry lỗi
+    participant X as Attacker or failed retry
     C->>AS: refresh_token=RT-1
-    AS->>DB: RT-1 có ACTIVE không?
+    AS->>DB: Is RT-1 ACTIVE?
     DB-->>AS: ACTIVE
-    AS->>DB: RT-1=USED; phát RT-2=ACTIVE
+    AS->>DB: RT-1=USED; issue RT-2=ACTIVE
     AS-->>C: AT-2 + RT-2
-    X->>AS: refresh_token=RT-1 (đã dùng)
-    AS->>DB: Kiểm tra family/trạng thái
+    X->>AS: refresh_token=RT-1 (already spent)
+    AS->>DB: Check family/state
     DB-->>AS: RT-1=USED, RT-2=ACTIVE
-    AS->>DB: Đánh dấu nghi reuse; thu hồi family theo policy
-    AS-->>X: invalid_grant (không tiết lộ chi tiết)
+    AS->>DB: Flag suspected reuse; revoke family per policy
+    AS-->>X: invalid_grant (do not leak details)
     C->>AS: refresh_token=RT-2
-    AS-->>C: Từ chối nếu family đã bị thu hồi
+    AS-->>C: Reject if family was revoked
 ~~~
 
-**Điều không thể suy ra:** khi `RT-1` bị gửi lại, AS thường **không thể biết chắc** request đó do attacker hay client hợp lệ (retry/đua luồng). Do đó, rotation-based replay detection là **tín hiệu compromise**, không phải bằng chứng hoàn toàn chính xác về danh tính kẻ tấn công.
+**What cannot be inferred:** when `RT-1` is resent, the AS normally **cannot be certain** whether the request came from an attacker or the legitimate client (retry/concurrency race). Hence rotation-based replay detection is a **compromise signal**, not definitive proof of attacker identity.
 
-Theo OAuth 2.0 Security Best Current Practice (RFC 9700), **public client** cần có cơ chế phát hiện refresh token replay như **sender-constrained refresh token hoặc refresh token rotation** theo các điều kiện chuẩn áp dụng. Rotation yêu cầu AS có cách lưu thông tin liên hệ các token trong cùng family để phát hiện reuse.
+Per OAuth 2.0 Security Best Current Practice (RFC 9700), **public clients** must have refresh token replay detection such as **sender-constrained refresh tokens or refresh token rotation** under applicable standard rules. Rotation requires the AS to store linkage across tokens in the same family to detect reuse.
 
-### 4.1. Token family và các trạng thái
+### 4.1. Token families and states
 
-Ví dụ:
+Example:
 
 ~~~text
-Grant/family F-7 cho client invoice-app và user-42
+Grant/family F-7 for client invoice-app and user-42
 
 RT-1  status=USED      successor=RT-2
 RT-2  status=USED      successor=RT-3
 RT-3  status=ACTIVE    successor=null
 
-Một request dùng RT-1 hoặc RT-2:
-  -> token đã rotation
-  -> đánh dấu reuse signal
-  -> theo chính sách, revoke family F-7
-  -> buộc xác thực/ủy quyền lại khi cần
+A request using RT-1 or RT-2:
+  -> rotated token
+  -> flag reuse signal
+  -> per policy, revoke family F-7
+  -> force re-authentication/re-authorization when needed
 ~~~
 
-Một token family nên gắn với **grant, client, subject/principal, phiên thiết bị khi có và policy của AS**, không gộp tất cả thiết bị của một user vào duy nhất một family nếu không có chủ đích. Thu hồi family bị nghi compromise thường cần làm mất khả năng cấp token mới từ family đó; **không nhất thiết phải thu hồi toàn bộ session trên mọi thiết bị**.
+A token family should bind to **grant, client, subject/principal, device session where present, and AS policy**, rather than lumping all devices of a user into a single family unintentionally. Revoking a suspected compromised family should strip its ability to mint new tokens; **it need not revoke every session across all devices**.
 
-### 4.2. Nguy cơ của refresh token không rotation
+### 4.2. Risks of non-rotating refresh tokens
 
-Nếu AS cấp refresh token có thể dùng lặp mãi và không ràng buộc bên gửi, attacker cầm bản sao có thể liên tục xin access token mới mà **không tạo tín hiệu “token cũ đã dùng”**. Khi đó, hệ thống phụ thuộc nhiều hơn vào telemetry, thời hạn, revocation và cơ chế sender constraint.
+If an AS issues endlessly reusable refresh tokens without sender binding, an attacker holding a copy can continuously fetch new access tokens **without generating an "old token reused" signal**. The system then relies far more heavily on telemetry, lifetimes, revocation, and sender constraints.
 
-Không nên đánh đồng `refresh_token` với `access_token` ở API; refresh token chỉ được gửi tới **token endpoint**, không mang tới resource server.
+Never conflate `refresh_token` with `access_token` at APIs; refresh tokens go solely to the **token endpoint**, never to resource servers.
 
-## 5. Reuse detection phải xử lý concurrency và lỗi mạng
+## 5. Reuse detection must handle concurrency and network failures
 
-Một SPA có nhiều tab hoặc BFF có nhiều worker có thể cùng phát hiện access token sắp hết hạn. Nếu chúng đều dùng `RT-1`:
+Multiple SPA tabs or BFF workers may notice an access token nearing expiry simultaneously. If all use `RT-1`:
 
 ~~~text
-Tab A: refresh(RT-1) -> thành công, nhận RT-2
-Tab B: refresh(RT-1) -> RT-1 đã USED -> reuse signal
+Tab A: refresh(RT-1) -> succeeds, receives RT-2
+Tab B: refresh(RT-1) -> RT-1 already USED -> reuse signal
 ~~~
 
-Đây có thể là **race condition hợp lệ**, nhưng nhìn từ AS nó cũng giống attacker dùng lại token cũ. Nếu client retry sau timeout khi response chứa `RT-2` đã phát hành nhưng bị mất trên mạng, `RT-1` cũng có thể bị xuất trình lần hai.
+This can be a **benign race condition**, yet to the AS it looks identical to an attacker replaying an old token. If a client retries after a timeout when the response carrying newly minted `RT-2` was lost on the wire, `RT-1` can also be presented twice.
 
-### 5.1. Giảm race ở client
+### 5.1. Reducing client-side races
 
-- **Single-flight refresh:** một phiên/client chỉ có một refresh request đang chạy cho cùng grant; request khác chờ kết quả và dùng token mới.
-- **BFF/session backend:** tập trung refresh ở server; tránh nhiều tab browser trực tiếp điều khiển cùng refresh token.
-- **Cập nhật token atomically:** lưu cặp access/refresh token mới nhất theo transaction hoặc cơ chế đồng bộ của nền tảng.
-- **Không retry token request một cách mù quáng:** khi request refresh mất kết nối, không tự gửi lại vô hạn token cũ.
-- **Không chia sẻ refresh token giữa nhiều client/thiết bị** nếu AS thiết kế mỗi thiết bị một grant/family riêng.
+- **Single-flight refresh:** one session/client runs only one refresh request at a time per grant; concurrent callers await the result and use the new token.
+- **BFF/session backend:** centralize refresh server-side; avoid having multiple browser tabs directly juggle the same refresh token.
+- **Atomic token updates:** persist the latest access/refresh token pair transactionally or using platform synchronization primitives.
+- **Never retry token requests blindly:** when a refresh request drops mid-flight, do not endlessly resend the old token.
+- **Do not share refresh tokens across distinct clients/devices** if the AS models one grant/family per device.
 
-### 5.2. Giảm false positive ở AS mà không mất bảo vệ
+### 5.2. Reducing AS false positives without sacrificing protection
 
-AS có thể phân biệt **phát hiện** với **đưa ra quyết định rủi ro**, nhưng không nên âm thầm chấp nhận token cũ và **cấp thêm nhiều refresh token mới** sau khi nó đã bị rotation. Một khoảng grace period nếu thật sự cần phải được thiết kế cẩn thận, tránh tạo đường cho kẻ giữ token cũ truy cập.
+The AS can distinguish **detection** from **risk decisioning**, yet should never quietly accept old tokens and **mint multiple new refresh tokens** after rotation. Any grace period, if truly needed, must be carefully engineered to avoid giving holders of old tokens an open path.
 
-Cách an toàn, dễ hiểu là **từ chối token đã dùng và thu hồi family theo chính sách rõ ràng**, chấp nhận việc một số trường hợp retry hợp lệ phải đăng nhập lại. Nếu muốn cơ chế retry/idempotency tại token endpoint, nó cần **ràng buộc yêu cầu với đúng client/sender và phiên xử lý ban đầu**, có thời gian hiệu lực, chống phát lại và được đánh giá mối đe dọa riêng — không phải chỉ “cho phép dùng RT-1 thêm 30 giây”.
+A safe, clear approach is **rejecting spent tokens and revoking the family under an explicit policy**, accepting that occasional legitimate retries must re-authenticate. If token-endpoint retry/idempotency is desired, it must **bind requests to the exact client/sender and initial session**, have tight lifetimes, resist replay, and undergo dedicated threat modeling — never simply "allow `RT-1` for 30 more seconds."
 
-**Đánh đổi phải được nêu rõ:** phát hiện nhạy có thể tăng số lần đăng nhập lại; cho phép reuse quá dễ có thể khiến attacker duy trì phiên.
+**State the trade-off explicitly:** sensitive detection can increase re-logins; permissive reuse lets attackers maintain sessions.
 
-## 6. Thiết kế token family và rotation nguyên tử
+## 6. Designing token families and atomic rotation
 
-AS cần bảo đảm **hai refresh request đồng thời không đều thành công bằng cùng một token cũ**. Khóa hàng database, compare-and-swap (CAS) hoặc transaction/constraint tương đương là những cách phổ biến.
+The AS must guarantee **two concurrent refresh requests cannot both succeed using the same old token**. Database row locks, compare-and-swap (CAS), or equivalent transactions/constraints are common approaches.
 
-Một schema minh họa:
+Illustrative schema:
 
 ~~~sql
--- Ví dụ về mặt ý tưởng; tên cột và kiểu dữ liệu tùy hệ CSDL.
+-- Conceptual example; column names and types depend on the RDBMS.
 CREATE TABLE refresh_grants (
     family_id        VARCHAR(100) PRIMARY KEY,
     client_id        VARCHAR(200) NOT NULL,
@@ -231,40 +231,40 @@ CREATE TABLE refresh_tokens (
 );
 ~~~
 
-**Không cần lưu refresh token plaintext trong database** nếu AS có thể tra cứu bằng fingerprint/hash an toàn. Giá trị token nên được sinh bằng CSPRNG với entropy đủ lớn, ví dụ 256 bit, và được xử lý như bí mật. Fingerprint có thể là HMAC-SHA-256 sử dụng khóa giám sát riêng được bảo vệ để giảm việc lộ/đoán định danh qua log hoặc lưu trữ.
+**You do not need to store plaintext refresh tokens in the database** if the AS can look them up by secure fingerprint/hash. Token values should be generated with a CSPRNG with sufficient entropy, e.g., 256 bits, and handled as secrets. Fingerprints can be HMAC-SHA-256 using a dedicated protected monitoring key to limit identifier leaks/guessing via logs or storage.
 
-### 6.1. Giao dịch rotation được tuần tự hóa
+### 6.1. Serialized rotation transaction
 
-Pseudo-SQL dưới đây làm rõ quyết định bảo mật, không phải stored procedure chạy được nguyên văn:
+The pseudo-SQL below clarifies security invariants, not a verbatim runnable stored procedure:
 
 ~~~sql
--- 1) Tìm family_id từ fingerprint của refresh token được trình.
---    Nếu không biết token: từ chối; không thể suy ra family để revoke.
+-- 1) Look up family_id from the fingerprint of the presented refresh token.
+--    If token is unknown: reject; cannot infer a family to revoke.
 SELECT family_id
 FROM refresh_tokens
 WHERE token_fingerprint = :presented_fp;
 
 BEGIN;
 
--- 2) Khóa family trước để serialize mọi rotation trong cùng grant.
+-- 2) Lock the family first to serialize all rotations within the same grant.
 SELECT status, client_id, subject_id
 FROM refresh_grants
 WHERE family_id = :family_id
 FOR UPDATE;
 
--- 3) Đọc lại token trong transaction.
+-- 3) Re-read the token inside the transaction.
 SELECT status, expires_at
 FROM refresh_tokens
 WHERE token_fingerprint = :presented_fp
   AND family_id = :family_id
 FOR UPDATE;
 
--- 4) Nếu family không ACTIVE: từ chối.
---    Nếu token là USED/REVOKED: ghi sự kiện reuse,
---    đặt family = REVOKED (theo policy), COMMIT, rồi từ chối.
---    Nếu token hết hạn hoặc client/grant không hợp lệ: từ chối.
+-- 4) If family is not ACTIVE: reject.
+--    If token is USED/REVOKED: record reuse event,
+--    set family = REVOKED (per policy), COMMIT, then reject.
+--    If token is expired or client/grant invalid: reject.
 
--- 5) Nếu token ACTIVE và mọi điều kiện hợp lệ:
+-- 5) If token is ACTIVE and all checks pass:
 UPDATE refresh_tokens
 SET status = 'USED', successor_fp = :new_fp
 WHERE token_fingerprint = :presented_fp
@@ -276,18 +276,18 @@ INSERT INTO refresh_tokens(
     :new_fp, :family_id, 'ACTIVE', :now, :new_expiry
 );
 
--- 6) Ghi audit tối thiểu, COMMIT, sau đó trả access token
---    và refresh token mới đúng với rotation đã commit.
+-- 6) Write minimal audit, COMMIT, then return access token
+--    and new refresh token matching the committed rotation.
 COMMIT;
 ~~~
 
-Hệ thống thật cần kiểm tra **số hàng UPDATE chính xác là 1**, unique constraints và behavior rollback; không được tiếp tục nếu trạng thái bị thay đổi bất ngờ. Các request đồng thời cần đi qua **cùng ranh giới transaction**, kể cả khi AS chạy nhiều instance.
+Real systems must assert **UPDATE row count equals 1**, unique constraints, and rollback behavior; never continue if state mutated unexpectedly. Concurrent requests must pass through the **same transaction boundary**, even across multiple AS instances.
 
-**Lưu ý quan trọng về transaction:** nếu phát hiện reuse và cần revoke family, phải **commit trạng thái revoke/audit trước khi trả lỗi**. Trong Spring `@Transactional`, ném unchecked exception ngay sau khi cập nhật DB có thể làm **rollback** việc thu hồi. Một hướng là trả về kết quả nghiệp vụ `REUSE_DETECTED` từ transaction, rồi tại lớp HTTP chuyển thành lỗi `invalid_grant` **sau commit**, hoặc dùng transaction/exception handling đã thiết kế rõ.
+**Important transaction note:** if reuse is detected and the family must be revoked, **commit the revocation/audit state before returning an error**. In Spring `@Transactional`, throwing an unchecked exception right after updating the DB can **roll back** the revocation. One pattern is returning a business result `REUSE_DETECTED` from the transaction, then mapping it to `invalid_grant` at the HTTP layer **after commit**, or using explicit transaction/exception rules.
 
-### 6.2. Ví dụ Java minh họa luồng bảo mật
+### 6.2. Java example illustrating the security flow
 
-Ví dụ gần với Java/Spring, các interface được định nghĩa theo ứng dụng để tập trung vào invariant; đây là **mẫu thiết kế**, chưa phải authorization server hoàn chỉnh:
+Java/Spring-style example using application-defined interfaces to spotlight invariants; this is a **design pattern**, not a full authorization server:
 
 ~~~java
 enum RotationStatus {
@@ -309,8 +309,8 @@ record RotationResult(
     }
 }
 
-// Pseudocode service: TokenStore phải dùng transaction và row lock
-// xuyên các instance; TokenFactory dùng CSPRNG + policy phù hợp.
+// Service pseudocode: TokenStore must enforce transactions and row locks
+// across instances; TokenFactory uses CSPRNG + appropriate policy.
 @Transactional
 public RotationResult rotate(String presentedToken, String clientId) {
     String fingerprint = tokenFingerprinter.hmac(presentedToken);
@@ -330,15 +330,15 @@ public RotationResult rotate(String presentedToken, String clientId) {
 
     if (current.isUsedOrRevoked()) {
         tokenStore.revokeFamily(family.id());
-        audit.recordReuse(family.id(), clientId); // không log token
-        return RotationResult.reuse(); // COMMIT khi method kết thúc
+        audit.recordReuse(family.id(), clientId); // do not log token
+        return RotationResult.reuse(); // COMMIT when method returns
     }
 
     if (!current.isActive() || current.isExpired(clock.instant())) {
         return RotationResult.invalid();
     }
 
-    // Kiểm tra thêm client auth/binding, grant, scope, policy...
+    // Verify additional client auth/binding, grant, scope, policy...
     String nextRefresh = tokenFactory.createSecureRefreshToken();
     String nextFingerprint = tokenFingerprinter.hmac(nextRefresh);
 
@@ -350,9 +350,9 @@ public RotationResult rotate(String presentedToken, String clientId) {
 }
 ~~~
 
-Đây là pseudocode Java, không phải class độc lập có thể biên dịch: `TokenStore`, `TokenFactory`, `audit`, `clock` và kiểm tra OAuth client là thành phần minh họa. Token mới chỉ được trả cho client khi transaction commit thành công; ứng dụng phải xử lý lỗi commit mà **không phát lại token mồ côi**. Khi response bị mất sau commit, **token cũ vẫn đã USED**.
+This is Java pseudocode, not a standalone compilable class: `TokenStore`, `TokenFactory`, `audit`, `clock`, and OAuth client checks are illustrative components. Return the new token to the client only after the transaction commits; apps must handle commit failures without **emitting orphaned tokens**. When a response drops after commit, **the old token remains USED**.
 
-Ở HTTP boundary:
+At the HTTP boundary:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -362,51 +362,51 @@ Cache-Control: no-store
 {"error":"invalid_grant"}
 ~~~
 
-Theo OAuth 2.0, refresh token không hợp lệ hoặc bị thu hồi thường được từ chối bằng `invalid_grant`. **Không tiết lộ cho caller** rằng chính xác token nào trong family vẫn đang active hoặc attacker đã kích hoạt cảnh báo.
+Per OAuth 2.0, invalid or revoked refresh tokens are typically rejected with `invalid_grant`. **Do not reveal to callers** which exact token in the family remains active or whether an attacker triggered an alert.
 
-## 7. Phát hiện access-token replay bằng tín hiệu rủi ro
+## 7. Detecting access-token replay via risk signals
 
-Đối với access token Bearer, không có invariant “mỗi token chỉ dùng một lần”. Cần kết hợp các tín hiệu theo **cùng token/grant/principal** hoặc theo phiên, tùy chính sách:
+For Bearer access tokens, there is no "use-once-per-token" invariant. Combine signals grouped by **the same token/grant/principal** or session, per policy:
 
-| Tín hiệu | Giá trị phát hiện | Khả năng báo nhầm |
+| Signal | Detection value | False-positive risk |
 | --- | --- | --- |
-| Cùng token từ **hai ASN/mạng rất khác** trong thời gian ngắn | Có thể là token bị sao chép | VPN, proxy doanh nghiệp, mạng di động, failover |
-| Hai vị trí địa lý có khoảng cách di chuyển bất thường | Gợi ý token được dùng tại nhiều nơi | Geo-IP sai, VPN, roaming, CDN |
-| Token dùng đồng thời ở nhiều device fingerprint | Có thể là nhân bản credential | Fingerprint không ổn định; trình duyệt thay đổi |
-| Cùng token gọi endpoint có nguy cơ cao đột ngột | Gợi ý hành vi khác profile | User thực hiện thao tác hợp lệ hiếm gặp |
-| Tăng mạnh số request hoặc phạm vi API bất thường | Gợi ý abuse/automation | Batch job, đồng bộ ứng dụng, retry network |
-| Token dùng sau logout/thu hồi đã ghi nhận | Có tín hiệu credential cũ bị sử dụng | Cache, độ trễ đồng bộ hoặc client chưa xóa token |
-| Scope/audience không phù hợp API | Yêu cầu có thể bị dùng sai resource | Cấu hình client/AS sai; phải từ chối dù nguyên nhân gì |
-| Cùng refresh token đã rotation được gửi lại | **Tín hiệu mạnh** theo state machine | Race và retry mất response |
+| Same token from **two sharply different ASNs/networks** within a short time | May indicate a copied token | VPNs, corporate proxies, mobile networks, failovers |
+| Two geographic locations with implausible travel distance | Suggests multi-location token use | Geo-IP inaccuracy, VPNs, roaming, CDNs |
+| Token used concurrently across multiple device fingerprints | May indicate credential cloning | Unstable fingerprints; browser updates |
+| Same token suddenly calling high-risk endpoints | Suggests off-profile behavior | User performing a rare legitimate action |
+| Sharp spike in request volume or unusual API breadth | Suggests abuse/automation | Batch jobs, app sync, network retries |
+| Token used after recorded logout/revocation | Signals stale credential usage | Caches, sync lag, or client failing to purge token |
+| Scope/audience mismatched to API | Request may be probing wrong resources | Misconfigured client/AS; must reject regardless of cause |
+| Same rotated refresh token resent | **Strong signal** per state machine | Concurrency races and lost-response retries |
 
-**IP address, User-Agent và device fingerprint chỉ là tín hiệu**, không phải bằng chứng mật mã về người giữ token. Nhiều người dùng cùng NAT, một user đổi IP liên tục, máy chủ reverse proxy gom địa chỉ; không nên revoke tất cả phiên chỉ dựa trên thay đổi IP.
+**IP address, User-Agent, and device fingerprints are only signals**, not cryptographic proof of the token holder. Many users share NATs, single users roam across IPs, and reverse proxies aggregate addresses; never revoke all sessions solely on IP changes.
 
-### 7.1. Phân loại tín hiệu theo mức tin cậy
+### 7.1. Classifying signals by confidence level
 
-- **Cứng / định nghĩa bởi giao thức:** refresh token đã `USED` nhưng được trình lại; DPoP proof `jti` đã được dùng trong cửa sổ; sender-binding không khớp; token không đúng `aud`/`iss`/chữ ký.
-- **Trung bình / bối cảnh kỹ thuật:** cùng access token xuất hiện từ hai client session độc lập trong vài giây, thay đổi đột ngột loại endpoint, mismatch với phiên thiết bị đã đăng ký.
-- **Mềm / thống kê:** geo-IP “impossible travel”, thay đổi User-Agent, số lượng request tăng. Dễ chịu tác động bởi proxy, VPN, app update và workflow hợp lệ.
+- **Hard / protocol-defined:** `USED` refresh token presented again; DPoP proof `jti` already seen in window; sender-binding mismatch; invalid `aud`/`iss`/signature.
+- **Medium / technical context:** same access token appearing from two independent client sessions within seconds, sudden endpoint category shift, mismatch against registered device session.
+- **Soft / statistical:** geo-IP "impossible travel," User-Agent shifts, request volume spikes. Easily influenced by proxies, VPNs, app updates, and valid workflows.
 
-Một mô hình có thể chấm điểm rủi ro:
+A model can score risk:
 
 ~~~text
-risk = signal(refresh_reuse)        [rất cao]
-     + signal(proof_replay)         [rất cao]
-     + signal(device_divergence)    [trung bình]
-     + signal(geo_anomaly)          [thấp / trung bình]
-     + signal(unusual_privileged)   [trung bình]
+risk = signal(refresh_reuse)        [very high]
+     + signal(proof_replay)         [very high]
+     + signal(device_divergence)    [medium]
+     + signal(geo_anomaly)          [low / medium]
+     + signal(unusual_privileged)   [medium]
 
-Các trọng số/ngưỡng chỉ do tổ chức hiệu chỉnh bằng dữ liệu vận hành,
-không phải giá trị chuẩn của OAuth 2.0 hoặc OIDC.
+Weights/thresholds are tuned solely by the organization using operational data,
+not standard values of OAuth 2.0 or OIDC.
 ~~~
 
-Không cộng điểm một cách máy móc khi các tín hiệu có cùng nguồn gốc (ví dụ IP đổi và geo-IP đổi là một sự kiện). Với tài khoản nhạy cảm, nên thiết kế chính sách **fail-closed tại thao tác rủi ro cao** nhưng vẫn hạn chế khóa tài khoản sai hàng loạt do noise.
+Do not mechanically double-count signals sharing a single root cause (e.g., IP shift and geo-IP shift from one event). For sensitive accounts, design **fail-closed policies on high-risk actions** while avoiding mass false lockouts from noisy signals.
 
-## 8. Telemetry an toàn: quan sát mà không để lộ token
+## 8. Safe telemetry: observing without exposing tokens
 
-Để nhận diện “cùng token”, cần một **định danh tương quan** nhưng **không nên ghi raw token** vào logs, metrics, tracing hay hệ thống phân tích.
+Correlating "the same token" requires a **correlation identifier**, yet **raw tokens must never enter logs, metrics, tracing, or analytics**.
 
-Một event chuẩn hóa có thể chứa:
+A normalized event might contain:
 
 ~~~json
 {
@@ -424,30 +424,30 @@ Một event chuẩn hóa có thể chứa:
 }
 ~~~
 
-Các giá trị trên là **minh họa**, không phải dữ liệu vận hành. Thay vì chứa raw IP, user-agent và location ở mọi nơi, có thể dùng nhóm rủi ro/định danh được bảo vệ và chính sách retention tương xứng.
+These values are **illustrative**, not operational data. Instead of scattering raw IPs, user agents, and locations everywhere, use protected risk buckets/identifiers and matching retention policies.
 
-### 8.1. Dùng HMAC để tạo fingerprint
+### 8.1. Using HMAC to compute fingerprints
 
-Nếu phải tương quan cùng token trên các request, AS/gateway có thể tính:
+When correlating the same token across requests is required, the AS/gateway can compute:
 
 \[
 \mathrm{fingerprint} = \operatorname{HMAC}_{K_\mathrm{audit}}
   (\mathrm{raw\ token})
 \]
 
-Khóa `K_audit` phải tách biệt với JWT signing key, client secret và khóa mã hóa dữ liệu; lưu trong secret manager, giới hạn truy cập và có kế hoạch rotation. Fingerprint cần đủ độ dài để giảm va chạm và có namespace theo hệ thống/môi trường khi cần. Đừng dùng `hashCode()`, base64 của token hoặc log vài chục ký tự token thô làm “ẩn danh”.
+Key `K_audit` must be separate from JWT signing keys, client secrets, and data encryption keys; stored in a secret manager, access-restricted, and scheduled for rotation. Fingerprints need enough length to avoid collisions and optional system/environment namespacing. Never use `hashCode()`, Base64 of the token, or a few dozen raw token characters as "anonymization."
 
-Với opaque token hoặc JWT chứa `jti`, hệ thống vẫn nên cân nhắc **không log `jti`/subject trực tiếp** khi có nguy cơ liên kết dữ liệu người dùng xuyên hệ thống. Hash/HMAC identifier cũng có thể là dữ liệu cá nhân giả danh hóa (*pseudonymous*), không mặc nhiên là hoàn toàn ẩn danh.
+For opaque tokens or JWTs containing `jti`, still consider **not logging `jti`/subject directly** where cross-system user linkability poses privacy risks. Hash/HMAC identifiers can also constitute *pseudonymous* personal data, not automatically full anonymization.
 
-### 8.2. Log ở gateway hay resource server?
+### 8.2. Log at the gateway or resource server?
 
-Không nên ghi Bearer token ở nhiều tầng. Hãy chọn một điểm đáng tin để xác minh/định danh token và phát **event tối thiểu**. Nếu service downstream cần truy vết, dùng correlation ID hoặc assertion được bảo vệ thay vì chuyển credential thành nhãn log. Phải kiểm soát quyền truy cập dữ liệu telemetry, retention, mã hóa lưu trữ và tránh token xuất hiện trong exception stack, tracing span, URL hoặc crash dump.
+Avoid logging Bearer tokens across multiple tiers. Pick one trusted point to verify/identify tokens and emit **minimal events**. If downstream services need tracing, use correlation IDs or protected assertions instead of turning credentials into log labels. Control telemetry access, retention, and storage encryption, and keep tokens out of exception stacks, tracing spans, URLs, and crash dumps.
 
-## 9. DPoP: proof replay detection và token ràng buộc khóa
+## 9. DPoP: proof replay detection and key-bound tokens
 
-**Demonstrating Proof-of-Possession (DPoP, RFC 9449)** giúp giảm nguy cơ bản sao Bearer access token bị sử dụng từ nơi khác. Client sở hữu một private key và ký **DPoP proof JWT** cho request; access token được **ràng buộc với public key** tương ứng, thường qua `cnf.jkt`.
+**Demonstrating Proof-of-Possession (DPoP, RFC 9449)** mitigates using copied Bearer access tokens from another location. The client owns a private key and signs a **DPoP proof JWT** per request; the access token is **bound to the matching public key**, typically via `cnf.jkt`.
 
-Ví dụ khi dùng DPoP-bound token:
+Example using a DPoP-bound token:
 
 ~~~http
 GET /api/orders HTTP/1.1
@@ -456,16 +456,16 @@ Authorization: DPoP <access-token>
 DPoP: <signed-proof-jwt>
 ~~~
 
-Resource server phải thực hiện **nhiều lớp kiểm tra**, không chỉ kiểm tra JWS của proof:
+The resource server must run **layered checks**, not merely check the proof's JWS:
 
-1. Xác minh access token đúng issuer, audience, thời gian, scope và loại token theo profile.
-2. Xác nhận access token là **DPoP-bound**, kiểm tra public key thumbprint của DPoP proof khớp `cnf.jkt` hoặc metadata ràng buộc tin cậy.
-3. Xác minh chữ ký DPoP proof bằng public key được khai trong proof theo yêu cầu chuẩn; **không** dùng `alg=none` hoặc thuật toán MAC đối xứng.
-4. Kiểm tra `htm` (HTTP method) và `htu` (địa chỉ đích theo quy tắc chuẩn) khớp request.
-5. Kiểm tra `iat` của proof còn trong cửa sổ hợp lệ và **`jti` proof chưa được dùng** trong cửa sổ replay; xử lý nonce nếu server yêu cầu.
-6. Khi proof dùng với access token, kiểm tra `ath`: giá trị hash của access token đang gửi có khớp với proof hay không.
+1. Verify the access token's issuer, audience, timestamps, scope, and token type per profile.
+2. Confirm the access token is **DPoP-bound**, verifying the DPoP proof's public key thumbprint matches `cnf.jkt` or trusted binding metadata.
+3. Verify the DPoP proof signature with the public key declared inside the proof per spec; **never** allow `alg=none` or symmetric MAC algorithms.
+4. Check `htm` (HTTP method) and `htu` (target URI per canonical rules) match the request.
+5. Check proof `iat` falls within the allowed window and **proof `jti` has not been used** within the replay window; enforce nonces if required by the server.
+6. When the proof accompanies an access token, verify `ath`: does the hash of the presented access token match the proof?
 
-Ví dụ **payload DPoP proof minh họa**:
+Illustrative **DPoP proof payload example**:
 
 ~~~json
 {
@@ -477,62 +477,62 @@ Ví dụ **payload DPoP proof minh họa**:
 }
 ~~~
 
-Khác access token:
+Unlike access tokens:
 
-- **Access token** thường được dùng qua nhiều requests và có thể giữ cùng `jti`.
-- **DPoP proof** phải được tạo **riêng cho request**, với `jti` đáp ứng yêu cầu duy nhất; một proof cũ bị phát lại cần bị phát hiện.
+- **Access tokens** typically span many requests and may retain the same `jti`.
+- **DPoP proofs** must be generated **per request**, with `jti` satisfying uniqueness requirements; replaying an old proof must be caught.
 
-### 9.1. Replay cache cho DPoP proof
+### 9.1. Replay cache for DPoP proofs
 
-Replay cache có thể dùng key kết hợp **thumbprint khóa DPoP, `jti` proof và ngữ cảnh/thời gian**, lưu trong cửa sổ đủ dài theo chính sách chấp nhận `iat`/nonce. Thao tác ghi phải **atomic** trên các instance, ví dụ `SET key value NX EX ttl` trong Redis; nếu key đã tồn tại thì từ chối proof.
+The replay cache can key on a combination of **DPoP key thumbprint, proof `jti`, and context/time**, retained long enough to cover `iat`/nonce acceptance windows. Writes must be **atomic** across instances, e.g., `SET key value NX EX ttl` in Redis; if the key already exists, reject the proof.
 
 ~~~text
-Proof mới:
-  atomically insert proof-key if absent -> accept nếu các check khác đạt
+Fresh proof:
+  atomically insert proof-key if absent -> accept if all other checks pass
 
-Proof lặp:
-  proof-key đã có -> reject
+Repeated proof:
+  proof-key already present -> reject
 
-Proof hết cửa sổ:
-  reject vì iat quá cũ, không phụ thuộc cache đã xóa
+Expired-window proof:
+  reject because iat is too old, independent of cache eviction
 ~~~
 
-**Không đơn thuần xóa cache quá sớm:** nếu proof còn được coi là fresh sau khi record hết TTL, attacker có thể replay. Thiết kế cache phải phù hợp leeway, số server, đồng hồ và DPoP nonce policy. Các lỗi Redis/cache không được âm thầm biến thành “cho qua mọi proof” ở endpoint rủi ro cao.
+**Never simply evict cache entries early:** if a proof would still be considered fresh after the record's TTL expires, an attacker can replay it. Design cache TTLs around leeway, server count, clocks, and DPoP nonce policy. Redis/cache failures must never silently degrade to "allow all proofs" on high-risk endpoints.
 
-### 9.2. Hạn chế của DPoP
+### 9.2. Limitations of DPoP
 
-DPoP bảo vệ tốt hơn trước kẻ chỉ đánh cắp **bản sao token**, nhưng **không miễn nhiễm** với XSS điều khiển JavaScript khi private key có thể bị dùng tại runtime, hoặc malware chiếm cả token và khóa. DPoP cũng đòi hỏi AS/RS/client hỗ trợ nhất quán; không thể chỉ thêm header DPoP vào một Bearer token bất kỳ rồi coi token được ràng buộc.
+DPoP strongly defends against someone stealing **only a token copy**, yet **is not immune** to XSS controlling JavaScript when the private key can be invoked at runtime, or malware stealing both token and key. DPoP also requires consistent AS/RS/client support; you cannot just slap a DPoP header onto an arbitrary Bearer token and call it bound.
 
-## 10. mTLS và sender-constrained token
+## 10. mTLS and sender-constrained tokens
 
-OAuth 2.0 mTLS (RFC 8705) có thể ràng buộc access token với **chứng chỉ client**. Access token hoặc introspection metadata có thể chứa thông tin xác nhận (*confirmation*) như thumbprint chứng chỉ `cnf["x5t#S256"]`; resource server xác minh chứng chỉ xuất trình qua TLS phù hợp với token.
+OAuth 2.0 mTLS (RFC 8705) binds access tokens to a **client certificate**. The access token or introspection metadata carries *confirmation* info such as certificate thumbprint `cnf["x5t#S256"]`; the resource server checks that the TLS certificate presented matches the token.
 
-So sánh:
+Comparison:
 
-| Cơ chế | Replay guard chính | Cần trạng thái gì? |
+| Mechanism | Primary replay guard | What state is needed? |
 | --- | --- | --- |
-| Bearer access token thuần | Dựa chủ yếu vào chống lộ, hạn/thu hồi, anomaly detection | Có thể stateless cho JWT; telemetry bổ sung |
-| Refresh token rotation | Dấu hiệu reuse token **đã sử dụng** | Cần theo dõi token family/đã-used |
-| DPoP | Ràng buộc access token với khóa + proof theo request, chống replay `jti` | Replay cache hoặc chiến lược chống replay phù hợp |
-| mTLS-bound access token | Ràng buộc token với chứng chỉ/khóa TLS client | Hạ tầng TLS và thông tin certificate binding đáng tin |
+| Plain Bearer access token | Relies mainly on leak prevention, lifetime/revocation, anomaly detection | Can be stateless for JWT; extra telemetry |
+| Refresh token rotation | Reuse signal on **already-spent** tokens | Tracks token family/used status |
+| DPoP | Key-bound access token + per-request proof, `jti` replay protection | Replay cache or equivalent replay defense |
+| mTLS-bound access token | Token bound to TLS client certificate/key | TLS infrastructure and trusted certificate binding data |
 
-**mTLS token binding không đồng nghĩa mTLS client authentication tại token endpoint**, dù cùng hệ sinh thái có thể sử dụng cả hai. Resource server phải kiểm tra sender constraint thích hợp, không chỉ thấy `client_id` mà kết luận request đã được xác thực thiết bị.
+**mTLS token binding is not the same as mTLS client authentication at the token endpoint**, though ecosystems often use both. The resource server must verify the proper sender constraint rather than seeing `client_id` and assuming device authentication occurred.
 
-## 11. Phát hiện reuse trong JWT và opaque token
+## 11. Detecting reuse in JWT and opaque tokens
 
-### 11.1. JWT access token: tự chứa và thường xác minh offline
+### 11.1. JWT access tokens: self-contained and often verified offline
 
-JWT có thể chứa `iss`, `sub`, `aud`, `scope`, `exp`, `jti`. RS xác minh chữ ký, thuật toán, issuer, audience, hạn và policy mà **không cần gọi AS trong mỗi request**. Điều này tốt cho hiệu năng nhưng:
+JWTs can carry `iss`, `sub`, `aud`, `scope`, `exp`, `jti`. The RS verifies signature, algorithm, issuer, audience, expiry, and policy **without calling the AS on every request**. This helps performance, but:
 
-- Khó biết token đã bị thu hồi ngay lập tức nếu chỉ kiểm tra offline.
-- AS không thấy mỗi lần access token được dùng nếu không có telemetry từ RS/gateway.
-- Reuse detection thường dựa vào correlation và risk signals, không phải việc token có `jti` xuất hiện nhiều lần.
+- Immediate revocation is hard to learn via purely offline checks.
+- The AS does not observe every access token usage without RS/gateway telemetry.
+- Reuse detection relies on correlation and risk signals, not rejecting repeated `jti` values.
 
-Đối với thao tác nhạy cảm, có thể dùng thời hạn ngắn, denylist/token version, kiểm tra session/grant hiện hành hoặc introspection/hệ thống quyền tập trung theo chính sách.
+For sensitive actions, apply short lifetimes, denylists/token versions, current session/grant checks, or introspection/centralized authorization per policy.
 
-### 11.2. Opaque access token: có khả năng tra trạng thái tập trung
+### 11.2. Opaque access tokens: centralized state lookup capability
 
-Với opaque token, RS có thể introspect:
+With opaque tokens, the RS can introspect:
 
 ~~~http
 POST /oauth2/introspect HTTP/1.1
@@ -543,7 +543,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<opaque-access-token>
 ~~~
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -557,218 +557,218 @@ Ví dụ response:
 }
 ~~~
 
-RS phải coi introspection là nguồn có thẩm quyền theo hợp đồng, xác thực/kết nối an toàn và vẫn kiểm tra audience, scope, quyền trên tài nguyên. **Opaque token không tự chống replay**: ai cầm bản sao hợp lệ vẫn có thể gửi request, trừ khi có sender constraint và các kiểm soát khác.
+The RS must treat introspection as an authoritative source per contract, authenticate/secure the connection, and still verify audience, scope, and resource permissions. **Opaque tokens do not prevent replay on their own**: anyone holding a valid copy can send requests unless sender constraints and other controls exist.
 
-Caching introspection có thể tạo độ trễ phát hiện thu hồi; TTL phải theo rủi ro và trạng thái token. Đừng xem “opaque” đồng nghĩa “revoke tức thì” khi cache dài.
+Caching introspection introduces revocation detection lag; TTLs must reflect risk and token state. Never equate "opaque" with "instant revocation" when caches are long.
 
-## 12. Phản ứng theo mức độ rủi ro
+## 12. Risk-proportional response
 
-Không phải mọi signal đều cần lập tức khóa toàn bộ tài khoản. Một ma trận gợi ý:
+Not every signal warrants locking an entire account immediately. Suggested matrix:
 
-| Phát hiện | Mức tin cậy | Phản ứng đề xuất |
+| Detection | Confidence | Suggested response |
 | --- | --- | --- |
-| Access token được dùng nhiều lần cùng client/thiết bị | Bình thường | Không cảnh báo |
-| User đổi IP nhưng cùng phiên/thói quen | Thấp | Theo dõi, kết hợp tín hiệu khác |
-| Cùng token được dùng đồng thời tại nhiều mạng, kèm truy cập nhạy cảm | Trung bình–cao | Cảnh báo, step-up, hạn chế thao tác, có thể revoke token/session liên quan |
-| Refresh token đã rotation bị gửi lại | Cao về việc token cũ tái sử dụng | Từ chối, đánh dấu grant/family nghi compromise; revoke family theo policy, yêu cầu đăng nhập lại |
-| DPoP proof `jti` bị replay | Cao theo quy tắc giao thức | Từ chối proof/request; rate limit và điều tra |
-| Sender constraint không khớp | Cao | Từ chối token và theo dõi sự cố |
-| Sai issuer, chữ ký hoặc audience | Token không hợp lệ | Từ chối; không cấp authority/đọc resource |
-| Token bị dùng sau khi bị revoke | Tùy nguyên nhân nhưng đáng chú ý | Từ chối; xác minh cache/độ trễ và dấu hiệu đánh cắp |
+| Access token reused by same client/device | Normal | No alert |
+| User IP shifts within same session/habits | Low | Monitor, combine with other signals |
+| Same token used concurrently across networks with sensitive calls | Medium–high | Alert, step-up, restrict operations, optionally revoke related token/session |
+| Rotated refresh token resent | High for old token reuse | Reject, flag grant/family as suspected compromise; revoke family per policy, force re-login |
+| DPoP proof `jti` replayed | High per protocol rules | Reject proof/request; rate limit and investigate |
+| Sender constraint mismatch | High | Reject token and track incident |
+| Wrong issuer, signature, or audience | Invalid token | Reject; grant no authority/resource reads |
+| Token used after revocation | Context-dependent yet notable | Reject; check cache/propagation lag and theft signs |
 
-Một phản ứng sự cố đầy đủ có thể gồm:
+A full incident response may include:
 
-1. **Chặn hành động không hợp lệ ngay tại điểm xác minh**, trả lỗi chung phù hợp giao thức.
-2. **Giới hạn phạm vi thu hồi** theo grant/token family, thiết bị, client hoặc tài khoản tùy bằng chứng và mức rủi ro.
-3. **Thu hồi refresh token family** khi rotation reuse theo policy, và cân nhắc vô hiệu access token đã phát nếu cần phản ứng tức thời.
-4. **Buộc reauthentication/step-up** tại OP cho thao tác tiếp theo hoặc toàn bộ phiên bị nghi ngờ.
-5. **Bảo vệ tài khoản và yếu tố khôi phục**, kiểm tra session, client credentials, thiết bị và nhật ký an ninh nếu có chỉ báo xâm nhập.
-6. **Thông báo user/admin** với thông tin vừa đủ, tránh tiết lộ token/chi tiết attacker, cung cấp quy trình khôi phục.
-7. **Điều tra nguyên nhân** như XSS, log leak, backend retry, client concurrency và cải tiến cơ chế phòng ngừa.
+1. **Block invalid actions immediately at verification**, returning generic protocol-compliant errors.
+2. **Scope revocation** to the grant/token family, device, client, or account based on evidence and risk.
+3. **Revoke the refresh token family** upon rotation reuse per policy, and consider invalidating issued access tokens if immediate response is needed.
+4. **Force reauthentication/step-up** at the OP for subsequent operations or suspected sessions.
+5. **Protect the account and recovery factors**, inspecting sessions, client credentials, devices, and security logs if compromise indicators appear.
+6. **Notify users/admins** with measured information, avoiding leaking tokens/attacker details, and provide a recovery flow.
+7. **Investigate root cause** such as XSS, log leaks, backend retries, or client concurrency, and improve preventive controls.
 
-### 12.1. Revoke refresh family chưa chắc revoke access token ngay
+### 12.1. Revoking a refresh family may not immediately revoke access tokens
 
-Nếu AS thu hồi `RT-2`, client/attacker không thể tiếp tục refresh bằng family đó, nhưng **access token JWT đã phát có thể vẫn hợp lệ tới `exp`** nếu API xác minh offline. Để cô lập sự cố nhanh, cần cơ chế bổ sung: denylist theo token/session/grant, introspection, token lifetime ngắn hoặc policy check liên hệ trạng thái thu hồi. Hãy tính cả độ trễ cache và các API downstream.
+If the AS revokes `RT-2`, clients/attackers can no longer refresh within that family, yet **already-issued JWT access tokens can remain valid until `exp`** if APIs validate offline. Rapid containment requires extra controls: token/session/grant denylists, introspection, short token lifetimes, or revocation-state policy checks. Factor in cache lag and downstream APIs.
 
-### 12.2. Step-up không tự giải quyết token bị đánh cắp
+### 12.2. Step-up does not eliminate stolen tokens
 
-Yêu cầu người dùng nhập passkey/MFA lại có thể giảm rủi ro cho thao tác tương lai, nhưng **không làm bearer token bị đánh cắp biến mất**. Cần vô hiệu hóa credential nghi vấn và xử lý lỗ hổng nguồn gây rò rỉ. Với giao dịch quan trọng, thêm transaction binding, object-level authorization và chống thao tác lặp.
+Prompting the user for passkey/MFA lowers risk for future actions, yet **does not erase a stolen bearer token**. Invalidate suspected credentials and patch the source leak. For critical transactions, add transaction binding, object-level authorization, and idempotency/anti-replay controls.
 
-## 13. Ví dụ thiết kế phát hiện anomaly theo cửa sổ thời gian
+## 13. Example time-window anomaly detector design
 
-Giả sử telemetry đã chuẩn hóa bằng fingerprint HMAC cho access token, không ghi raw token. Hệ thống có thể tính trong cửa sổ 5 phút:
+Suppose telemetry is normalized using HMAC fingerprints for access tokens without recording raw tokens. Over a 5-minute window, the system tracks:
 
 ~~~text
-token_fp       = fp-abc
-unique_ASN     = 3
-unique_sessions= 2
-request_count  = 420
-privileged_ops = 7
-recent_revoke  = false
+token_fp        = fp-abc
+unique_ASN      = 3
+unique_sessions = 2
+request_count   = 420
+privileged_ops  = 7
+recent_revoke   = false
 
 Heuristic:
-  - unique_ASN cao => một tín hiệu
-  - nhiều sessions dùng cùng token => cần điều tra
-  - privileged_ops tăng mạnh => tăng mức ưu tiên
-  - request_count riêng lẻ => chưa đủ kết luận
+  - high unique_ASN => one signal
+  - multiple sessions using same token => investigate
+  - spike in privileged_ops => raise priority
+  - request_count alone => insufficient to conclude
 ~~~
 
-Đây là **số liệu minh họa**, không phải ngưỡng an toàn cố định. Trong công ty có VPN tập trung, một token có thể hợp lệ khi đi qua nhiều POP/ASN; trong mobile app, IP đổi nhanh là bình thường.
+These numbers are **illustrative**, not universal safety thresholds. In enterprises with centralized VPNs, a valid token may traverse multiple POPs/ASNs; in mobile apps, rapid IP switches are normal.
 
-### 13.1. Định nghĩa event-time và quyền riêng tư
+### 13.1. Defining event-time and privacy
 
-Thiết kế detector cần:
+Detector design requires:
 
-- **Event time**: thời điểm request thực tế, không nhầm thời gian xử lý log đến muộn.
-- **Deduplication**: tránh đếm lại cùng sự kiện do retry của hệ thống ghi log.
-- **Correlation key**: token fingerprint, grant family, issuer, client, user/session theo mức có thể và hợp pháp.
-- **Windows/TTL**: không giữ fingerprint/IP lâu hơn nhu cầu vận hành, không tạo dữ liệu định danh không giới hạn.
-- **Tách môi trường**: không trộn dev/staging/prod hoặc issuer không cùng trust domain.
-- **Giải thích lý do**: alert cần ghi những tín hiệu nào dẫn tới quyết định để vận hành có thể điều tra false positive.
+- **Event time**: actual request timestamp, never confusing delayed log-ingestion time.
+- **Deduplication**: avoid double-counting events caused by log pipeline retries.
+- **Correlation keys**: token fingerprint, grant family, issuer, client, user/session as legally and operationally appropriate.
+- **Windows/TTL**: never retain fingerprints/IPs longer than operational need, avoiding unbounded tracking stores.
+- **Environment isolation**: never mix dev/staging/prod or distinct issuer trust domains.
+- **Explainability**: alerts must record which signals triggered the decision so operators can investigate false positives.
 
-### 13.2. Chặn trực tuyến hay phát hiện ngoại tuyến?
+### 13.2. Inline blocking vs. offline detection
 
-- **Inline checks** bắt buộc khi có quy tắc giao thức rõ: refresh token status `USED`, DPoP proof đã seen, sai sender binding, token sai chữ ký/issuer/audience/hạn.
-- **Near-real-time detections** hữu ích để giảm thời gian attacker khai thác: cùng bearer token xuất hiện từ thiết bị/mạng khác lạ, nhiều quyền nhạy cảm.
-- **Offline analytics** phù hợp điều tra xu hướng và cải tiến policy, không thay được chặn trực tuyến.
+- **Inline checks** are mandatory for deterministic protocol rules: `USED` refresh token status, seen DPoP proof, sender-binding mismatch, invalid signature/issuer/audience/expiry.
+- **Near-real-time detection** helps shrink attacker dwell time: same bearer token across anomalous devices/networks, bursts of sensitive privileges.
+- **Offline analytics** suit trend analysis and policy tuning, never replacing inline enforcement.
 
-Nếu hệ thống phân tích sự kiện bị lỗi, API **không được bỏ qua validation token hoặc object authorization**. Với các biện pháp replay bắt buộc theo giao thức (ví dụ proof `jti`), chính sách fail-open/fail-closed phải được thiết kế tường minh và thiên về fail-closed ở thao tác nhạy cảm.
+If event analytics fails, the API **must never bypass token validation or object authorization**. For protocol-mandated replay checks (such as proof `jti`), fail-open/fail-closed rules must be explicit and lean fail-closed on sensitive operations.
 
-## 14. Những lỗi triển khai thường gặp
+## 14. Common implementation errors
 
-### 14.1. Từ chối mọi request có cùng access-token `jti`
+### 14.1. Rejecting every request carrying the same access-token `jti`
 
-**Sai:** access token Bearer bình thường được dùng nhiều lần. Coi cùng `jti` là replay ở request thứ hai sẽ gây lỗi hàng loạt.
+**Wrong:** normal Bearer access tokens are multi-use. Treating the same `jti` as replay on the second request causes widespread outages.
 
-**Đúng:** đánh giá access token theo validity và quyền mỗi lần, kết hợp anomaly detection theo ngữ cảnh; chỉ áp **one-time semantics** nếu giao thức/token type có yêu cầu cụ thể.
+**Right:** evaluate access token validity and permissions on every call, paired with contextual anomaly detection; enforce **one-time semantics** only where a specific protocol/token type requires it.
 
-### 14.2. Chấp nhận refresh token cũ trong “grace period” quá dễ
+### 14.2. Accepting old refresh tokens during an overly permissive "grace period"
 
-**Sai:** sau RT rotation, server vẫn cấp được token mới nhiều lần chỉ từ RT cũ trong 60 giây, tạo cơ hội cho kẻ đã lấy RT cũ.
+**Wrong:** after RT rotation, letting the server issue multiple new tokens from the spent RT for 60 seconds, giving an attacker who stole the old RT an opening.
 
-**Đúng:** giới hạn rotation một lần, xử lý retry qua cơ chế có ràng buộc an toàn hoặc yêu cầu reauthentication nếu kết quả trước bị mất; chính sách grace cần phân tích mối đe dọa rõ.
+**Right:** keep rotation single-use, handle retries through securely bound mechanisms or require reauthentication when prior responses are lost; any grace policy needs explicit threat analysis.
 
-### 14.3. Chỉ so IP để quyết định token bị đánh cắp
+### 14.3. Deciding a token was stolen solely by comparing IPs
 
-**Sai:** địa chỉ IP thay đổi do NAT, roaming, VPN. Không dùng IP như chứng cứ cryptographic sender ownership.
+**Wrong:** IP addresses shift due to NAT, roaming, and VPNs. Never treat IP as cryptographic sender ownership.
 
-**Đúng:** kết hợp issuer, client/session, token family, hành vi, DPoP/mTLS nếu có; dùng step-up hoặc cảnh báo theo rủi ro.
+**Right:** combine issuer, client/session, token family, behavior, and DPoP/mTLS where present; apply step-up or alerts proportionally to risk.
 
-### 14.4. Ghi nguyên Bearer token để phát hiện trùng
+### 14.4. Logging raw Bearer tokens to spot duplicates
 
-**Sai:** log, tracing và metrics trở thành kho credential có thể bị đánh cắp, kéo dài rủi ro.
+**Wrong:** logs, tracing, and metrics turn into stealable credential stores, prolonging exposure.
 
-**Đúng:** fingerprint bằng HMAC và log sự kiện tối thiểu, bảo vệ audit key và retention.
+**Right:** fingerprint via HMAC and emit minimal events, protecting audit keys and retention.
 
-### 14.5. Tái sử dụng kết quả introspection quá lâu
+### 14.5. Caching introspection results for too long
 
-**Sai:** token đã bị thu hồi nhưng cache vẫn báo `active=true`, hoặc token mới active vẫn bị cache `false` sau giờ kích hoạt.
+**Wrong:** revoked tokens still report cached `active=true`, or newly active tokens stay cached as `false`.
 
-**Đúng:** TTL phù hợp mức rủi ro, invalidation, introspection authentication và kiểm tra scope/audience ở RS.
+**Right:** risk-appropriate TTLs, invalidation, authenticated introspection, and RS scope/audience checks.
 
-### 14.6. Có DPoP proof nhưng không kiểm tra `ath`/`jti`
+### 14.6. Having DPoP proofs without checking `ath`/`jti`
 
-**Sai:** chữ ký proof đúng nhưng proof có thể bị replay, hoặc không chứng minh tương ứng access token đang được trình.
+**Wrong:** proof signatures verify, yet proofs can be replayed or are not bound to the presented access token.
 
-**Đúng:** xác minh public-key binding, method/URL, `iat`, `jti`, `ath`, nonce khi áp dụng; replay cache atomic trong khoảng thời gian hợp lý.
+**Right:** verify public-key binding, method/URL, `iat`, `jti`, `ath`, and nonce where applicable; use an atomic replay cache over an appropriate window.
 
-### 14.7. Thu hồi family nhưng transaction rollback
+### 14.7. Revoking a family but rolling back the transaction
 
-**Sai:** code đánh dấu `REVOKED` rồi throw exception khiến transaction tự động rollback, token tiếp tục active.
+**Wrong:** code marks `REVOKED` then throws an exception causing automatic transaction rollback, leaving tokens active.
 
-**Đúng:** commit quyết định revoke/audit trước khi trả `invalid_grant`, có test integration cho transaction khi reuse.
+**Right:** commit revocation/audit decisions before returning `invalid_grant`, backed by integration tests verifying transaction commits on reuse.
 
-### 14.8. Chỉ revoke refresh token, bỏ mặc access token đang dùng
+### 14.8. Revoking only the refresh token and ignoring active access tokens
 
-**Sai:** bỏ qua nguy cơ access token hiện hành vẫn được attacker sử dụng tới `exp`.
+**Wrong:** leaves active access tokens usable by attackers until `exp`.
 
-**Đúng:** chọn chính sách access-token invalidation thích hợp dựa trên khả năng revoke, độ nhạy tài nguyên và các token đã cấp.
+**Right:** choose an appropriate access-token invalidation policy based on revocation capability, resource sensitivity, and issued tokens.
 
-## 15. Bộ kiểm thử bắt buộc
+## 15. Mandatory test suite
 
-| Ca kiểm thử | Kết quả kỳ vọng |
+| Test case | Expected result |
 | --- | --- |
-| Cùng access token gọi `GET` nhiều lần hợp lệ | **Không** bị coi là replay chỉ vì reuse |
-| JWT access token có `jti` lặp trên hai request hợp lệ | Vẫn cho phép nếu token và policy hợp lệ |
-| Access token từ hai ASN khác nhau do VPN hợp lệ | Tín hiệu rủi ro; tránh tự động khóa vô căn cứ |
-| JWT sai chữ ký/issuer/audience/expired | Từ chối trước khi phân quyền |
-| Scope đúng nhưng resource thuộc user/tenant khác | Từ chối object authorization |
-| `RT-1` dùng một lần thành công | `RT-1=USED`, `RT-2=ACTIVE` |
-| `RT-1` dùng lại sau rotation | Từ chối, ghi reuse event, revoke family theo policy |
-| Hai refresh request đồng thời dùng `RT-1` | Tối đa một lần thành công, không tạo hai active successors |
-| Network timeout sau khi refresh thành công nhưng response mất | Không vô tình cấp thêm RT bằng token cũ; flow phục hồi rõ |
-| `RT-2` dùng sau khi family đã revoked | Từ chối |
-| Token không biết fingerprint/family | Từ chối, không revoke nhầm family khác |
-| Token dùng sai client/grant hoặc đã hết hạn | Từ chối |
-| Reuse branch ghi `REVOKED` rồi trả lỗi HTTP | Transaction revoke thực sự **được commit** |
-| Refresh token bị lộ trong log/callback | Không xuất hiện raw credential trong telemetry |
-| DPoP proof dùng lại cùng `jti` trong cửa sổ | Từ chối request proof bị replay |
-| DPoP proof `ath` không khớp access token | Từ chối |
-| DPoP key thumbprint không khớp `cnf.jkt` | Từ chối |
-| Access token DPoP-bound bị gửi như Bearer token thuần | Từ chối theo sender-binding policy |
-| Replay cache phân tán bị race | Chỉ một proof được nhận nếu semantics một lần |
-| Revoke refresh family nhưng JWT access token còn hạn | Test đường vô hiệu access token theo chính sách hệ thống |
-| Detector/telemetry ngừng hoạt động | Token validation và resource authorization vẫn hoạt động an toàn |
-| User đổi mạng/thiết bị hợp lệ | Có đường xử lý false positive, không làm rò dữ liệu khác |
+| Same access token issues multiple valid `GET`s | **Not** flagged as replay merely for reuse |
+| JWT access token repeats `jti` across two valid requests | Still permitted if token and policy are valid |
+| Access token across two ASNs from valid VPN | Risk signal; avoid unfounded automatic lockouts |
+| JWT with bad signature/issuer/audience/expired | Rejected before authorization |
+| Valid scope, resource owned by another user/tenant | Object authorization denies |
+| `RT-1` used once successfully | `RT-1=USED`, `RT-2=ACTIVE` |
+| `RT-1` reused after rotation | Rejected, reuse event logged, family revoked per policy |
+| Two concurrent refresh calls using `RT-1` | At most one succeeds, never creating two active successors |
+| Network timeout after successful refresh, response lost | Does not accidentally mint extra RTs from old token; clear recovery path |
+| `RT-2` used after family revocation | Rejected |
+| Unknown token fingerprint/family | Rejected, never revokes another family by mistake |
+| Token used with wrong client/grant or expired | Rejected |
+| Reuse branch writes `REVOKED` then returns HTTP error | Revocation transaction genuinely **commits** |
+| Refresh token leaked in logs/callbacks | No raw credentials appear in telemetry |
+| DPoP proof reuses same `jti` within window | Replayed proof request rejected |
+| DPoP proof `ath` mismatches access token | Rejected |
+| DPoP key thumbprint mismatches `cnf.jkt` | Rejected |
+| DPoP-bound access token sent as plain Bearer token | Rejected per sender-binding policy |
+| Distributed replay cache race | At most one proof accepted under one-time semantics |
+| Refresh family revoked while JWT access token unexpired | Tests access-token invalidation path per system policy |
+| Detector/telemetry offline | Token validation and resource authorization continue safely |
+| User changes network/device legitimately | False-positive handling exists without leaking other data |
 
-### 15.1. Kiểm thử có điều khiển thời gian
+### 15.1. Time-controlled testing
 
-Nên sử dụng `Clock` hoặc virtual time để kiểm tra:
+Use `Clock` or virtual time to verify:
 
-- Access token trước/sau `exp`, refresh token expiration và family status.
-- Cửa sổ replay của DPoP `iat`/`jti` và TTL cache.
-- Reuse ngay sau rotation, sau network timeout hoặc nhiều worker đồng thời.
-- Cache introspection sau revoke và độ trễ cập nhật giữa gateway, AS, RS.
+- Access tokens before/after `exp`, refresh token expiration, and family status.
+- DPoP `iat`/`jti` replay windows and cache TTLs.
+- Reuse right after rotation, after network timeouts, or across concurrent workers.
+- Introspection caches after revocation and update lag across gateways, AS, and RS.
 
-Với test bảo mật, mock `Authentication` chỉ kiểm tra quyền ứng dụng; cần integration tests thực sự đi qua token decoder/introspection, khóa/timing/replay store để khẳng định kiểm soát hoạt động.
+In security tests, mocking `Authentication` checks only app permissions; add integration tests exercising real token decoders/introspection, locks/timing/replay stores to prove controls work.
 
-## 16. Tình huống thực tế
+## 16. Practical scenarios
 
-**Tình huống A — User gọi API 30 lần với một access token.** Mobile app đồng bộ lịch sử giao dịch, dùng cùng Bearer token cho 30 requests trong 2 phút.
+**Scenario A — User calls API 30 times with one access token.** A mobile app syncs transaction history using the same Bearer token for 30 requests in 2 minutes.
 
-**Phân tích:** Đây có thể là hành vi hoàn toàn hợp lệ. API phải xác minh token/quyền từng request; không từ chối vì thấy `jti` lặp.
+**Analysis:** Completely normal behavior. The API validates token/permissions per request; never reject due to repeated `jti`.
 
-**Tình huống B — Refresh token cũ xuất hiện trở lại.** Backend vừa đổi `RT-4` lấy `RT-5`, nhưng một request tiếp tục dùng `RT-4`.
+**Scenario B — An old refresh token reappears.** The backend just rotated `RT-4` to `RT-5`, yet a request arrives using `RT-4`.
 
-**Phân tích:** AS phải từ chối, ghi reuse signal và thực thi chính sách family. Nguyên nhân có thể là attacker hoặc retry/race; client cần single-flight refresh, AS cần rotation atomic, và người dùng có thể phải đăng nhập lại.
+**Analysis:** The AS must reject, record a reuse signal, and enforce family policy. Cause could be an attacker or retry/race; clients need single-flight refresh, AS needs atomic rotation, and users may have to log in again.
 
-**Tình huống C — JWT truy cập từ hai quốc gia trong vài giây.** Một access token xuất hiện qua IP tại hai nơi rất xa.
+**Scenario C — JWT accessed from two countries within seconds.** One access token appears from IPs far apart.
 
-**Phân tích:** Đáng cảnh báo nhưng geo-IP không tuyệt đối chính xác. Cần kết hợp thiết bị, phiên, hành vi và endpoint nhạy cảm; step-up/revoke token khi rủi ro thực tế cao.
+**Analysis:** Worth alerting, though geo-IP is imprecise. Correlate devices, sessions, behavior, and sensitive endpoints; step-up/revoke tokens when actual risk is high.
 
-**Tình huống D — Kẻ tấn công lấy access token nhưng không có khóa DPoP.** Token bị rò rỉ vào log của một dịch vụ giám sát.
+**Scenario D — Attacker steals access token without DPoP key.** Token leaked into a monitoring service's logs.
 
-**Phân tích:** Nếu token thực sự được ràng buộc với khóa DPoP và API kiểm tra proof/binding đầy đủ, bản sao access token riêng lẻ không đủ để gọi API. Tuy nhiên cần xử lý nguồn rò rỉ, xem xét quyền riêng tư của claims và kiểm tra không có đường Bearer fallback.
+**Analysis:** If truly DPoP-bound and the API enforces proof/binding fully, the isolated access token copy cannot call APIs. Still remediate the leak source, review claim privacy, and ensure no Bearer fallback exists.
 
-**Tình huống E — Token family bị revoke nhưng API vẫn hoạt động.** AS thu hồi refresh grant sau reuse, nhưng access token JWT đã phát vẫn được API chấp nhận.
+**Scenario E — Token family revoked, yet API keeps working.** The AS revoked the refresh grant after reuse, while issued JWT access tokens remain accepted by the API.
 
-**Phân tích:** Đây là hệ quả của JWT access token được xác minh offline nếu không có denylist/version/lookup. Cần quyết định độ trễ thu hồi chấp nhận được; với thao tác nhạy cảm, phải bổ sung cơ chế vô hiệu kịp thời.
+**Analysis:** Consequence of offline-verified JWT access tokens lacking denylists/versions/lookups. Decide acceptable revocation lag; for sensitive operations, add timely invalidation mechanisms.
 
-## 17. Checklist thiết kế và vận hành
+## 17. Design and operations checklist
 
-1. **Định nghĩa rõ reuse theo token type:** access token có thể dùng nhiều lần; rotated refresh token và DPoP proof có điều kiện one-time riêng.
-2. **Ràng buộc trust:** xác minh JWT signature/algorithm, issuer, audience, `exp`, `nbf`, loại token; hoặc introspection cho opaque token.
-3. **Thiết kế refresh grant/token family:** random token đủ entropy, fingerprint lưu an toàn, trạng thái `ACTIVE/USED/REVOKED`, successor và cơ chế revoke.
-4. **Bảo đảm rotation atomic:** lock/CAS, unique constraint, không cho hai active successors, commit trạng thái thu hồi trước khi trả lỗi.
-5. **Giảm race hợp lệ:** client single-flight, BFF, đồng bộ nhiều tab và chính sách xử lý timeout không replay.
-6. **Quan sát access-token anomaly:** correlation an toàn, phân biệt tín hiệu cứng và mềm; đánh giá VPN/NAT/roaming trước khi revoke rộng.
-7. **Giới hạn telemetry:** không log token/secret; HMAC fingerprint, retention, phân quyền audit và chống lộ dữ liệu cá nhân.
-8. **Xem xét sender-constrained token:** DPoP hoặc mTLS khi mô hình rủi ro cần; kiểm tra key binding và proof replay đầy đủ.
-9. **Phản ứng theo scope sự cố:** revoke family/session/token liên quan, kiểm tra access token đã cấp, buộc reauthentication khi cần.
-10. **Bảo vệ điểm cấp token:** TLS, xác thực client theo loại client, grant, scope, rate limiting và thông báo lỗi không lộ chi tiết.
-11. **Giữ nguyên authorization tại API:** scope, tenant, quyền sở hữu tài nguyên và transaction binding không được bỏ qua.
-12. **Kiểm thử âm và concurrency:** replay RT, DPoP proof, unknown family, mất response, rollback, race và cache expiration.
+1. **Define reuse clearly by token type:** access tokens are multi-use; rotated refresh tokens and DPoP proofs have distinct one-time rules.
+2. **Enforce trust bindings:** verify JWT signature/algorithm, issuer, audience, `exp`, `nbf`, token type; or introspection for opaque tokens.
+3. **Design refresh grants/token families:** high-entropy random tokens, securely stored fingerprints, `ACTIVE/USED/REVOKED` states, successors, and revocation paths.
+4. **Guarantee atomic rotation:** locks/CAS, unique constraints, never two active successors, commit revocation state before returning errors.
+5. **Minimize benign races:** client single-flight, BFF, multi-tab sync, and non-replaying timeout policies.
+6. **Observe access-token anomalies:** safe correlation, distinguish hard vs. soft signals; weigh VPN/NAT/roaming before broad revocation.
+7. **Restrict telemetry:** never log tokens/secrets; HMAC fingerprints, retention, audit access control, and PII protection.
+8. **Consider sender-constrained tokens:** DPoP or mTLS when required by the risk model; verify key binding and proof replay fully.
+9. **Respond proportionally to incident scope:** revoke affected families/sessions/tokens, check issued access tokens, force reauthentication when needed.
+10. **Protect token-issuance endpoints:** TLS, client authentication per client type, grants, scopes, rate limiting, and non-leaking errors.
+11. **Preserve API authorization:** scope, tenant, resource ownership, and transaction binding are never skipped.
+12. **Negative and concurrency testing:** RT replay, DPoP proofs, unknown families, lost responses, rollbacks, races, and cache expiration.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer token semantics và rủi ro token bị lộ/đánh cắp.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh token rotation, sender-constrained refresh tokens, replay detection và biện pháp bảo mật OAuth.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof JWT, `jti`, `htm`, `htu`, `iat`, `ath`, `cnf.jkt` và chống replay.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS, certificate-bound access token và `cnf`.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): trạng thái `active`, metadata và introspection cho opaque token.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claims `jti`, `exp`, `iss`, `aud` và vòng đời JWT.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token và xác minh đúng loại/audience của resource server.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): refresh token grant, phản hồi `invalid_grant` và vai trò authorization server.
-- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): không bỏ qua phân quyền trên đối tượng khi token hợp lệ.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer token semantics and leaked/stolen token risks.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh token rotation, sender-constrained refresh tokens, replay detection, and OAuth security controls.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof JWT, `jti`, `htm`, `htu`, `iat`, `ath`, `cnf.jkt`, and anti-replay.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS, certificate-bound access tokens, and `cnf`.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active` status, metadata, and opaque token introspection.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `jti`, `exp`, `iss`, `aud` claims and JWT lifecycle.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access tokens and resource server type/audience verification.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): refresh token grant, `invalid_grant` responses, and authorization server roles.
+- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): never skip object authorization when tokens are valid.
 
-**Ghi nhớ:** **Reuse detection phải dựa trên ngữ nghĩa của từng credential.** Access token Bearer thường được sử dụng lặp lại hợp lệ, nên cần tín hiệu ngữ cảnh để phát hiện hành vi bất thường. Refresh token rotation tạo dấu vết rõ khi token cũ được dùng lại, nhưng phải xử lý transaction/concurrency và false positive; DPoP proof có quy tắc `jti` chống replay riêng. Việc phát hiện chỉ hữu ích khi đi cùng **thu hồi đúng phạm vi, bảo vệ token, issuer/audience/scope validation và phân quyền tại resource server**.
+**Remember:** **Reuse detection must reflect each credential's semantics.** Bearer access tokens are legitimately reused across requests, requiring contextual signals to catch anomalies. Refresh token rotation leaves a clear trail when old tokens reappear, yet must handle transactions/concurrency and false positives; DPoP proofs carry their own `jti` anti-replay rules. Detection is effective only alongside **properly scoped revocation, token protection, issuer/audience/scope validation, and resource-server authorization**.

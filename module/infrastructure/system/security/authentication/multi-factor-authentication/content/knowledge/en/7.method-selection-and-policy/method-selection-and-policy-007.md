@@ -1,252 +1,252 @@
-# Xác thực tăng cường khi thay đổi thông tin hoặc thực hiện giao dịch nhạy cảm
+# Step-Up Authentication When Changing Info or Executing Sensitive Transactions
 
-Một người đã đăng nhập thành công vào tài khoản có thể tiếp tục đọc thông tin thông thường mà không phải xác minh danh tính lại liên tục. Nhưng khi họ muốn **đổi email khôi phục, tắt MFA, thêm khóa đăng nhập mới, nâng quyền quản trị, đổi tài khoản nhận tiền hoặc chuyển một khoản tiền lớn**, việc dựa hoàn toàn vào phiên đăng nhập ban đầu có thể không đủ. Phiên có thể đã tồn tại từ lâu, thiết bị đang bị người khác sử dụng, hoặc cookie phiên bị đánh cắp.
+Someone who has successfully signed into an account can continue reading routine information without constantly re-verifying their identity. However, when they want to **change a recovery email, disable MFA, add a new login key, elevate admin privileges, change a payout account, or transfer a large sum of money**, relying solely on the initial login session may be insufficient. The session might have existed for hours, the device may currently be used by someone else, or the session cookie could have been stolen.
 
-**Xác thực tăng cường (step-up authentication)** là cách hệ thống **yêu cầu một mức chứng minh danh tính cao hơn hoặc mới hơn** trước khi cho phép một hành động có rủi ro. Mục đích không phải làm mọi thao tác trở nên khó khăn, mà là đặt một kiểm soát mạnh **đúng tại thời điểm hậu quả của hành động tăng lên**.
+**Step-up authentication** is how a system **demands a higher or fresher level of identity proof** before allowing a risky action. The goal is not to make every action tedious, but to place a strong control **precisely when the consequences of the action increase**.
 
-Bài thuộc chương **Lựa chọn phương thức và chính sách** của module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**, với mục tiêu **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Nội dung là **kiến thức bảo mật tổng quát**, không phụ thuộc ngôn ngữ lập trình, sản phẩm ngân hàng, hệ thống định danh hay công nghệ ứng dụng cụ thể.
+This lesson belongs to the **Method Selection and Policy** chapter of module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**, aimed at **understanding the nature of multi-factor authentication and related factors**. The content covers **general security knowledge**, independent of any specific programming language, banking product, identity system, or application technology.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **step-up**, **reauthentication**, **MFA**, **ủy quyền hành động** và **xác nhận giao dịch**.
-2. Xác định thao tác nào cần tăng mức bảo đảm xác thực, dựa trên tác động, quyền và dấu hiệu rủi ro.
-3. Thiết kế luồng step-up có **mục đích rõ ràng, thời hạn, phạm vi, kiểm tra lại chính sách và chống tái sử dụng**.
-4. Lựa chọn phương thức phù hợp, ưu tiên **phishing-resistant MFA** cho những hoạt động có hậu quả lớn.
-5. Bảo vệ **thay đổi email, số điện thoại, authenticator, khôi phục tài khoản, quyền truy cập và giao dịch** khỏi việc lợi dụng một phiên bị chiếm.
-6. Kiểm thử các trường hợp **đổi nội dung giao dịch giữa chừng, dùng lại phê duyệt, chiếm phiên, fallback yếu và mất authenticator**.
+1. Distinguish **step-up**, **reauthentication**, **MFA**, **action authorization**, and **transaction confirmation**.
+2. Identify which operations require heightened authentication assurance based on impact, permissions, and risk signals.
+3. Design a step-up flow with **explicit purpose, expiration, scope, policy re-verification, and replay prevention**.
+4. Select appropriate methods, prioritizing **phishing-resistant MFA** for high-consequence operations.
+5. Protect **changing emails, phone numbers, authenticators, account recovery, access rights, and transactions** from abuse of a hijacked session.
+6. Test scenarios such as **mid-flight payload tampering, approval reuse, session hijacking, weak fallbacks, and lost authenticators**.
 
-## 1. Phân biệt các khái niệm trước khi viết chính sách
+## 1. Distinguishing Concepts Before Writing Policy
 
-| Khái niệm | Câu hỏi nó giải quyết | Ví dụ |
+| Concept | Question It Solves | Examples |
 | --- | --- | --- |
-| **Authentication** (xác thực) | Người truy cập chứng minh danh tính bằng gì? | Mật khẩu, khóa bảo mật, passkey |
-| **MFA** (đa yếu tố) | Có ít nhất hai nhóm bằng chứng xác thực phù hợp không? | Mật khẩu + authenticator sở hữu; khóa mật mã với user verification phù hợp |
-| **Reauthentication** (xác thực lại) | Bằng chứng hiện tại đã quá cũ hoặc không còn đủ tin cậy chưa? | Yêu cầu xác minh lại sau một khoảng thời gian |
-| **Step-up authentication** (xác thực tăng cường) | Hành động này cần **mức bảo đảm cao hơn hoặc mới hơn** không? | Yêu cầu khóa FIDO trước khi đổi yếu tố bảo mật |
-| **Authorization** (phân quyền) | Người dùng có quyền làm hành động đó không? | Chỉ quản trị viên mới được cấp vai trò quản trị |
-| **Transaction authorization** (xác nhận giao dịch) | Người dùng có thực sự đồng ý với **đúng hành động và nội dung cụ thể** không? | Xác nhận người nhận, số tiền và loại chuyển khoản |
+| **Authentication** | How does the requester prove identity? | Password, security key, passkey |
+| **MFA** | Are there at least two suitable categories of authentication proof? | Password + possession authenticator; cryptographic key with proper user verification |
+| **Reauthentication** | Is current evidence too old or no longer trustworthy enough? | Requiring re-verification after a period of time |
+| **Step-up authentication** | Does this action require a **higher or fresher assurance level**? | Requiring a FIDO key before changing security factors |
+| **Authorization** | Does the user have permission to do that action? | Only administrators can grant admin roles |
+| **Transaction authorization** | Did the user genuinely consent to the **exact action and specific details**? | Confirming recipient, amount, and transfer type |
 
-**Xác thực lại không phải lúc nào cũng là step-up.** Ví dụ, yêu cầu nhập lại mật khẩu chỉ làm mới bằng chứng kiến thức; nếu hành động bắt buộc **phương thức chống phishing**, nhập lại mật khẩu chưa đủ.
+**Reauthentication is not always step-up.** For example, asking to re-enter a password only refreshes knowledge evidence; if the action mandates a **phishing-resistant method**, re-entering a password is insufficient.
 
-**Step-up không đồng nghĩa lúc nào cũng thêm một ô OTP.** Hệ thống có thể yêu cầu **một authenticator mạnh hơn** hoặc một **lượt xác minh mới** bằng phương thức đã đạt mức bảo đảm cần thiết. Quan trọng là loại bằng chứng, mức bảo đảm, thời điểm và phạm vi hành động.
+**Step-up does not mean always adding another OTP box.** The system can require a **stronger authenticator** or a **fresh verification** using a method that already meets the needed assurance level. What matters are the evidence type, assurance level, timing, and action scope.
 
-**Phân quyền vẫn là bắt buộc.** Một người được xác thực bằng khóa FIDO không tự có quyền bổ nhiệm mình làm quản trị viên. Step-up xác nhận người đang thao tác, còn authorization xác định họ **được phép** làm gì.
+**Authorization remains mandatory.** Someone authenticated with a FIDO key does not automatically gain the right to appoint themselves administrator. Step-up confirms who is acting, while authorization determines what they are **permitted** to do.
 
-### Một tình huống để phân biệt
+### A Scenario to Distinguish
 
-Người dùng đã đăng nhập bằng passkey sáng nay. Đến chiều, họ muốn thay số điện thoại khôi phục:
+A user signed in with a passkey this morning. In the afternoon, they want to change their recovery phone number:
 
-- **Đăng nhập sáng nay:** có bằng chứng xác thực ban đầu.
-- **Chính sách đổi số:** xác định đây là hành động nhạy cảm.
-- **Step-up:** có thể yêu cầu xác minh lại bằng authenticator đã đăng ký.
-- **Authorization:** xác minh người dùng được phép thay số của **chính tài khoản đó**, không phải của người khác.
-- **Xác nhận thay đổi:** hiển thị rõ số mới và kiểm tra quyền kiểm soát số mới bằng cơ chế thích hợp.
-- **Hậu kiểm:** thông báo qua kênh cũ còn tin cậy, ghi sự kiện và đánh giá phiên hiện tại.
+- **Morning login:** provides initial authentication evidence.
+- **Number-change policy:** classifies this as a sensitive action.
+- **Step-up:** may require re-verifying with a registered authenticator.
+- **Authorization:** confirms the user is allowed to change the number of **that exact account**, not someone else's.
+- **Change confirmation:** clearly displays the new number and verifies control of the new number via an appropriate mechanism.
+- **Post-action checks:** notifies the still-trusted old channel, logs the event, and evaluates the current session.
 
-Mỗi lớp trả lời một câu hỏi khác nhau; không nên gộp tất cả vào câu “đã nhập đúng mã”.
+Each layer answers a different question; do not lump everything into "entered a valid code."
 
-## 2. Vì sao phiên đăng nhập hợp lệ vẫn có thể nguy hiểm?
+## 2. Why Can a Valid Login Session Still Be Dangerous?
 
-Sau đăng nhập, dịch vụ thường cấp **cookie phiên hoặc token** để người dùng không phải xác thực cho từng yêu cầu. Đây là cơ chế cần thiết cho trải nghiệm bình thường, nhưng nó tạo ra một ranh giới quan trọng: **quyền đang được dùng ở thời điểm hiện tại có thể không phản ánh sự hiện diện và ý định của chủ tài khoản**.
+After login, services typically issue a **session cookie or token** so users do not have to reauthenticate on every request. This is necessary for normal usability, yet it creates an important boundary: **active permissions at the current moment may not reflect the account owner's actual presence and intent**.
 
-Các tình huống cần xét:
+Scenarios to consider:
 
-- Người dùng đăng nhập trên thiết bị dùng chung rồi rời máy.
-- Cookie phiên bị chiếm qua lỗ hổng hoặc thiết bị bị xâm nhập.
-- Một tab độc hại hoặc mã chạy trong trang hợp pháp tìm cách kích hoạt thao tác.
-- Người dùng bị lừa xác nhận một hành động mà họ không thực sự muốn.
-- Phiên được tạo từ phương thức yếu nhưng sau đó truy cập tính năng có hậu quả lớn.
-- Tài khoản bị chiếm một phần; kẻ tấn công cố đổi recovery channel hoặc thêm authenticator để **duy trì quyền truy cập**.
+- The user logged in on a shared device and walked away.
+- The session cookie was stolen via a vulnerability or compromised endpoint.
+- A malicious tab or script running inside a legitimate page tries to trigger an operation.
+- The user was tricked into confirming an action they did not truly intend.
+- The session was created via a weak method and then accessed high-consequence features.
+- The account is partially compromised; the attacker tries to change recovery channels or add an authenticator to **maintain persistent access**.
 
-### Tài sản và hậu quả
+### Assets and Consequences
 
-| Tài sản | Hành động cần bảo vệ | Hậu quả khi bị lạm dụng |
+| Asset | Actions Needing Protection | Consequence if Abused |
 | --- | --- | --- |
-| **Danh tính tài khoản** | Đổi email/số khôi phục, mật khẩu, MFA | Mất quyền kiểm soát tài khoản |
-| **Authenticator** | Thêm, xóa, tắt hoặc thay yếu tố xác thực | Tạo đường vào lâu dài cho kẻ tấn công |
-| **Tiền và tài sản** | Chuyển tiền, thêm người nhận, đổi tài khoản thanh toán | Tổn thất tài chính |
-| **Quyền hệ thống** | Nâng vai trò, tạo token, cấp quyền truy cập | Chiếm đặc quyền hoặc mở rộng phạm vi |
-| **Dữ liệu nhạy cảm** | Xuất hàng loạt, chia sẻ công khai, xóa vĩnh viễn | Rò rỉ hoặc mất dữ liệu |
-| **Chính sách bảo mật** | Tắt nhật ký, sửa quy tắc truy cập, giảm bảo vệ | Làm suy yếu khả năng phòng thủ/phát hiện |
+| **Account identity** | Changing recovery email/phone, password, MFA | Loss of account control |
+| **Authenticators** | Adding, removing, disabling, or replacing authentication factors | Creates persistent backdoor for attackers |
+| **Funds and assets** | Transferring money, adding recipients, changing payout accounts | Financial loss |
+| **System privileges** | Elevating roles, creating tokens, granting access permissions | Privilege escalation or lateral expansion |
+| **Sensitive data** | Bulk exporting, public sharing, permanent deletion | Data breach or loss |
+| **Security policies** | Disabling logging, editing access rules, weakening defenses | Degrades defense/detection capability |
 
-Điểm chung là **hậu quả của hành động có thể lớn hơn hậu quả của việc chỉ xem trang tổng quan**. Vì thế, một lần xác thực mạnh trong quá khứ không nhất thiết đủ cho mọi thao tác mãi về sau.
+The common thread is that **the action's consequence can exceed the consequence of merely viewing a dashboard**. Hence, one strong authentication in the past does not necessarily suffice for every operation forever.
 
-## 3. Mô hình đe dọa cho xác thực tăng cường
+## 3. Threat Model for Step-Up Authentication
 
-Mô hình cần xác định ai có thể vượt qua đâu và bằng cách nào. Ví dụ trọng tâm: **kẻ tấn công có một phiên đang hoạt động nhưng không có authenticator độc lập của chủ tài khoản**.
+A model must identify who can bypass what and how. Central example: **an attacker holds an active session yet lacks the account owner's independent authenticator**.
 
 ~~~mermaid
 flowchart TD
-    A[Phiên đang hoạt động] --> B[Yêu cầu hành động nhạy cảm]
-    B --> C[Kiểm tra quyền, loại hành động và rủi ro]
-    C --> D{Mức xác thực hiện tại đủ mới và đủ mạnh?}
-    D -- Không --> E[Yêu cầu step-up phù hợp]
-    E --> F{Bằng chứng hợp lệ và gắn với yêu cầu?}
-    F -- Không --> G[Từ chối / điều tra / recovery an toàn]
-    F -- Có --> H[Kiểm lại hành động và dữ liệu hiện tại]
-    D -- Có --> H
-    H --> I{Quyền và nội dung còn hợp lệ?}
-    I -- Không --> G
-    I -- Có --> J[Thực thi đúng một hành động]
-    J --> K[Ghi nhận, thông báo và giám sát]
+    A[Active session] --> B[Sensitive action requested]
+    B --> C[Check permissions, action type, and risk]
+    C --> D{Current auth fresh and strong enough?}
+    D -- No --> E[Require appropriate step-up]
+    E --> F{Proof valid and bound to request?}
+    F -- No --> G[Deny / investigate / safe recovery]
+    F -- Yes --> H[Re-check current action and data]
+    D -- Yes --> H
+    H --> I{Permissions and payload still valid?}
+    I -- No --> G
+    I -- Yes --> J[Execute exactly one action]
+    J --> K[Log, notify, and monitor]
 ~~~
 
-**Ranh giới quan trọng:**
+**Critical boundaries:**
 
-1. **Phiên → yêu cầu:** có thể có session hợp lệ mà không phải chủ tài khoản đang tương tác.
-2. **Yêu cầu → chính sách:** client không được tự khai hành động là “ít nhạy cảm”.
-3. **Chính sách → authenticator:** phương thức được yêu cầu phải phù hợp độ bảo đảm, không chỉ bất kỳ mã nào.
-4. **Phê duyệt → thực thi:** bằng chứng vừa có phải gắn với đúng hành động và không bị dùng lại.
-5. **Thực thi → trạng thái tài khoản:** cần ghi nhận, thông báo và có khả năng thu hồi khi phát hiện sai phạm.
+1. **Session → request:** a valid session may exist without the account owner actively interacting.
+2. **Request → policy:** clients must never self-declare an action as "low sensitivity."
+3. **Policy → authenticator:** the required method must meet assurance requirements, not just any code.
+4. **Approval → execution:** newly obtained proof must bind to the exact action and never be reused.
+5. **Execution → account state:** must be logged, notified, and revocable when abuse is detected.
 
-Đừng dựa hoàn toàn vào JavaScript hay màn hình giao diện để chặn hành động. **Máy chủ thực hiện thao tác phải xác minh chính sách trước khi ghi thay đổi**, kể cả khi một client gửi yêu cầu trực tiếp không qua giao diện thông thường.
+Never rely solely on JavaScript or UI dialogs to block actions. **The server executing the operation must verify policy before committing changes**, even when a client sends requests directly outside the normal UI.
 
-## 4. Phân loại hành động theo hậu quả và mức bảo đảm
+## 4. Classifying Actions by Consequence and Assurance Level
 
-Một chính sách tốt thường bắt đầu bằng **danh mục hành động**, không phải một quy tắc chung “mỗi lần đăng nhập hỏi OTP”.
+A good policy usually starts with an **action catalog**, rather than a blanket rule like "ask for an OTP on every login."
 
-| Nhóm | Ví dụ | Chính sách tham khảo |
+| Category | Examples | Reference Policy |
 | --- | --- | --- |
-| **Thông thường** | Xem danh sách, đổi giao diện, đọc nội dung không nhạy cảm | Phiên hợp lệ và authorization; thường không cần hỏi lại mỗi lần |
-| **Thay đổi hồ sơ ít rủi ro** | Đổi ảnh đại diện, cài đặt hiển thị | Có thể yêu cầu xác thực lại nếu phiên bất thường hoặc quá cũ |
-| **Thay đổi thông tin bảo mật** | Đổi email, số khôi phục, mật khẩu, MFA | Step-up bắt buộc bằng authenticator đáng tin đã đăng ký; kiểm chứng kênh mới |
-| **Giao dịch nhạy cảm** | Chuyển tiền, thay người nhận, thay tài khoản nhận thanh toán | Step-up và xác nhận rõ **nội dung giao dịch**; ràng buộc với yêu cầu cụ thể |
-| **Đặc quyền và dữ liệu lớn** | Cấp quyền quản trị, xuất dữ liệu nhạy cảm, tạo khóa truy cập | Phương thức chống phishing, quyền tối thiểu, phê duyệt/giám sát bổ sung tùy tác động |
-| **Thao tác không thể đảo ngược** | Xóa vĩnh viễn, thay khóa gốc, đóng tài khoản | Xác thực tăng cường, xác nhận rõ tác động, có thể cần chờ hoặc phê duyệt độc lập |
+| **Routine** | Viewing lists, changing UI settings, reading non-sensitive content | Valid session and authorization; usually no need to re-prompt each time |
+| **Low-risk profile edits** | Changing avatar, display preferences | May require reauthentication if session is anomalous or very stale |
+| **Security info changes** | Changing email, recovery phone, password, MFA | Mandatory step-up with trusted registered authenticator; verify new channel |
+| **Sensitive transactions** | Transferring funds, adding recipients, changing payout accounts | Step-up and explicit confirmation of **transaction contents**; bound to specific request |
+| **Privileges and bulk data** | Granting admin roles, exporting sensitive data, creating access keys | Phishing-resistant method, least privilege, extra approval/monitoring by impact |
+| **Irreversible operations** | Permanent deletion, rotating root keys, closing account | Step-up auth, explicit impact confirmation, possibly waiting period or independent approval |
 
-Bảng là **định hướng xây chính sách**, không phải tiêu chuẩn bắt buộc với mọi dịch vụ. Ví dụ, thay ảnh đại diện cũng có thể nhạy cảm trong một hệ thống định danh đặc biệt.
+This table provides **policy-building guidance**, not mandatory rules across all services. For example, changing a profile avatar could still be sensitive in a specialized identity system.
 
-### Xếp loại bằng những câu hỏi cụ thể
+### Classifying via Concrete Questions
 
-- Hành động có **mất tiền, lộ dữ liệu, mở quyền hoặc mất tài khoản** không?
-- Có thể **hoàn tác** dễ dàng và kịp thời không?
-- Kẻ tấn công có thể dùng hành động này để **vượt MFA trong tương lai** không?
-- Một phiên bị chiếm có thể thực hiện hàng loạt yêu cầu không?
-- Có yêu cầu pháp lý, ngành hoặc cam kết hợp đồng nào về xác minh giao dịch không?
-- Người dùng có thể **nhận biết và hiểu nội dung phê duyệt** tại thời điểm quyết định không?
+- Can the action cause **financial loss, data exposure, privilege grant, or account takeover**?
+- Can it be **reverted** easily and promptly?
+- Could an attacker use this action to **bypass MFA in the future**?
+- Could a hijacked session execute requests in bulk?
+- Are there legal, industry, or contractual obligations regarding transaction verification?
+- Can the user **see and understand what they are approving** at decision time?
 
-Chính sách nên mô tả **mục tiêu bảo vệ và bằng chứng được chấp nhận**, không chỉ ghi “bật MFA”.
+Policies should specify the **protection objective and accepted proof**, not simply say "enable MFA."
 
-## 5. Điều kiện kích hoạt step-up: hành động quan trọng trước, tín hiệu rủi ro sau
+## 5. Step-Up Triggers: Critical Actions First, Risk Signals Second
 
-Có hai loại lý do để yêu cầu step-up:
+There are two classes of reasons to require step-up:
 
-**A. Bắt buộc theo bản chất hành động.** Ví dụ, thêm authenticator hoặc chuyển tiền lớn phải có xác minh thích hợp **bất kể IP quen hay lạ**.
+**A. Mandatory by action nature.** For example, adding an authenticator or making a large transfer requires proper verification **regardless of whether the IP is familiar or unfamiliar**.
 
-**B. Phát sinh theo ngữ cảnh rủi ro.** Ví dụ, một phiên đột ngột đổi thiết bị, có dấu hiệu chiếm phiên hoặc thực hiện nhiều thao tác bất thường, khiến hệ thống yêu cầu xác thực lại dù thao tác bình thường.
+**B. Triggered by risk context.** For example, a session suddenly switches devices, shows signs of session hijacking, or performs anomalous bursts of operations, prompting reauthentication even for ordinary actions.
 
-Tín hiệu có thể gồm:
+Signals may include:
 
-- Phiên đã tồn tại lâu, chưa có xác thực lại phù hợp.
-- Địa chỉ IP, mạng hoặc vùng địa lý thay đổi bất thường.
-- Thiết bị chưa được quản lý hoặc báo không đáp ứng chính sách.
-- Hành vi đăng nhập, số lần thử MFA hoặc giao dịch khác thường.
-- Tài khoản vừa đổi phương thức khôi phục hoặc có cảnh báo xâm nhập.
-- Thao tác bất thường về số tiền, người nhận, quyền hoặc khối lượng dữ liệu.
+- Long-lived session lacking recent reauthentication.
+- Unusual IP address, network, or geographic region shifts.
+- Unmanaged device or non-compliant posture report.
+- Anomalous login behavior, MFA retry counts, or transaction activity.
+- Account recently changed recovery methods or triggered a compromise alert.
+- Unusual amounts, recipients, permissions, or data volumes.
 
-**IP, GPS và “thiết bị quen thuộc” là tín hiệu rủi ro, không phải yếu tố MFA.** Một IP đẹp không tự nâng mức bảo đảm, và IP lạ không tự kết luận gian lận.
+**IP, GPS, and "familiar device" are risk signals, not MFA factors.** A clean IP does not raise assurance level, and a strange IP does not automatically prove fraud.
 
-### Hai quy tắc nền tảng
+### Two Foundational Rules
 
-1. **Không hạ mức tối thiểu cho hành động nhạy cảm chỉ vì risk score thấp.** Ví dụ, nếu quản trị đặc quyền bắt buộc dùng FIDO/WebAuthn, mạng nội bộ không phải lý do bỏ yêu cầu đó.
-2. **Rủi ro cao có thể yêu cầu nhiều hơn step-up.** Khi có dấu hiệu thiết bị bị chiếm, có thể cần từ chối, hạn chế quyền, trì hoãn, yêu cầu kiểm tra độc lập hoặc chuyển điều tra. Một mã OTP đúng không tự làm biến mất mọi rủi ro.
+1. **Never lower the minimum floor for sensitive actions just because risk score is low.** For instance, if privileged admin actions mandate FIDO/WebAuthn, being on the corporate network is no reason to waive it.
+2. **High risk may require more than step-up.** When signs indicate device compromise, denial, privilege restriction, delays, independent verification, or investigation may be needed. One valid OTP does not erase all risk.
 
-## 6. Đánh giá mức bảo đảm và độ mới của xác thực
+## 6. Evaluating Assurance Level and Authentication Freshness
 
-Trước hành động nhạy cảm, hệ thống cần biết **đã xác thực bằng gì, khi nào, cho mục đích nào và trong trạng thái nào**.
+Before a sensitive action, the system must know **what authenticated the user, when, for what purpose, and in what state**.
 
-Những thuộc tính thường quan trọng:
+Attributes that typically matter:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| **Phương thức** | Mật khẩu đơn, OTP, khóa FIDO, passkey có UV hay cách khác? |
-| **Nhóm yếu tố** | Có đáp ứng các yếu tố độc lập theo chính sách không? |
-| **Khả năng chống phishing** | Bằng chứng có ràng buộc với đúng dịch vụ/origin không? |
-| **Độ mới** | Xác thực mạnh được thực hiện cách đây bao lâu? |
-| **Phiên và tài khoản** | Bằng chứng thuộc đúng session/principal nào? |
-| **Trạng thái authenticator** | Credential còn hiệu lực, đã bị thu hồi hay bị nghi chiếm? |
-| **Ngữ cảnh** | Có thay đổi rủi ro quan trọng kể từ khi xác thực không? |
-| **Mục đích** | Bằng chứng có được dùng cho chính loại hành động này không? |
+| **Method** | Single password, OTP, FIDO key, passkey with UV, or something else? |
+| **Factor categories** | Does it satisfy independent factor requirements per policy? |
+| **Phishing resistance** | Is proof bound to the exact service/origin? |
+| **Freshness** | How long ago did strong authentication take place? |
+| **Session and account** | Which exact session/principal does the proof belong to? |
+| **Authenticator status** | Is the credential still active, revoked, or suspected compromised? |
+| **Context** | Have major risk shifts occurred since authentication? |
+| **Purpose** | Is the proof valid for this specific category of action? |
 
-Các hướng dẫn như **NIST SP 800-63B** mô tả yêu cầu về authenticator và **Authenticator Assurance Levels (AAL)**. AAL **không phải điểm số IP** và không thể suy ra bằng cách cộng các risk signals. Một dịch vụ cần xác định mức bảo đảm nào phù hợp với chính sách/ngành của mình, rồi chọn phương thức đáp ứng yêu cầu đó.
+Guidelines like **NIST SP 800-63B** describe authenticator requirements and **Authenticator Assurance Levels (AAL)**. AAL **is not an IP score** and cannot be synthesized by summing risk signals. Each service must decide which assurance level fits its policy/industry, then pick methods meeting those requirements.
 
-**Thời hạn hiệu lực của step-up** cũng không có một con số phù hợp mọi hệ thống. Một hành động cấp quyền cao có thể cần bằng chứng cực kỳ mới; một thay đổi hồ sơ ít nhạy cảm có thể cho phép một khoảng thời gian dài hơn. Phải cân bằng rủi ro, khả năng tiếp cận và chi phí xác minh.
+**Step-up validity windows** also have no one-size-fits-all number. High-privilege actions may demand very fresh proof; lower-sensitivity profile edits may allow a longer window. Balance risk, accessibility, and verification friction.
 
-### Ví dụ
+### Example
 
-Người dùng đã xác thực bằng passkey có user verification khi mở ứng dụng 2 phút trước. Họ muốn xem một báo cáo nhạy cảm. Tùy chính sách, phiên có thể **đã đủ mạnh và đủ mới**, không cần lặp lại thao tác.
+A user authenticated via passkey with user verification when opening the app 2 minutes ago. They want to view a sensitive report. Depending on policy, the session may **already be strong and fresh enough**, avoiding redundant prompts.
 
-Nhưng nếu họ định **thay toàn bộ phương thức khôi phục** hoặc **chuyển tiền đến người nhận mới**, hệ thống có thể yêu cầu một xác nhận **gắn với hành động cụ thể**, không chỉ chấp nhận vì lần đăng nhập cách đây ít phút.
+However, if they intend to **replace all recovery methods** or **wire money to a new recipient**, the system may demand a confirmation **bound to the specific action**, rather than trusting a login from minutes earlier.
 
-## 7. Chọn phương thức step-up theo mối đe dọa
+## 7. Choosing Step-Up Methods by Threat Model
 
-| Phương thức | Lợi ích | Điểm cần lưu ý |
+| Method | Benefit | Caveats |
 | --- | --- | --- |
-| **Nhập lại mật khẩu** | Làm mới bằng chứng kiến thức, có thể phù hợp rủi ro thấp | Không tạo thêm yếu tố độc lập; dễ bị phishing |
-| **TOTP** | Bổ sung sở hữu authenticator so với mật khẩu đơn | Mã nhập tay vẫn có thể bị chuyển tiếp qua trang giả |
-| **SMS OTP** | Phổ biến, tiếp cận được nhiều người | SIM swap, đổi số, chuyển mã theo thời gian thực |
-| **Email OTP** | Có thể hỗ trợ một số luồng | Hộp thư có thể không độc lập; rủi ro nếu email là kênh đang bị thay |
-| **Push approval** | Tiện lợi, có thể hiển thị ngữ cảnh | Push fatigue; number matching giảm nhấn nhầm nhưng không tự chống phishing |
-| **FIDO2/WebAuthn, passkey hoặc khóa bảo mật phù hợp** | Chữ ký gắn với dịch vụ, chống nhiều kiểu phishing/relay | Phải kiểm origin/RP ID/challenge/UV, bảo vệ enrollment và recovery |
-| **Phê duyệt giao dịch có nội dung ràng buộc** | Giúp xác minh đúng hành động, người nhận, số tiền | Phụ thuộc thiết kế hiển thị đáng tin và binding phía server |
+| **Re-entering password** | Refreshes knowledge proof, may fit low risk | Adds no independent factor; vulnerable to phishing |
+| **TOTP** | Adds authenticator possession over password alone | Manually typed codes can still be relayed via fake sites |
+| **SMS OTP** | Widespread, accessible to many users | SIM swap, number porting, real-time code relay |
+| **Email OTP** | Can assist certain flows | Mailbox may lack independence; risky if email is the channel being changed |
+| **Push approval** | Convenient, can display context | Push fatigue; number matching curbs mis-taps but is not inherently phishing-resistant |
+| **FIDO2/WebAuthn, passkey, or qualified security key** | Service-bound signature, resists many phishing/relay types | Must verify origin/RP ID/challenge/UV, protect enrollment and recovery |
+| **Content-bound transaction approval** | Helps verify exact action, recipient, amount | Depends on trustworthy display design and server-side binding |
 
-**Khuyến nghị theo rủi ro:** tài khoản quản trị, thay đổi yếu tố bảo mật cốt lõi và hành động hậu quả cao nên ưu tiên **phương thức chống phishing** khi có thể. TOTP/SMS vẫn có thể là lớp bảo vệ hơn chỉ mật khẩu trong một số bối cảnh, nhưng không nên quảng cáo tương đương WebAuthn về khả năng chống phishing.
+**Risk-based recommendation:** admin accounts, core security factor changes, and high-consequence actions should prefer **phishing-resistant methods** whenever possible. TOTP/SMS can still improve over password-only in some contexts, yet should not be marketed as equivalent to WebAuthn in phishing resistance.
 
-### Không coi “có passkey” là đủ trong mọi trường hợp
+### Do Not Treat "Has Passkey" as Always Sufficient
 
-Passkey sử dụng mật mã khóa công khai và có thể yêu cầu xác minh người dùng cục bộ bằng PIN hoặc sinh trắc học. Tuy nhiên, mức bảo đảm cụ thể còn phụ thuộc **user verification (UV)**, cách bảo vệ khóa, mô hình đồng bộ/gắn thiết bị, nguồn đăng ký và chính sách RP.
+Passkeys use public-key cryptography and may require local user verification via PIN or biometrics. However, exact assurance depends on **user verification (UV)**, key protection, synced vs. device-bound model, enrollment provenance, and RP policy.
 
-Một authenticator chỉ chứng minh **user presence (UP)** chưa chắc đáp ứng yêu cầu hai yếu tố; hệ thống phải kiểm cờ UV khi chính sách cần, thay vì chỉ tin tùy chọn client.
+An authenticator proving only **user presence (UP)** does not necessarily satisfy two-factor requirements; the system must check the UV flag when policy demands it, rather than trusting client options alone.
 
-## 8. Luồng step-up an toàn từ yêu cầu đến thực thi
+## 8. Secure Step-Up Flow from Request to Execution
 
-Một thiết kế vững chắc không chỉ đặt màn hình MFA trước nút “Lưu”. Nó cần quản lý **một yêu cầu hành động có trạng thái** trên máy chủ.
+A robust design does not merely place an MFA popup in front of a "Save" button. It manages a **stateful action request** on the server.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant C as Ứng dụng
-    participant S as Máy chủ chính sách
+    participant U as User
+    participant C as Application
+    participant S as Policy Server
     participant A as Authenticator
-    U->>C: Yêu cầu thay đổi hoặc giao dịch
-    C->>S: Gửi dữ liệu hành động
-    S->>S: Kiểm quyền, phân loại rủi ro, tạo pending action
-    S-->>C: Hiển thị nội dung cần xác nhận
-    S->>A: Phát challenge theo phương thức yêu cầu
-    A-->>U: Yêu cầu xác minh
-    U->>A: Hoàn tất xác minh hợp lệ
-    A-->>S: Bằng chứng cho challenge
-    S->>S: Kiểm bằng chứng, thời hạn và ràng buộc
-    S->>S: Kiểm lại authorization và dữ liệu bất biến
-    S->>S: Thực thi một lần, ghi sự kiện
-    S-->>U: Thông báo kết quả
+    U->>C: Request change or transaction
+    C->>S: Send action payload
+    S->>S: Check permissions, classify risk, create pending action
+    S-->>C: Display contents to confirm
+    S->>A: Issue challenge per required method
+    A-->>U: Prompt verification
+    U->>A: Complete valid verification
+    A-->>S: Proof for challenge
+    S->>S: Verify proof, expiry, and binding
+    S->>S: Re-verify authorization and immutable payload
+    S->>S: Execute once, log event
+    S-->>U: Notify result
 ~~~
 
-### Các bước cốt lõi
+### Core Steps
 
-1. **Nhận yêu cầu:** ứng dụng gửi loại hành động và dữ liệu; server không tin nhãn “ít rủi ro” do client chọn.
-2. **Kiểm tra sơ bộ:** xác nhận session, tài khoản, authorization và chính sách cần áp dụng.
-3. **Tạo pending action:** có định danh, dữ liệu đã chuẩn hóa, thời hạn và chủ sở hữu.
-4. **Hiển thị nội dung:** người dùng phải thấy họ sắp thay đổi điều gì trước khi xác minh.
-5. **Thực hiện step-up:** bằng authenticator được phép cho mức bảo đảm đó.
-6. **Xác minh server-side:** kiểm bằng chứng đúng tài khoản, session, challenge, phương thức, độ mới và chính sách.
-7. **Kiểm lại trước commit:** nội dung yêu cầu không thay đổi, quyền vẫn hợp lệ, hạn mức và trạng thái tài nguyên chưa biến đổi ngoài dự kiến.
-8. **Thực thi đúng một lần:** ngăn tái sử dụng phê duyệt cho nhiều thao tác.
-9. **Ghi nhận và thông báo:** lưu vết đủ điều tra, không ghi secrets.
+1. **Receive request:** app submits action type and payload; server rejects any client-chosen "low risk" labels.
+2. **Preliminary checks:** validate session, account, authorization, and applicable policy.
+3. **Create pending action:** with unique ID, canonicalized payload, expiration, and owner.
+4. **Display contents:** user must see what they are about to change before verifying.
+5. **Execute step-up:** using an authenticator permitted for that assurance level.
+6. **Server-side verification:** verify proof against the exact account, session, challenge, method, freshness, and policy.
+7. **Re-check before commit:** payload unchanged, permissions still valid, limits and resource state unchanged unexpectedly.
+8. **Execute exactly once:** prevent reusing approval across multiple operations.
+9. **Record and notify:** preserve an investigable trail without logging secrets.
 
-**Một step-up thành công không phải giấy phép sử dụng vô hạn**. Phạm vi cấp cho bước tăng cường phải rõ: được thực hiện **hành động nào**, với **dữ liệu nào**, trong **bao lâu**, bởi **tài khoản/phiên nào**.
+**A successful step-up is not an unlimited pass.** The granted scope must specify **which action**, **which payload**, **how long**, and **which account/session**.
 
-## 9. Ràng buộc phê duyệt với đúng hành động
+## 9. Binding Approval to the Exact Action
 
-**Transaction binding** là cách liên kết bằng chứng phê duyệt với một hành động có nội dung xác định. Ví dụ với chuyển tiền:
+**Transaction binding** links approval proof to an action with defined contents. For a money transfer, for example:
 
-- Tài khoản nguồn.
-- Tài khoản hoặc định danh người nhận.
-- Số tiền và đơn vị tiền.
-- Phí hoặc thông tin cốt lõi nếu ảnh hưởng quyết định.
-- Loại giao dịch, thời hạn và định danh yêu cầu.
+- Source account.
+- Recipient account or identifier.
+- Amount and currency.
+- Fees or core fields if they affect the decision.
+- Transaction type, expiration, and request ID.
 
-Một mô hình pending action minh họa:
+An illustrative pending-action model:
 
 ~~~yaml
 pending_action:
@@ -261,255 +261,255 @@ pending_action:
     currency: "VND"
   required_assurance: "phishing-resistant step-up"
   status: "awaiting_verification"
-  expires_at: "<thời điểm hết hạn>"
+  expires_at: "<expiration timestamp>"
 ~~~
 
-Đây **không phải định dạng API hoặc policy chuẩn**; các giá trị và tên trường chỉ mô tả cách tư duy. Hệ thống thật phải bảo vệ integrity, kiểm soát cạnh tranh, bảo mật thông tin và thực thi theo thiết kế được kiểm chứng.
+This is **not a standard API or policy format**; field names and values merely illustrate the mindset. Production systems must protect integrity, handle concurrency, keep data confidential, and execute per vetted designs.
 
-### Ba điều kiện quyết định
+### Three Decisive Conditions
 
-- **Đúng người/đúng authenticator:** phản hồi xác thực hợp lệ theo chính sách.
-- **Đúng yêu cầu:** phản hồi thuộc pending action chưa hết hạn, không bị hủy/tiêu thụ.
-- **Đúng nội dung:** dữ liệu sẽ thực thi khớp với dữ liệu đã được người dùng xem và chấp thuận.
+- **Right user / right authenticator:** authentication response is valid per policy.
+- **Right request:** response belongs to an unexpired, uncancelled, unconsumed pending action.
+- **Right contents:** data to be executed matches what the user saw and approved.
 
-Nếu người nhận hoặc số tiền thay đổi **sau khi người dùng xác minh**, không được dùng kết quả cũ để thực hiện giao dịch mới. Hệ thống phải tạo yêu cầu mới hoặc yêu cầu xác nhận lại.
+If recipient or amount changes **after the user verifies**, the old result must not execute the modified transaction. The system must create a new request or demand fresh confirmation.
 
-### WebAuthn có tự ký từng trường giao dịch không?
+### Does WebAuthn Automatically Sign Every Transaction Field?
 
-**Không mặc nhiên.** Assertion WebAuthn tiêu chuẩn ký **authenticatorData và hash của clientDataJSON**, có challenge và origin, **không tự ký một bản mô tả giao dịch mà người dùng đọc bằng mắt**.
+**Not by default.** A standard WebAuthn assertion signs **authenticatorData and the hash of clientDataJSON**, containing challenge and origin; it **does not inherently sign a human-readable transaction description**.
 
-Máy chủ có thể **ràng buộc challenge với snapshot giao dịch** trong dữ liệu pending action và chỉ thực thi khi snapshot không đổi. Nhưng việc **người dùng đã thấy chính xác người nhận/số tiền trên một bề mặt hiển thị đáng tin** vẫn cần thiết kế giao diện và xác nhận phù hợp. Trong môi trường yêu cầu bảo đảm giao dịch ở mức cao, có thể cần phương thức xác nhận với **trusted display/transaction signing** đáp ứng yêu cầu chuyên ngành.
+The server can **bind the challenge to a transaction snapshot** in the pending-action record and execute only if the snapshot has not changed. Still, ensuring the **user actually saw the exact recipient/amount on a trustworthy display surface** requires proper UI design and confirmation. In environments needing high transaction assurance, confirmation mechanisms with **trusted display / transaction signing** meeting sector standards may be required.
 
-**Phishing resistance cho đăng nhập khác với chứng minh ý định đối với một giao dịch cụ thể.**
+**Phishing resistance for login differs from proving intent for a specific transaction.**
 
-## 10. Chống thay đổi nội dung sau phê duyệt và dùng lại kết quả
+## 10. Preventing Post-Approval Tampering and Result Reuse
 
-Có hai lỗi cần đặc biệt chú ý.
+Two bugs deserve special attention.
 
-### Time-of-check to time-of-use (TOCTOU)
+### Time-of-Check to Time-of-Use (TOCTOU)
 
-Một yêu cầu được kiểm tra là hợp lệ ở thời điểm A, nhưng nội dung hoặc quyền thay đổi trước thời điểm B khi giao dịch được thực hiện.
+A request is validated at time A, yet its payload or permissions change before time B when execution occurs.
 
-Ví dụ: người dùng xác nhận chuyển khoản đến tài khoản **B-002**, nhưng một yêu cầu khác đổi người nhận thành **C-999** trước khi hệ thống commit.
+Example: the user confirms a transfer to account **B-002**, but another request alters the recipient to **C-999** before the system commits.
 
-**Giảm thiểu:**
+**Mitigations:**
 
-- Lưu snapshot hành động bất biến hoặc có version được xác thực.
-- Gắn challenge/step-up với **định danh + nội dung/phiên bản** của yêu cầu.
-- Kiểm tra lại quyền, hạn mức, số dư, trạng thái tài nguyên ngay trước thực thi.
-- Thực thi và chuyển trạng thái pending action bằng cơ chế **atomic/transactional** thích hợp.
-- Nếu nội dung đổi, **bắt đầu lại xác nhận** thay vì kế thừa phê duyệt cũ.
+- Store an immutable or authenticated-version action snapshot.
+- Bind challenge/step-up to **ID + payload/version** of the request.
+- Re-check permissions, limits, balance, and resource state immediately before execution.
+- Execute and transition pending-action state via appropriate **atomic/transactional** mechanisms.
+- If payload changes, **restart confirmation** rather than inheriting old approval.
 
-### Replay hoặc dùng chung một bước step-up
+### Replay or Sharing a Single Step-Up
 
-Một bằng chứng vừa được dùng để đổi email không nên được áp dụng lại cho việc **tắt MFA** hoặc **tạo khóa API**, trừ khi chính sách chủ động thiết kế một phạm vi rất cụ thể và được kiểm soát.
+Proof just used to change an email should not be reused to **disable MFA** or **create an API key**, unless policy intentionally designs a very narrow, controlled scope.
 
-Nên giới hạn bằng:
+Constrain via:
 
 - **Purpose/action ID**.
-- **Account và session binding**.
-- **Độ mới và thời hạn**.
-- **Đúng phương thức, mức bảo đảm**.
-- **One-time consume** hoặc phạm vi tái sử dụng được quy định chặt.
-- **Thu hồi** khi session bị chiếm, kết thúc hoặc thay đổi bảo mật quan trọng.
+- **Account and session binding**.
+- **Freshness and expiration**.
+- **Exact method and assurance level**.
+- **One-time consumption** or strictly defined reuse scope.
+- **Revocation** on session hijack, logout, or major security changes.
 
-Không chỉ tin một trường **step_up_passed=true** do client gửi; đó không phải bằng chứng độc lập.
+Never trust a `step_up_passed=true` field sent by the client; that is not independent proof.
 
-## 11. Thay email hoặc số điện thoại khôi phục
+## 11. Changing Recovery Email or Phone Number
 
-Đây thường là điểm có thể dẫn tới **chiếm tài khoản lâu dài**, vì email/số mới có thể được dùng để nhận mã đặt lại hoặc thông báo bảo mật.
+This often leads to **long-term account takeover**, since the new email/number can receive reset codes or security alerts.
 
-Một quy trình thích hợp:
+An appropriate workflow:
 
-1. Xác định đang đổi **email liên hệ thông thường** hay **kênh có quyền khôi phục/xác thực**. Không áp cùng mức rủi ro cho mọi trường.
-2. Yêu cầu **step-up bằng authenticator đã đăng ký trước đó** phù hợp mức bảo đảm. Không chỉ gửi OTP đến chính email/số mới mà người dùng đang định gắn.
-3. Hiển thị rõ giá trị cũ và giá trị mới, có che bớt thông tin khi phù hợp quyền riêng tư.
-4. **Kiểm tra quyền kiểm soát kênh mới** (ví dụ xác nhận liên kết/mã), nhưng **không nhầm bước này với bằng chứng đủ mạnh rằng chủ tài khoản cho phép thay đổi**.
-5. Gửi thông báo độc lập đến kênh cũ còn tin cậy, khi có thể và an toàn.
-6. Nếu rủi ro cao, cân nhắc **thời gian chờ, giới hạn chức năng nhạy cảm hoặc quy trình rà soát**.
-7. Ghi lại thay đổi và cho phép khôi phục/đình chỉ khi phát hiện bất thường theo chính sách.
+1. Distinguish changing a **general contact email** from a **channel with recovery/authentication authority**. Do not assign the same risk to every field.
+2. Require **step-up via a previously registered authenticator** meeting the assurance level. Do not merely send an OTP to the new email/number being attached.
+3. Clearly show old and new values, masking appropriately for privacy.
+4. **Verify control of the new channel** (e.g., confirmation link/code), yet **never mistake this step for strong proof that the account owner authorized the change**.
+5. Send an independent notification to the still-trusted old channel, when feasible and safe.
+6. For high risk, consider **waiting periods, restricting sensitive features, or review workflows**.
+7. Log the change and allow recovery/suspension if anomalies appear per policy.
 
-**Không cho phép thay toàn bộ yếu tố khôi phục bằng cách chỉ chứng minh kiểm soát kênh mới.** Kẻ tấn công cũng có thể kiểm soát một số điện thoại hoặc email họ tự nhập.
+**Never allow replacing all recovery factors solely by proving control of the new channel.** An attacker can easily control a phone number or email they typed in themselves.
 
-### Khi kênh cũ không còn truy cập được
+### When the Old Channel Is No Longer Accessible
 
-Đừng buộc người dùng phải sử dụng một phương thức đã mất. Cần **quy trình recovery riêng** đủ tin cậy, có giới hạn, giám sát và kiểm toán; không tự “nới xuống email mới + IP quen” để bỏ qua yêu cầu.
+Do not force users to use a lost method. A **separate, trustworthy recovery process** with limits, monitoring, and auditing is required; never silently "relax to new email + familiar IP" to skip requirements.
 
-## 12. Thay mật khẩu, bật/tắt MFA và thêm authenticator
+## 12. Changing Passwords, Toggling MFA, and Adding Authenticators
 
-Các thao tác này ảnh hưởng trực tiếp tới **cách tài khoản được xác thực trong tương lai**, do đó thường cần mức bảo vệ cao hơn đổi hồ sơ thông thường.
+These operations directly govern **how the account will be authenticated in the future**, thus typically needing stronger protection than ordinary profile edits.
 
-| Thao tác | Rủi ro | Kiểm soát quan trọng |
+| Operation | Risk | Key Controls |
 | --- | --- | --- |
-| **Đổi mật khẩu** | Kẻ chiếm phiên khóa chủ tài khoản ngoài cửa | Yêu cầu reauth/step-up phù hợp, cảnh báo, xử lý phiên cũ |
-| **Thêm passkey/khóa bảo mật** | Kẻ tấn công đăng ký khóa của mình | Step-up bằng phương thức đã tin cậy, kiểm quyền đăng ký, thông báo |
-| **Tắt MFA** | Bỏ một lớp xác thực | Phương thức bảo đảm tương xứng, hạn chế fallback, đánh giá rủi ro cao |
-| **Xóa authenticator** | Có thể loại bỏ phương tiện chủ tài khoản vẫn dùng | Chặn mất toàn bộ khả năng truy cập, xác minh yêu cầu |
-| **Thay số/email nhận OTP** | Chuyển mã xác thực cho kẻ khác | Step-up với authenticator cũ hoặc recovery mạnh |
-| **Đổi recovery codes** | Vô hiệu hóa/chiếm công cụ dự phòng | Xác minh phù hợp, thu hồi mã cũ, hướng dẫn lưu an toàn |
-| **Thay thiết bị đáng tin** | Mở đường truy cập trên máy khác | Kiểm tra enrollment, giới hạn phiên và thông báo |
+| **Change password** | Session hijacker locks out the owner | Require proper reauth/step-up, alert, handle old sessions |
+| **Add passkey / security key** | Attacker registers their own key | Step-up via already trusted method, verify enrollment authority, notify |
+| **Disable MFA** | Removes an authentication layer | Commensurate assurance method, restrict fallbacks, treat as high risk |
+| **Remove authenticator** | Could eliminate the method owner still uses | Prevent losing all access, verify request |
+| **Change OTP phone/email** | Redirects auth codes to attacker | Step-up with old authenticator or strong recovery |
+| **Rotate recovery codes** | Invalidates/steals backup tool | Proper verification, revoke old codes, guide safe storage |
+| **Change trusted devices** | Opens access on another machine | Verify enrollment, limit sessions, and notify |
 
-**Thêm một khóa mới** không trở nên an toàn chỉ vì WebAuthn của khóa mới xác minh thành công. Điều đó chứng minh **ai đó đang kiểm soát khóa mới**, chứ không tự chứng minh **chủ tài khoản muốn thêm khóa đó**. Phải bảo vệ **quyền thực hiện enrollment** bằng bằng chứng đã có.
+**Adding a new key** does not become safe just because the new key's WebAuthn assertion succeeds. That proves **someone controls the new key**, not that **the account owner wants to add it**. Protect **enrollment authority** using existing proof.
 
-**Tắt MFA** không nên được thực hiện qua một nhánh “quên thiết bị?” dễ hơn mọi chính sách khác. Phục hồi tài khoản và thay phương thức phải được xem như một **hành động bảo mật nhạy cảm**.
+**Disabling MFA** must not live behind a "forgot device?" branch easier than every other policy. Account recovery and method changes must be treated as **sensitive security actions**.
 
-## 13. Giao dịch tài chính và thay đổi thông tin thanh toán
+## 13. Financial Transactions and Payment Info Changes
 
-Các hành động có rủi ro tài chính cần xem xét riêng **xác thực danh tính**, **nội dung phê duyệt**, **giới hạn gian lận** và **khả năng hoàn tác**.
+Financially risky actions require separate consideration of **identity authentication**, **approval contents**, **fraud limits**, and **reversibility**.
 
-Một số tình huống:
+Examples:
 
-- Chuyển tiền tới **người nhận mới**.
-- Thay **tài khoản nhận thanh toán** trong hồ sơ nhà cung cấp.
-- Rút hoặc chuyển tài sản có giá trị cao.
-- Tăng hạn mức giao dịch.
-- Cập nhật thông tin thanh toán định kỳ hoặc ủy quyền bên thứ ba.
-- Thay chủ tài khoản hoặc người thụ hưởng.
+- Transfers to a **new recipient**.
+- Changing the **payout bank account** in a vendor profile.
+- High-value withdrawals or transfers.
+- Increasing transaction limits.
+- Updating recurring billing or third-party authorizations.
+- Changing account owners or beneficiaries.
 
-### Mức tiền không phải chỉ báo duy nhất
+### Amount Is Not the Only Indicator
 
-Một khoản nhỏ nhưng **lặp lại nhiều lần** cũng có thể gây thiệt hại. Thêm người nhận mới có thể rủi ro hơn một khoản lớn tới người nhận đã được xác minh, tùy bối cảnh. Một chính sách nên kết hợp:
+A small amount **repeated many times** can also cause severe loss. Adding a new recipient can be riskier than a large payment to an established verified recipient, depending on context. Policy should combine:
 
-- Tính mới và độ tin cậy của người nhận.
-- Giá trị và tần suất giao dịch.
-- Hạn mức theo kỳ và theo tài khoản.
-- Thay đổi bất thường ở thiết bị, phiên hoặc kênh khôi phục.
-- Tác động không thể đảo ngược.
-- Yêu cầu bảo mật/pháp lý của lĩnh vực áp dụng.
+- Recipient novelty and trust.
+- Transaction value and frequency.
+- Periodic and per-account limits.
+- Anomalous changes in device, session, or recovery channels.
+- Irreversible impact.
+- Security/regulatory requirements of the domain.
 
-### Ví dụ luồng xác nhận
+### Confirmation Flow Example
 
-> Bạn đang chuyển **2.500.000 VND** từ tài khoản **A-001** đến **B-002**. Xác nhận nếu chính bạn vừa tạo lệnh này và các chi tiết đều đúng.
+> You are transferring **2,500,000 VND** from account **A-001** to **B-002**. Confirm only if you initiated this order and all details are accurate.
 
-Đây chỉ là **minh họa cách trình bày nội dung**. Để được coi là transaction binding, hệ thống phải **ràng buộc phê duyệt với đúng dữ liệu trên server**, không chỉ hiển thị một đoạn chữ rồi dùng bất kỳ OTP nào để cho phép giao dịch khác.
+This only **illustrates content presentation**. To count as transaction binding, the system must **bind approval to the exact server-side data**, not merely display text and then let any OTP authorize a different transaction.
 
-Nếu giao diện yêu cầu xác minh “để đăng nhập” trong khi server sẽ **đổi tài khoản nhận tiền**, đó là lỗi nghiêm trọng về **ngữ cảnh phê duyệt**.
+If the UI prompts verification "to sign in" while the server actually **changes the payout account**, that is a severe **approval-context** flaw.
 
-## 14. Cấp đặc quyền, tạo credential kỹ thuật và truy cập dữ liệu lớn
+## 14. Granting Privileges, Creating Technical Credentials, and Bulk Data Access
 
-Trong tổ chức, thao tác nhạy cảm không chỉ là tiền. Ví dụ:
+In enterprises, sensitive actions extend beyond money. Examples:
 
-- Cấp hoặc kích hoạt vai trò quản trị.
-- Tạo API token có quyền ghi/xóa rộng.
-- Thêm quản trị viên vào nhóm phân quyền.
-- Tắt nhật ký giám sát hoặc đổi chính sách bảo mật.
-- Xuất hàng loạt dữ liệu khách hàng.
-- Thay khóa mật mã của hệ thống.
-- Đổi quy tắc cho phép đăng nhập hoặc vô hiệu hóa chính sách MFA.
+- Granting or activating administrative roles.
+- Creating API tokens with broad write/delete permissions.
+- Adding administrators to permission groups.
+- Disabling monitoring logs or altering security policies.
+- Bulk-exporting customer data.
+- Rotating system cryptographic keys.
+- Altering login rules or disabling MFA policies.
 
-Các trường hợp này có thể cần **nhiều lớp độc lập**:
+These cases may require **multiple independent layers**:
 
-1. **Authorization:** người dùng có quyền đề nghị thao tác.
-2. **Step-up bằng phương thức mạnh:** ví dụ FIDO/WebAuthn khi phù hợp.
-3. **Phê duyệt độc lập hoặc phân tách nhiệm vụ (separation of duties)** cho thao tác tác động lớn.
-4. **Just-in-time access** hoặc giới hạn thời gian đặc quyền.
-5. **Phạm vi quyền tối thiểu**, kiểm toán và khả năng thu hồi.
-6. **Đánh giá rủi ro hiện thời** của phiên/thiết bị, có thể từ chối ngay cả khi MFA đạt.
+1. **Authorization:** the user has permission to initiate the action.
+2. **Step-up via strong method:** e.g., FIDO/WebAuthn where appropriate.
+3. **Independent approval or separation of duties** for high-impact operations.
+4. **Just-in-time access** or time-bounded privileges.
+5. **Least-privilege scope**, auditing, and revocation capability.
+6. **Current risk evaluation** of session/device, able to deny even if MFA passed.
 
-Một quản trị viên đã step-up **không nên có toàn quyền không giới hạn** nếu chính sách chỉ cho phép họ duyệt một thay đổi cụ thể.
+An administrator who completed step-up **should not receive unrestricted blanket rights** if policy only authorizes approving one specific change.
 
-## 15. Giới hạn độ mới, phạm vi và quyền của phiên sau step-up
+## 15. Freshness, Scope, and Session Rights After Step-Up
 
-Bước step-up có thể cấp một **trạng thái xác thực tăng cường tạm thời** hoặc dùng trực tiếp để hoàn tất một pending action. Dù chọn mô hình nào, server cần quản lý ít nhất:
+Step-up can grant a **temporary elevated authentication state** or directly complete a single pending action. Regardless of model, the server must manage at least:
 
-- **Identity:** principal/tài khoản được xác minh.
-- **Session:** phiên cụ thể, không áp dụng cho mọi phiên khác.
-- **Method/assurance:** phương thức nào đã được dùng, đạt chính sách gì.
-- **Authentication time:** thời điểm xác thực diễn ra.
-- **Purpose/scope:** hành động hoặc nhóm hành động nào được phép.
-- **Expiry:** thời hạn chấp nhận.
-- **Revocation:** vô hiệu khi phiên đăng xuất, đổi thông tin bảo mật, nghi bị chiếm hoặc chính sách thay đổi.
+- **Identity:** verified principal/account.
+- **Session:** specific session, never leaking across other sessions.
+- **Method / assurance:** which method was used and which policy it satisfies.
+- **Authentication time:** when authentication took place.
+- **Purpose / scope:** which specific action or action group is allowed.
+- **Expiry:** validity window.
+- **Revocation:** invalidated on logout, security info changes, suspected compromise, or policy change.
 
-### Độ mới không có nghĩa bắt buộc hỏi lại liên tục
+### Freshness Does Not Mean Constant Re-Prompting
 
-Nếu người dùng vừa xác thực bằng phương thức mạnh cho một hành động ít rủi ro hơn, hệ thống có thể tận dụng **bằng chứng còn đủ mới** theo chính sách. Nhưng không nên tự mở rộng một xác minh cho **một lần đổi email** thành quyền **thực hiện chuyển tiền và tắt MFA**.
+If a user just authenticated strongly for a lower-risk action, the system may reuse **still-fresh evidence** per policy. However, do not automatically extend verification for **an email edit** into permission to **transfer funds and disable MFA**.
 
-Cần cân nhắc UX và khả năng tiếp cận, tránh đặt những yêu cầu trùng lặp không tăng giá trị. **Phạm vi chặt và thời gian hợp lý** tốt hơn một quy tắc “hỏi mã sau mọi cú nhấp”.
+Consider UX and accessibility, avoiding redundant prompts that add no security value. **Tight scope and reasonable windows** beat a rule that "asks for a code after every click."
 
-### Thiết bị quen và IP tin cậy
+### Familiar Devices and Trusted IPs
 
-Cookie “remember this device”, IP văn phòng hay device posture có thể giúp đánh giá rủi ro, nhưng **không tự là yếu tố xác thực**. Không dùng chúng như cơ sở duy nhất để miễn step-up bắt buộc cho tài khoản có hậu quả cao.
+"Remember this device" cookies, office IPs, or device posture help assess risk, yet **are not authentication factors**. Never use them as the sole basis to waive mandatory step-up for high-consequence accounts.
 
-## 16. Social engineering: phê duyệt sai hành động dù authenticator hợp lệ
+## 16. Social Engineering: Approving the Wrong Action Despite a Valid Authenticator
 
-Một bước step-up có thể được hoàn tất bởi chính chủ tài khoản nhưng vẫn gây hại nếu họ bị lừa **phê duyệt nhầm mục đích**.
+A step-up step can be completed by the genuine account owner yet still cause harm if they are tricked into **approving the wrong purpose**.
 
-Ví dụ:
+Examples:
 
-- Tin nhắn giả danh hỗ trợ yêu cầu “xác minh để sửa lỗi”, trong khi hành động thực là thêm authenticator mới.
-- Push notification chỉ hiện nút **Approve/Deny**, không nói rõ thao tác.
-- Kẻ tấn công thúc ép người dùng nhập OTP đang nhận để “hủy giao dịch”.
-- Người dùng đang ở một trang giả, bị dẫn dắt xác thực một yêu cầu từ dịch vụ thật.
+- Fake support messages asking to "verify to fix a bug" while the actual action adds a new authenticator.
+- Push notifications showing only **Approve/Deny** without stating the operation.
+- Attackers pressuring users to read an incoming OTP to "cancel a transaction."
+- Users on a fake site guided into authenticating a request originating from the real service.
 
-### Những biện pháp làm giảm nguy cơ
+### Mitigations
 
-- Hiển thị **đúng loại hành động, tên tài khoản, người nhận/phạm vi và hệ quả**.
-- Dùng **phương thức chống phishing** ở những bước xác thực rủi ro cao.
-- Hạn chế push bombing, có **number matching** hoặc xác minh ngữ cảnh khi phù hợp.
-- Không chấp nhận một phê duyệt mơ hồ làm bằng chứng cho nhiều hành động.
-- Cho người dùng nút **Từ chối/Không phải tôi** và kênh hỗ trợ độc lập.
-- Không đào tạo nhân viên hỗ trợ yêu cầu người dùng đọc OTP hoặc phê duyệt thay cho họ.
-- Khi cần, dùng **đường hiển thị đáng tin** hoặc cơ chế phê duyệt độc lập để chứng minh nội dung được người dùng xem.
+- Display the **exact action type, account name, recipient/scope, and impact**.
+- Use **phishing-resistant methods** for high-risk verification steps.
+- Rate-limit push bombing, using **number matching** or contextual verification when appropriate.
+- Reject ambiguous approvals as proof for multiple actions.
+- Give users a **Deny / Not Me** button and an independent support channel.
+- Never train support staff to ask users to read OTPs or approve on their behalf.
+- Where needed, use a **trusted display** or independent approval mechanism to prove what the user viewed.
 
-**Number matching** giúp giảm bấm nhầm push, nhưng không tự trở thành **phishing-resistant authentication** theo giao thức. Kẻ tấn công có thể lừa người dùng đối chiếu số của chính luồng gian lận. Phương thức mạnh và xác nhận ý định phải được đánh giá riêng.
+**Number matching** reduces accidental push taps, yet does not turn into protocol-level **phishing-resistant authentication**. Attackers can trick users into matching the number from the fraudulent flow. Strong methods and intent confirmation must be evaluated separately.
 
-## 17. Khi người dùng mất authenticator: recovery không phải đường vòng dễ
+## 17. When Users Lose Authenticators: Recovery Must Not Be an Easy Bypass
 
-Step-up sẽ gây khó nếu người dùng mất điện thoại hoặc khóa bảo mật. Một hệ thống an toàn cần có **đường khôi phục được thiết kế trước**, nhưng không thể chỉ bỏ bước xác minh vì người dùng gặp khó.
+Step-up becomes painful if a user loses their phone or security key. Secure systems need **pre-designed recovery paths**, without simply dropping verification because the user ran into trouble.
 
-Các lựa chọn có thể được tổ chức theo mức bảo đảm:
+Options organized by assurance level:
 
-- **Authenticator dự phòng đã đăng ký**.
-- **Recovery codes một lần** được bảo vệ và giới hạn phạm vi.
-- **Quy trình phục hồi có xác minh danh tính phù hợp**, ghi nhận/phê duyệt khi tác động cao.
-- **Thời gian chờ và thông báo tới kênh cũ** cho các thay đổi nhạy cảm, khi chính sách yêu cầu.
-- **Hỗ trợ thủ công có kiểm toán**, không dựa đơn thuần vào thông tin cá nhân có thể tìm trên mạng.
+- **Pre-registered backup authenticator**.
+- Protected, scope-limited **single-use recovery codes**.
+- **Recovery workflow with appropriate identity verification**, logged/approved for high impact.
+- **Waiting periods and notifications to old channels** for sensitive changes, when policy requires.
+- **Audited manual support**, not relying solely on publicly findable personal info.
 
-### Những sai lầm cần tránh
+### Mistakes to Avoid
 
-- Một tài khoản quản trị phải dùng khóa FIDO để đăng nhập nhưng có thể **tắt FIDO qua SMS** không hạn chế.
-- “Quên mật khẩu/MFA” chỉ yêu cầu **tên trường học hoặc ngày sinh**.
-- Gửi mã khôi phục vào **chính email đang bị chiếm**.
-- Cho phép thay email khôi phục bằng cách chỉ chứng minh kiểm soát **email mới**.
-- Thêm authenticator mới khi chỉ có cookie phiên cũ, không có xác minh thích hợp.
+- An admin account requires a FIDO key to log in yet can **disable FIDO via SMS** without limits.
+- "Forgot password/MFA" asks only for **school name or date of birth**.
+- Sending recovery codes to the **very email currently compromised**.
+- Allowing recovery email changes by proving control of only the **new email**.
+- Adding a new authenticator using only an old session cookie without proper verification.
 
-**Recovery không tự là một yếu tố MFA mới.** Đó là quy trình khôi phục quyền điều khiển tài khoản; phải được bảo vệ tương xứng hậu quả. Nếu không, kẻ tấn công sẽ chọn **đường yếu hơn**, bỏ qua step-up chính.
+**Recovery is not a new MFA factor.** It is a process to restore account control and must be protected commensurately with consequences. Otherwise, attackers will take the **weaker path**, bypassing the primary step-up.
 
-## 18. Giám sát, audit và thông báo sau thao tác nhạy cảm
+## 18. Monitoring, Auditing, and Notifications After Sensitive Actions
 
-Một chính sách step-up cần biết **điều gì được yêu cầu, điều gì đã được phê duyệt và thực tế điều gì đã xảy ra**.
+A step-up policy must know **what was requested, what was approved, and what actually executed**.
 
-| Trường sự kiện | Mục đích |
+| Event Field | Purpose |
 | --- | --- |
-| **event_id và action_id** | Ghép đúng bước xác minh với thay đổi |
-| **Tài khoản/định danh** | Xác định ai đang yêu cầu |
-| **Loại hành động** | Đổi email, thêm MFA, chuyển tiền, cấp quyền... |
-| **Phạm vi hoặc nội dung đã chuẩn hóa** | Đối chiếu hành động đã được xác nhận |
-| **Session/challenge correlation** | Phát hiện dùng sai phiên hoặc tái sử dụng |
-| **Mức bảo đảm/phương thức** | Kiểm chính sách được đáp ứng |
-| **Thời điểm và thời hạn** | Xác nhận bằng chứng đủ mới |
-| **Kết quả** | Bị từ chối, hết hạn, hoàn tất, hủy |
-| **Risk indicators** | Phục vụ điều tra trong giới hạn quyền riêng tư |
-| **Thông báo và hậu kiểm** | Biết người dùng đã được cảnh báo và kết quả cuối |
+| **event_id and action_id** | Correlate exact verification step with the change |
+| **Account / identity** | Identify who initiated the request |
+| **Action type** | Change email, add MFA, wire money, grant role... |
+| **Normalized scope or payload** | Reconcile against confirmed action |
+| **Session / challenge correlation** | Detect cross-session misuse or replay |
+| **Assurance level / method** | Verify policy compliance |
+| **Timestamps and expiration** | Confirm proof freshness |
+| **Outcome** | Denied, expired, completed, cancelled |
+| **Risk indicators** | Support investigation within privacy boundaries |
+| **Notifications and post-checks** | Confirm user was alerted and final state |
 
-**Không ghi mật khẩu, PIN, OTP, seed TOTP, recovery code, private key hoặc mẫu sinh trắc học vào log.** Số tài khoản, thông tin người nhận và địa chỉ email cũng cần **giảm thiểu, che/ẩn hoặc kiểm soát truy cập** tùy mục đích và quy định.
+**Never log passwords, PINs, OTPs, TOTP seeds, recovery codes, private keys, or biometric templates.** Account numbers, recipient details, and email addresses also need **minimization, masking, or access control** per purpose and regulation.
 
-### Các mẫu bất thường đáng cảnh báo
+### Anomaly Patterns Worth Alerting
 
-- Nhiều lần thất bại ở bước step-up cho một hành động.
-- Chấp nhận sau chuỗi push bị từ chối hoặc hết hạn.
-- Đổi MFA/recovery ngay sau đăng nhập từ thiết bị lạ.
-- Thêm authenticator rồi lập tức đổi mật khẩu hoặc tạo token.
-- Một pending action được cố thực hiện nhiều lần.
-- Step-up của tài khoản A nhưng hành động lại nhắm tài khoản B.
-- Giao dịch được sửa người nhận hoặc số tiền sau xác minh.
-- Một quyền cao được cấp mà không có bằng chứng approval tương ứng.
+- Multiple step-up failures on one action.
+- Approval following a burst of denied or expired pushes.
+- MFA/recovery changes immediately after login from an unfamiliar device.
+- Adding an authenticator followed immediately by password change or token creation.
+- Attempts to execute a single pending action multiple times.
+- Step-up completed on account A while targeting account B.
+- Transaction recipient or amount modified after verification.
+- High privilege granted without corresponding approval evidence.
 
-**Một cảnh báo không tự chứng minh gian lận**; cần đối chiếu log, quyền, phiên, nguồn và hoàn cảnh hợp lệ, đồng thời tránh để hệ thống cảnh báo trở thành công cụ khóa người dùng tùy tiện.
+**An alert does not automatically prove fraud**; correlate logs, permissions, sessions, sources, and legitimate contexts, while avoiding turning alerting into arbitrary user lockouts.
 
-## 19. Mẫu chính sách quyết định (minh họa)
+## 19. Illustrative Decision Policy Template
 
-Một tổ chức có thể mô tả quy tắc bằng bảng hoặc dữ liệu cấu hình. Mẫu sau là **khung chính sách khái niệm**, không phải cú pháp của một công cụ triển khai cụ thể:
+An organization can represent rules in tables or structured configuration. The sample below is a **conceptual policy framework**, not syntax for any specific deployment tool:
 
 ~~~yaml
 policy:
@@ -549,120 +549,120 @@ policy:
       approval_scope: this_role_change_only
 ~~~
 
-**Không dùng nguyên mẫu này trong sản phẩm**: tên giá trị là mô tả, không phải chuẩn thực thi. Trong thực tế phải quy định rõ **cách kiểm mức bảo đảm, thời hạn cụ thể, phân quyền, xử lý lỗi, retry, backup/recovery và thứ tự kiểm tra**, sau đó triển khai/kiểm thử theo nền tảng đang dùng.
+**Do not use this sample verbatim in production**: value names are descriptive, not an execution standard. In practice, define **assurance checks, exact timeouts, authorization, error handling, retries, backup/recovery, and evaluation order**, then implement and test on your platform.
 
-### Nguyên tắc áp dụng nhất quán
+### Principles for Consistent Application
 
-- Policy nên do **server quản lý**, không phụ thuộc vào nhãn do client chọn.
-- Những hành động cùng mức hậu quả nên có **mức bảo vệ tương đương** trên mọi ứng dụng/kênh.
-- Các phương thức fallback phải đáp ứng **mục tiêu bảo đảm**, không chỉ có tên “MFA”.
-- Tài nguyên có hậu quả lớn có thể cần **deny hoặc phê duyệt bổ sung**, không chỉ một step-up.
-- Tỷ lệ thành công UX và false positive cần được theo dõi để điều chỉnh chính sách không làm suy yếu bảo vệ.
+- Policy should be **server-managed**, independent of client-chosen labels.
+- Actions with equivalent consequences should have **equivalent protection** across all apps/channels.
+- Fallback methods must meet **assurance objectives**, not merely carry an "MFA" label.
+- High-consequence resources may require **denial or additional approval**, not just one step-up.
+- UX completion rates and false positives should be monitored to refine policy without weakening protection.
 
-## 20. Ma trận kiểm thử xác thực tăng cường
+## 20. Step-Up Authentication Test Matrix
 
-| Trường hợp | Kết quả cần kiểm tra |
+| Test Case | Outcome to Verify |
 | --- | --- |
-| Phiên hợp lệ, chỉ xem nội dung thông thường | Không hỏi step-up ngoài chính sách |
-| Thay email khôi phục mà chưa step-up | Không thực thi thay đổi |
-| Xác thực lại chỉ bằng mật khẩu cho hành động bắt buộc phishing-resistant MFA | Không đạt yêu cầu |
-| Step-up bằng authenticator thuộc tài khoản khác | Từ chối |
-| Bằng chứng đúng nhưng challenge đã hết hạn | Từ chối |
-| Dùng lại một step-up đã tiêu thụ cho giao dịch khác | Từ chối |
-| Step-up của session A áp sang session B | Từ chối khi yêu cầu session binding |
-| Đổi người nhận/số tiền sau khi người dùng xác nhận | Yêu cầu xác nhận lại; không dùng kết quả cũ |
-| Tài khoản mất quyền trước khi commit | Kiểm lại authorization và từ chối |
-| Hai yêu cầu đồng thời cùng approval | Không thực thi hai lần do race condition |
-| Thêm authenticator mới bằng session cũ, chưa xác minh đủ mạnh | Không cho đăng ký |
-| Xác minh kênh email/số mới nhưng không có bằng chứng quyền đổi | Không hoàn tất thay đổi nhạy cảm |
-| IP quen, tài khoản quản trị chưa đủ MFA | Không bỏ chính sách tối thiểu |
-| FIDO/WebAuthn hợp lệ nhưng thiết bị báo xâm nhập | Áp dụng chính sách thiết bị/rủi ro, có thể từ chối |
-| Người dùng từ chối hoặc báo “Không phải tôi” | Không thực thi, hỗ trợ điều tra |
-| Recovery bằng thông tin cá nhân công khai | Không được coi là bằng chứng đủ mạnh |
-| Risk engine không khả dụng | Không tự bỏ bước bắt buộc |
-| Giao dịch đã commit rồi gửi lại cùng action ID | Không tạo giao dịch thứ hai |
-| Thao tác bị hủy trước khi xác minh | Challenge/pending action bị vô hiệu |
-| Bản ghi audit có OTP hoặc PIN | Kiểm thử bảo mật FAIL, cần loại bỏ secrets khỏi log |
+| Valid session, viewing normal content only | Does not prompt unnecessary step-up |
+| Changing recovery email without step-up | Change not executed |
+| Reauthenticating with password only for action requiring phishing-resistant MFA | Fails requirement |
+| Step-up with authenticator belonging to another account | Denied |
+| Valid proof, expired challenge | Denied |
+| Reusing an already consumed step-up for another transaction | Denied |
+| Applying session A's step-up to session B | Denied when session binding is required |
+| Recipient/amount altered after user confirmation | Requires fresh confirmation; old result unused |
+| Account loses permissions prior to commit | Re-check authorization and deny |
+| Two concurrent requests with the same approval | Does not execute twice due to race condition |
+| Adding new authenticator with old, insufficiently verified session | Enrollment blocked |
+| Verifying new email/phone without proof of authority to change | Sensitive change not completed |
+| Familiar IP, admin account lacking sufficient MFA | Does not waive minimum policy |
+| Valid FIDO/WebAuthn, yet device flagged compromised | Apply device/risk policy, possibly deny |
+| User denies or reports "Not me" | Not executed, assist investigation |
+| Recovery using public personal information | Not accepted as sufficiently strong proof |
+| Risk engine unavailable | Does not auto-skip mandatory steps |
+| Committed transaction resent with same action ID | Does not create a second transaction |
+| Operation cancelled before verification | Challenge/pending action invalidated |
+| Audit log contains OTP or PIN | Security test FAILS; purge secrets from logs |
 
-### Kiểm thử hai chiều
+### Two-Way Testing
 
-Không chỉ test giao diện có hiển thị step-up. Cần test **server-side** bằng những yêu cầu không đi qua màn hình bình thường, để đảm bảo API không cho phép client tự bỏ qua kiểm soát.
+Do not only test whether the UI renders a step-up prompt. Test **server-side** with requests bypassing normal screens to confirm APIs do not let clients skip controls.
 
-Đồng thời cần kiểm cả **khả năng tiếp cận và phục hồi**: người dùng không có smartphone, mất authenticator, mạng không ổn định hoặc dùng công nghệ hỗ trợ phải có phương án hợp lệ mà không bị buộc vào đường bảo mật yếu.
+Also test **accessibility and recoverability**: users without smartphones, with lost authenticators, unstable networks, or assistive technologies must have valid paths without being pushed into weak security routes.
 
-## 21. Bài tập tự đánh giá
+## 21. Self-Assessment Exercises
 
-**Bài 1 — Phân biệt mục tiêu.** Một website yêu cầu nhập lại mật khẩu trước khi chuyển tiền. Đó là reauthentication hay đã chắc chắn là step-up đáp ứng mọi chính sách? Vì sao?
+**Exercise 1 — Distinguishing Goals.** A website asks to re-enter the password before a transfer. Is that reauthentication or guaranteed to be step-up meeting all policies? Why?
 
-**Bài 2 — Xếp loại hành động.** Hãy phân loại xem trang hồ sơ, đổi email khôi phục, thêm passkey, tăng hạn mức, xuất dữ liệu lớn và cấp vai trò quản trị nên yêu cầu những lớp bảo vệ nào.
+**Exercise 2 — Classifying Actions.** Classify what protection layers should be required for profile page viewing, changing recovery email, adding a passkey, raising limits, bulk data export, and granting admin roles.
 
-**Bài 3 — Kiểm soát phiên bị chiếm.** Kẻ tấn công đã có cookie phiên nhưng không có khóa FIDO của chủ tài khoản. Những hành động nào nên bị chặn trước khi có step-up?
+**Exercise 3 — Controlling Hijacked Sessions.** An attacker holds a session cookie yet lacks the owner's FIDO key. Which actions should be blocked prior to step-up?
 
-**Bài 4 — Đổi email.** Vì sao mã OTP gửi tới địa chỉ email **mới** chưa đủ chứng minh chủ tài khoản đã đồng ý thay địa chỉ khôi phục?
+**Exercise 4 — Email Change.** Why is an OTP sent to the **new** email address insufficient proof that the account owner consented to change the recovery address?
 
-**Bài 5 — Ràng buộc giao dịch.** Người dùng xác nhận chuyển **2.500.000 VND** đến **B-002**, sau đó yêu cầu bị đổi thành **C-999**. Server cần làm gì, và nguyên nhân là gì?
+**Exercise 5 — Transaction Binding.** A user confirms transferring **2,500,000 VND** to **B-002**, then the request is altered to **C-999**. What must the server do, and why?
 
-**Bài 6 — WebAuthn.** Một assertion WebAuthn gắn với RP ID và origin đúng có tự chứng minh người dùng đã xem đúng số tiền hoặc quyền đang được cấp không? Cần gì thêm?
+**Exercise 6 — WebAuthn.** Does a WebAuthn assertion with valid RP ID and origin inherently prove the user saw the exact amount or permissions being granted? What else is needed?
 
-**Bài 7 — Fallback.** Tài khoản quản trị có khóa FIDO nhưng có nút “Dùng SMS để tắt MFA”. Đây là rủi ro gì và chính sách tốt hơn là gì?
+**Exercise 7 — Fallback.** An admin account has a FIDO key yet offers a "Use SMS to turn off MFA" button. What risk is this and what is a better policy?
 
-**Bài 8 — Policy và IP.** Một quản trị viên đăng nhập từ IP văn phòng, thiết bị quen thuộc nhưng chỉ dùng mật khẩu. Có nên bỏ step-up khi cấp quyền cao không?
+**Exercise 8 — Policy and IP.** An admin signs in from an office IP and familiar device using only a password. Should step-up be waived when granting high privileges?
 
-**Bài 9 — Phê duyệt lặp.** Hai request cùng dùng một bằng chứng step-up cho pending action đã được chấp thuận. Thiết kế trạng thái và tính nguyên tử cần bảo đảm điều gì?
+**Exercise 9 — Duplicate Approval.** Two requests simultaneously use one step-up proof for an approved pending action. What must state design and atomicity guarantee?
 
-**Bài 10 — Điều tra.** Sau khi có thông báo đổi recovery email, người dùng khẳng định không thực hiện. Dữ liệu nào cần xem và bước khẩn cấp nào có thể cần thiết?
+**Exercise 10 — Investigation.** After a recovery email change notification, the user confirms they did not do it. What data should be reviewed and what urgent steps may be needed?
 
-### Gợi ý đáp án
+### Answer Hints
 
-- **Reauthentication** làm mới bằng chứng; **step-up** đòi mức bảo đảm phù hợp với hành động; **transaction authorization** xác minh nội dung cụ thể.
-- **Thay email/MFA/recovery và cấp quyền cao** phải được xem như hành động có hậu quả lâu dài.
-- **IP, thiết bị quen** không làm phát sinh yếu tố xác thực.
-- **WebAuthn đăng nhập** bảo vệ bằng chứng xác thực gắn với dịch vụ, **không tự ký từng dữ liệu giao dịch**.
-- **Pending action** phải có trạng thái, thời hạn, scope, nội dung bất biến hoặc version được kiểm và thực thi một lần.
-- **Recovery và fallback** không được trở thành con đường dễ hơn để tắt MFA cho quyền cao.
+- **Reauthentication** refreshes proof; **step-up** demands assurance matching the action; **transaction authorization** verifies specific contents.
+- **Changing email/MFA/recovery and granting high privileges** must be treated as actions with long-term consequences.
+- **IPs and familiar devices** do not generate authentication factors.
+- **Login WebAuthn** protects authentication proof bound to the service, **not automatically signing individual transaction payloads**.
+- **Pending actions** must have state, expiration, scope, immutable or version-checked payload, and single-execution enforcement.
+- **Recovery and fallbacks** must never become an easier path to disable MFA for high privileges.
 
-## 22. Checklist trước khi đưa chính sách vào vận hành
+## 22. Pre-Production Policy Checklist
 
-- [ ] Đã xác định danh mục hành động theo **hậu quả và khả năng hoàn tác**.
-- [ ] Có chính sách **mức xác thực tối thiểu** và độ mới cho từng nhóm hành động.
-- [ ] Phân biệt rõ **MFA, reauthentication, step-up, authorization và transaction confirmation**.
-- [ ] Ưu tiên phishing-resistant MFA cho nhóm hậu quả cao khi phù hợp.
-- [ ] Server quyết định và kiểm tra chính sách, không tin client tự khai đã step-up.
-- [ ] Bằng chứng step-up gắn với **tài khoản, phiên, mục đích, thời hạn và yêu cầu**.
-- [ ] Pending action có snapshot/version và không thể bị thay nội dung sau phê duyệt.
-- [ ] Có cơ chế chống replay, double submit, race condition và thực thi hai lần.
-- [ ] Authorization và hạn mức được **kiểm lại ngay trước commit**.
-- [ ] Thay email, số khôi phục, mật khẩu và authenticator có bước xác minh thích hợp.
-- [ ] Bảo vệ enrollment/recovery/fallback tương xứng mức bảo đảm mong muốn.
-- [ ] Phê duyệt giao dịch thể hiện **đúng người nhận, số tiền, loại hành động** và nội dung quan trọng.
-- [ ] WebAuthn không bị diễn giải sai là chữ ký giao dịch tổng quát nếu chưa có binding riêng.
-- [ ] Có phương án từ chối, báo cáo yêu cầu lạ và xử lý trường hợp mất authenticator.
-- [ ] IP/GPS/device posture chỉ là tín hiệu rủi ro, không bị đếm là yếu tố MFA.
-- [ ] Có audit và thông báo thay đổi nhạy cảm, không để lộ OTP/PIN/token trong log.
-- [ ] Test cả API, tình huống giao dịch thay đổi, hành động đồng thời và lỗi dịch vụ.
-- [ ] Theo dõi tỷ lệ chặn nhầm và ảnh hưởng tới người dùng có nhu cầu tiếp cận khác nhau.
-- [ ] Có cách thu hồi phiên, authenticator và quyền đã cấp khi phát hiện gian lận.
+- [ ] Action catalog defined by **consequence and reversibility**.
+- [ ] Policies define **minimum authentication level** and freshness per action category.
+- [ ] Clearly separated **MFA, reauthentication, step-up, authorization, and transaction confirmation**.
+- [ ] Phishing-resistant MFA prioritized for high-consequence groups where appropriate.
+- [ ] Server decides and verifies policy; never trusts client-asserted step-up flags.
+- [ ] Step-up proof is bound to **account, session, purpose, expiration, and request**.
+- [ ] Pending actions use snapshots/versions and cannot have payloads altered post-approval.
+- [ ] Defenses exist against replay, double submit, race conditions, and duplicate execution.
+- [ ] Authorization and limits **re-checked immediately before commit**.
+- [ ] Changing email, recovery phone, password, and authenticators has appropriate verification.
+- [ ] Enrollment/recovery/fallback protected commensurately with target assurance level.
+- [ ] Transaction approvals display **exact recipient, amount, action type**, and critical details.
+- [ ] WebAuthn is not misinterpreted as a general transaction signature without dedicated binding.
+- [ ] Mechanisms exist to deny, report suspicious prompts, and handle lost authenticators.
+- [ ] IP/GPS/device posture treated solely as risk signals, never counted as MFA factors.
+- [ ] Sensitive changes audited and notified without leaking OTPs/PINs/tokens in logs.
+- [ ] Tested APIs, mid-flight payload modifications, concurrent actions, and service failures.
+- [ ] Monitoring false-block rates and impact across users with diverse accessibility needs.
+- [ ] Capability to revoke sessions, authenticators, and granted rights when fraud is detected.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Xác thực tăng cường đặt bằng chứng danh tính phù hợp ở đúng điểm rủi ro tăng lên.** Đổi thông tin khôi phục, thay authenticator, cấp quyền cao và giao dịch nhạy cảm không nên được phép chỉ vì người dùng đang giữ một cookie phiên hợp lệ.
+**Step-up authentication places appropriate identity proof right where risk rises.** Changing recovery info, altering authenticators, elevating privileges, and sensitive transactions must not be allowed simply because the user holds a valid session cookie.
 
-Một chính sách tốt cần kết hợp:
+A strong policy combines:
 
-- **Đánh giá hành động** theo hậu quả và yêu cầu mức bảo đảm.
-- **Phương thức xác thực mạnh và đủ mới**, không mặc định OTP nào cũng đạt chống phishing.
-- **Ràng buộc xác minh với đúng tài khoản, phiên, hành động và nội dung**.
-- **Kiểm lại phân quyền/điều kiện trước thực thi**, chống sửa giao dịch giữa chừng và chống dùng lại kết quả.
-- **Bảo vệ enrollment, recovery, session, audit và trải nghiệm người dùng**.
+- **Action evaluation** by consequences and assurance requirements.
+- **Strong, sufficiently fresh authentication methods**, never assuming every OTP is phishing-resistant.
+- **Binding verification to the exact account, session, action, and payload**.
+- **Re-checking authorization/conditions before execution**, preventing mid-flight tampering and proof reuse.
+- **Protecting enrollment, recovery, sessions, auditing, and user experience**.
 
-**Thông điệp cốt lõi:** *Đã đăng nhập không đồng nghĩa được phép thay mọi thứ; đã xác thực lại không đồng nghĩa đã phê duyệt đúng giao dịch. Step-up chỉ thực sự có giá trị khi chứng minh đúng người, đúng thời điểm, đúng mức bảo đảm và đúng hành động.*
+**Core message:** *Being logged in does not mean being permitted to change everything; having reauthenticated does not mean approving the exact transaction. Step-up delivers real value only when proving the right person, at the right time, at the right assurance level, for the right action.*
 
-### Tài liệu định hướng
+### Guiding References
 
-- **NIST Digital Identity Guidelines (SP 800-63B):** mức bảo đảm authenticator, thời gian tái xác thực, phishing resistance và session management.
-- **OWASP Authentication Cheat Sheet:** reauthentication cho sự kiện rủi ro, bảo vệ phiên và các thay đổi nhạy cảm.
-- **OWASP Multifactor Authentication Cheat Sheet:** lựa chọn phương thức MFA, thay đổi yếu tố và khôi phục.
-- **W3C WebAuthn / FIDO Alliance:** ràng buộc xác thực với đúng dịch vụ, user presence và user verification.
-- **Chính sách bảo mật và quy định ngành áp dụng:** kiểm soát giao dịch, phân tách nhiệm vụ, audit và bảo vệ dữ liệu người dùng.
+- **NIST Digital Identity Guidelines (SP 800-63B):** authenticator assurance levels, reauthentication periods, phishing resistance, and session management.
+- **OWASP Authentication Cheat Sheet:** reauthentication on risk events, session protection, and sensitive changes.
+- **OWASP Multifactor Authentication Cheat Sheet:** MFA method selection, factor changes, and recovery.
+- **W3C WebAuthn / FIDO Alliance:** service-bound authentication, user presence, and user verification.
+- **Applicable security policies and industry regulations:** transaction controls, separation of duties, auditing, and user data protection.
 
-Khi đưa vào hệ thống thực tế, hãy đối chiếu **phiên bản hiện hành của tiêu chuẩn, công nghệ xác thực và yêu cầu pháp lý**, rồi thẩm định bằng kiểm thử có kiểm soát. Mẫu chính sách trong bài là tài liệu giảng dạy, **không phải cấu hình triển khai mặc định cho mọi dịch vụ**.
+When deploying into production systems, verify against **current versions of standards, authentication technologies, and legal obligations**, and validate with controlled testing. Policy samples in this lesson are teaching material, **not default deployment configurations for every service**.

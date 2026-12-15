@@ -1,48 +1,48 @@
-# Client trong OAuth và OpenID Connect
+# Client in OAuth and OpenID Connect
 
-## 1. Client là ứng dụng đang xin quyền
+## 1. Client Is the Application Requesting Authorization
 
-Trong OAuth, **client** là ứng dụng lấy access token để gọi một tài nguyên được bảo vệ. Ứng dụng có thể hành động theo sự ủy quyền của người dùng hoặc, trong luồng phù hợp, bằng danh tính của chính nó. Client không đồng nghĩa với người dùng, trình duyệt hay API đích. Đây là một **vai trò giao thức**. [RFC 6749, mục 1.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.1).
+In OAuth, the **client** is the application obtaining an access token to call a protected resource. The application can act on a user's delegation or, in an appropriate flow, under its own identity. Client is not synonymous with the user, browser, or target API. It is a **protocol role**. [RFC 6749, Section 1.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.1).
 
-Xét tình huống một nhân viên mở cổng đào tạo để xem khóa học:
+Consider a situation where an employee opens a training portal to view courses:
 
-| Thành phần trong tình huống | Vai trò |
+| Component in the scenario | Role |
 |---|---|
-| Nhân viên | Người sử dụng ứng dụng; resource owner trong ví dụ ủy quyền này |
-| Cổng đào tạo | Client xin token và gọi API khóa học |
-| Dịch vụ IAM doanh nghiệp | Authorization server; đồng thời là OpenID Provider nếu cung cấp OIDC |
-| API khóa học | Resource server bảo vệ dữ liệu |
-| Trình duyệt | Môi trường tương tác; có thể chỉ vận chuyển chuyển hướng, hoặc chạy chính client nếu ứng dụng là SPA |
+| Employee | User using the application; resource owner in this delegation example |
+| Training portal | Client requesting tokens and calling the course API |
+| Enterprise IAM service | Authorization server; also the OpenID Provider if providing OIDC |
+| Course API | Resource server protecting data |
+| Browser | Interaction environment; may merely transport redirects, or run the client itself if the app is an SPA |
 
-Một backend cũng có thể giữ nhiều vai trò. Khi nhận lời gọi có token, nó đóng vai resource server; khi xin token để gọi dịch vụ khác, nó đóng vai client. Cần xác định vai trò **ở từng tương tác**, thay vì gắn một nhãn duy nhất cho cả hệ thống.
+A backend can also hold multiple roles. When receiving calls with a token, it plays the resource server role; when requesting a token to call another service, it plays the client role. Roles must be identified **per interaction**, rather than attaching a single label to the entire system.
 
-## 2. Public client và confidential client
+## 2. Public Client and Confidential Client
 
-Cách phân loại dựa trên khả năng bảo vệ thông tin xác thực của client trong môi trường triển khai:
+Classification is based on the ability to protect client authentication credentials in the deployment environment:
 
-| Loại | Đặc điểm | Ví dụ thông thường |
+| Type | Characteristics | Typical example |
 |---|---|---|
-| **Public client** | Không giữ được credential dùng để xác thực client một cách bí mật, đáng tin cậy | SPA chạy trực tiếp trong trình duyệt |
-| **Confidential client** | Có thể bảo vệ credential hoặc dùng một cơ chế xác thực client an toàn khác | Backend chạy trong hạ tầng kiểm soát được |
+| **Public client** | Cannot keep credentials used for client authentication confidential and trustworthy | SPA running directly in the browser |
+| **Confidential client** | Can protect credentials or use another secure client authentication mechanism | Backend running in controlled infrastructure |
 
-`client_id` chỉ định danh ứng dụng trong authorization server, không phải bí mật và không tự chứng minh bên gửi là ứng dụng thật. Có thêm trường `client_secret` trong cấu hình cũng không tự biến ứng dụng thành confidential client. [RFC 6749, mục 2.1–2.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-2.1).
+`client_id` only identifies the application at the authorization server; it is not a secret and does not by itself prove the sender is the genuine application. Having a `client_secret` field in configuration also does not automatically turn an application into a confidential client. [RFC 6749, Sections 2.1–2.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-2.1).
 
-Ứng dụng native phát hành cho người dùng thường phải được xử lý như public client: secret chung nhúng trong gói cài đặt có thể bị trích xuất. Khi thực hiện đăng nhập, native app dùng trình duyệt ngoài hoặc cơ chế trình duyệt hệ thống phù hợp, thay vì tự thu mật khẩu trong giao diện nhúng do app kiểm soát. [RFC 8252, mục 4 và 8.5](https://www.rfc-editor.org/rfc/rfc8252.html#section-4).
+Native applications distributed to users must generally be treated as public clients: a shared secret embedded in an installation package can be extracted. When performing sign-in, native apps use an external browser or an appropriate system browser mechanism, rather than collecting passwords directly in an embedded UI controlled by the app. [RFC 8252, Sections 4 and 8.5](https://www.rfc-editor.org/rfc/rfc8252.html#section-4).
 
-### Ví dụ quyết định theo nơi xử lý token
+### Example Decision Based on Where Tokens Are Handled
 
-Nhóm phát triển có hai phương án cho cổng đào tạo:
+The development team has two options for the training portal:
 
-- **SPA trực tiếp:** JavaScript nhận kết quả OAuth và giữ token để gọi API. Ranh giới client nằm trong trình duyệt; không thể cất secret trong bundle rồi coi secret đó là bí mật.
-- **Backend for Frontend (BFF):** backend xử lý callback, giữ credential và token; trình duyệt dùng phiên với backend. Phần backend có thể được vận hành như confidential client nếu kiểm soát được credential.
+- **Direct SPA:** JavaScript receives the OAuth result and holds tokens to call APIs. The client boundary lies in the browser; a secret cannot be tucked into a bundle and treated as confidential.
+- **Backend for Frontend (BFF):** the backend handles the callback, keeps credentials and tokens; the browser uses a session with the backend. The backend portion can be operated as a confidential client if credentials can be controlled.
 
-Đây là hai lựa chọn kiến trúc minh họa. BFF vẫn cần bảo vệ cookie, phiên và các yêu cầu từ trình duyệt; chuyển token về server không giải quyết thay mọi vấn đề của ứng dụng web.
+These are two illustrative architectural choices. A BFF still needs to protect cookies, sessions, and requests from the browser; moving tokens to the server does not solve all web application security concerns on its own.
 
-## 3. Đăng ký client tạo ra một hợp đồng cấu hình
+## 3. Client Registration Creates a Configuration Contract
 
-Authorization server cần biết ứng dụng nào đang tham gia, nhận phản hồi ở đâu và được sử dụng cơ chế nào. Metadata thường gồm tên ứng dụng, `redirect_uris`, `grant_types`, `response_types`, phạm vi yêu cầu và `token_endpoint_auth_method`. Tùy hệ thống, quản trị viên tạo đăng ký trước hoặc dùng Dynamic Client Registration. [RFC 7591, mục 2](https://www.rfc-editor.org/rfc/rfc7591.html#section-2).
+The authorization server needs to know which application is participating, where responses go, and which mechanisms it is permitted to use. Metadata typically includes application name, `redirect_uris`, `grant_types`, `response_types`, requested scopes, and `token_endpoint_auth_method`. Depending on the system, administrators create registrations beforehand or use Dynamic Client Registration. [RFC 7591, Section 2](https://www.rfc-editor.org/rfc/rfc7591.html#section-2).
 
-Ví dụ metadata của một public client sau khi đăng ký; đây là dữ liệu minh họa, không phải file cấu hình dành cho một sản phẩm cụ thể:
+Example metadata of a public client after registration; this is illustrative data, not a configuration file for a specific product:
 
 ```json
 {
@@ -58,74 +58,74 @@ Ví dụ metadata của một public client sau khi đăng ký; đây là dữ l
 }
 ```
 
-`none` mô tả việc client không xác thực bằng credential tại token endpoint; nó không có nghĩa mọi yêu cầu token đều được chấp nhận. `scope` đăng ký cũng không phải bằng chứng đã được cấp quyền cho mọi người dùng.
+`none` describes that the client does not authenticate using a credential at the token endpoint; it does not mean every token request is accepted. Registered `scope` is also not proof that permissions have been granted for every user.
 
-Trong ví dụ này, nhóm vận hành nên lập các đăng ký riêng cho `training-spa-dev`, `training-spa-prod` và `training-admin-prod`. Mỗi đăng ký có chủ sở hữu và mục đích rõ ràng. Nhờ vậy, một thay đổi thử nghiệm ở môi trường phát triển không vô tình mở thêm callback cho cổng quản trị sản xuất.
+In this example, the operations team should create separate registrations for `training-spa-dev`, `training-spa-prod`, and `training-admin-prod`. Each registration has a clear owner and purpose. That way, an experimental change in the development environment does not accidentally open an extra callback for the production admin portal.
 
-Redirect URI cần được kiểm tra theo quy tắc khớp chính xác; ngoại lệ chuẩn cho cổng của loopback redirect ở native app không phải quyền dùng wildcard tùy ý. Callback của client cũng không được trở thành nơi chuyển hướng tiếp đến bất kỳ URL nào do đầu vào cung cấp. [RFC 9700, mục 2.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1).
+Redirect URIs must be checked using exact matching rules; standard exceptions for the port of a native app's loopback redirect are not license to use arbitrary wildcards. A client's callback must also not become an open redirect to any URL supplied by input. [RFC 9700, Section 2.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1).
 
-## 4. Client làm gì trong Authorization Code với PKCE?
+## 4. What Does the Client Do in Authorization Code with PKCE?
 
-PKCE gắn lần đổi authorization code với một giá trị `code_verifier` do client tạo cho giao dịch đó. Client gửi giá trị dẫn xuất `code_challenge` khi xin code, rồi gửi verifier khi đổi code. Với phương thức `S256`:
+PKCE binds the authorization code exchange to a `code_verifier` value generated by the client for that transaction. The client sends the derived `code_challenge` when requesting the code, then sends the verifier when exchanging the code. With the `S256` method:
 
 ```text
 code_challenge = BASE64URL_NO_PADDING(SHA256(ASCII(code_verifier)))
 ```
 
-Verifier phải được sinh ngẫu nhiên bằng nguồn mật mã, giữ riêng cho giao dịch và không nhúng cố định trong mã nguồn. Authorization server đối chiếu hai bước để ngăn kẻ chỉ lấy được code đem đổi token. [RFC 7636, mục 4](https://www.rfc-editor.org/rfc/rfc7636.html#section-4).
+The verifier must be randomly generated using a cryptographic source, kept specific to the transaction, and never hardcoded in source code. The authorization server matches the two steps to prevent an attacker who only obtains the code from exchanging it for tokens. [RFC 7636, Section 4](https://www.rfc-editor.org/rfc/rfc7636.html#section-4).
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as Client
     participant A as Authorization Server
-    participant R as API khóa học
-    U->>C: Mở chức năng cần đăng nhập
-    C->>C: Tạo state, verifier và challenge
-    C->>A: Chuyển hướng xin code với challenge
-    A->>U: Xác thực và xử lý việc cấp quyền
-    A-->>C: Callback chứa code và state qua trình duyệt
-    C->>C: Đối chiếu giao dịch đang chờ
-    C->>A: Đổi code cùng verifier
-    Note over C,A: Confidential client còn xác thực client
-    A-->>C: Trả token
-    C->>R: Gọi API với access token
-    R-->>C: Trả dữ liệu được phép
+    participant R as Course API
+    U->>C: Open feature requiring sign-in
+    C->>C: Generate state, verifier, and challenge
+    C->>A: Redirect to request code with challenge
+    A->>U: Authenticate and process authorization grant
+    A-->>C: Callback containing code and state via browser
+    C->>C: Match pending transaction
+    C->>A: Exchange code with verifier
+    Note over C,A: Confidential client also authenticates client
+    A-->>C: Return tokens
+    C->>R: Call API with access token
+    R-->>C: Return permitted data
 ```
 
-Public client phải dùng PKCE; confidential client cũng được khuyến nghị dùng. Trong thiết kế minh họa, luôn dùng `S256` cùng `state` ngẫu nhiên gắn với giao dịch và kiểm tra khi callback về. PKCE không thay thế việc xác thực client, còn xác thực client không thay thế PKCE. [RFC 9700, mục 2.1.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1).
+Public clients must use PKCE; confidential clients are also recommended to use it. In the illustrative design, always use `S256` together with a random `state` bound to the transaction and verify it when the callback returns. PKCE does not replace client authentication, and client authentication does not replace PKCE. [RFC 9700, Section 2.1.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1).
 
-Ví dụ: Minh mở hai tab đăng nhập vào cổng đào tạo. Client cần lưu hai giao dịch riêng, không đặt một verifier toàn cục rồi để tab sau ghi đè tab trước. Khi callback trở lại, client lấy đúng giao dịch, kiểm tra phản hồi, hoàn tất một lần và loại bỏ trạng thái tạm. Đây là cách áp dụng ràng buộc giao dịch vào tình huống nhiều tab, không phải lý do tái sử dụng một giá trị PKCE.
+Example: Minh opens two tabs to sign in to the training portal. The client must store two separate transactions, rather than placing a single global verifier and letting the second tab overwrite the first. When the callback returns, the client retrieves the matching transaction, validates the response, completes it once, and discards the temporary state. This applies transaction binding to a multi-tab scenario, not a reason to reuse a single PKCE value.
 
-## 5. Phân biệt xác thực client, xác thực người dùng và cấp quyền
+## 5. Distinguishing Client Authentication, User Authentication, and Authorization
 
-Ba câu hỏi sau cần được giải quyết riêng:
+The following three questions must be resolved separately:
 
-| Câu hỏi | Ví dụ trong cổng đào tạo |
+| Question | Example in the training portal |
 |---|---|
-| Ứng dụng nào đang đổi token? | Backend cổng đào tạo chứng minh danh tính client bằng credential đã đăng ký |
-| Người đang đăng nhập là ai? | IAM xác thực Minh bằng mật khẩu và MFA |
-| Yêu cầu này được làm gì? | API quyết định Minh có được đọc khóa học của phòng ban đó hay không |
+| Which application is exchanging the token? | Training portal backend proves client identity with its registered credential |
+| Who is signing in? | IAM authenticates Minh with password and MFA |
+| What is this request allowed to do? | API decides whether Minh is permitted to read courses of that department |
 
-Với `private_key_jwt`, client ký một JWT assertion bằng khóa riêng, dùng assertion để xác thực tại token endpoint. Assertion có audience, thời hạn và các điều kiện kiểm tra tương ứng; nó không phải ID token của người dùng, cũng không phải access token đem gọi API. Khóa riêng phải được bảo vệ, còn phía xác minh dùng khóa công khai đã được tin cậy. [RFC 7523, mục 2.2 và 3.2](https://www.rfc-editor.org/rfc/rfc7523.html#section-2.2).
+With `private_key_jwt`, the client signs a JWT assertion with a private key and uses the assertion to authenticate at the token endpoint. The assertion has an audience, expiration, and corresponding validation conditions; it is neither the user's ID token nor an access token for calling APIs. The private key must be protected, while the verifying side uses a trusted public key. [RFC 7523, Sections 2.2 and 3.2](https://www.rfc-editor.org/rfc/rfc7523.html#section-2.2).
 
-Trong triển khai hỗ trợ phù hợp, các phương thức bất đối xứng như `private_key_jwt` hoặc mutual TLS được khuyến nghị cho xác thực client. [RFC 9700, mục 2.5](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.5).
+In deployments that support them properly, asymmetric methods such as `private_key_jwt` or mutual TLS are recommended for client authentication. [RFC 9700, Section 2.5](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.5).
 
-Tình huống cần tránh: backend xác thực client thành công rồi suy ra mọi nhân viên dùng backend đều có quyền quản trị. Credential đó chỉ chứng minh phía ứng dụng theo cơ chế đã thiết lập. Chính sách cho từng người dùng và từng tài nguyên vẫn phải được xét riêng.
+Situation to avoid: the backend authenticates the client successfully and then concludes every employee using the backend has administrative privileges. That credential only proves the application side according to the established mechanism. Policies for individual users and individual resources still must be evaluated separately.
 
-## 6. Khi dùng OIDC, client còn là Relying Party
+## 6. When Using OIDC, the Client Is Also a Relying Party
 
-Trong OpenID Connect, client được gọi là **Relying Party (RP)**: ứng dụng dựa vào kết quả xác thực của OpenID Provider. Yêu cầu OIDC có scope `openid`; ID token cung cấp kết quả xác thực cho client. Access token dùng để truy cập tài nguyên theo giao thức của tài nguyên đó. Không dùng ID token thay access token gọi API. [OpenID Connect Core, mục 1 và 2](https://openid.net/specs/openid-connect-core-1_0.html#Introduction).
+In OpenID Connect, the client is called a **Relying Party (RP)**: an application that relies on the authentication result of an OpenID Provider. An OIDC request includes the `openid` scope; the ID token provides the authentication result to the client. Access tokens are used to access resources according to those resources' protocols. Do not use an ID token in place of an access token to call an API. [OpenID Connect Core, Sections 1 and 2](https://openid.net/specs/openid-connect-core-1_0.html#Introduction).
 
-Khi xử lý ID token, client cần kiểm tra issuer tin cậy, audience có `client_id` của mình, hạn sử dụng và các điều kiện mật mã theo cấu hình an toàn. Nếu đã gửi `nonce`, phải đối chiếu claim tương ứng. Chỉ giải mã Base64 để đọc payload là chưa xác minh token. Nên dùng thư viện OIDC đã triển khai đầy đủ quy tắc xác minh. [OpenID Connect Core, mục 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
+When processing an ID token, the client must verify the trusted issuer, that the audience includes its own `client_id`, expiration, and cryptographic conditions per secure configuration. If `nonce` was sent, the corresponding claim must be matched. Simply Base64-decoding to read the payload does not verify a token. Use an OIDC library that implements the full validation rules. [OpenID Connect Core, Section 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
 
-Ví dụ: một ID token có `aud=training-spa-prod` không thể mặc nhiên được cổng quản trị coi là kết quả đăng nhập dành cho `training-admin-prod`. Cùng một nhân viên và cùng một IAM không làm mất ranh giới giữa hai ứng dụng.
+Example: an ID token with `aud=training-spa-prod` cannot implicitly be accepted by the admin portal as a sign-in result intended for `training-admin-prod`. Having the same employee and the same IAM does not erase the boundary between two applications.
 
-## 7. Client phải xử lý token như dữ liệu có quyền hạn
+## 7. Clients Must Handle Tokens as Privileged Data
 
-Với bearer access token, bên nắm được token có thể sử dụng nó trong phạm vi token cho phép. Token cần được bảo vệ khi lưu và truyền; dùng TLS, gửi qua header `Authorization: Bearer ...` khi API hỗ trợ, và tránh để token lọt vào URL hoặc log. Refresh token không phải token để gửi đến API nghiệp vụ. [RFC 6750, mục 2 và 5](https://www.rfc-editor.org/rfc/rfc6750.html#section-2).
+With bearer access tokens, any party holding the token can use it within the scope the token permits. Tokens must be protected in storage and transit; use TLS, send via the `Authorization: Bearer ...` header when supported by the API, and avoid leaking tokens into URLs or logs. Refresh tokens are not tokens to send to business APIs. [RFC 6750, Sections 2 and 5](https://www.rfc-editor.org/rfc/rfc6750.html#section-2).
 
-Ví dụ yêu cầu của client tới API:
+Example request from client to API:
 
 ```http
 GET /courses/enrolled HTTP/1.1
@@ -133,32 +133,32 @@ Host: api.example.com
 Authorization: Bearer <access-token>
 ```
 
-Trong cổng đào tạo, lựa chọn lưu token cần đi cùng kiến trúc. Nếu backend giữ token, việc ghi log toàn bộ phản hồi token vẫn làm mất tác dụng của ranh giới bảo vệ. Nếu JavaScript giữ token, mã độc chạy trong cùng ngữ cảnh có thể gây hậu quả nghiêm trọng. Không nên chọn nơi lưu chỉ vì thuận tiện cho một lệnh đọc giá trị.
+In the training portal, token storage choices must match the architecture. If the backend holds tokens, logging the entire token response still defeats the protective boundary. If JavaScript holds tokens, malicious code running in the same context can cause severe consequences. Do not choose a storage location merely because it is convenient for a single read call.
 
-Client cũng không nên yêu cầu quyền quá rộng cho chức năng nhỏ. Ví dụ màn hình xem khóa học chỉ cần quyền đọc; việc thêm quyền sửa nội dung để phòng khả năng dùng sau khiến một sự cố ở màn hình này có thể ảnh hưởng lớn hơn.
+Clients should also not request overly broad permissions for small features. For example, a course-viewing screen only needs read permission; adding content-editing permission just in case it might be used later means an incident on this screen can have much wider impact.
 
-## 8. Quản lý client trong vòng đời IAM
+## 8. Managing Clients in the IAM Lifecycle
 
-Đối với một tổ chức, client là một đối tượng cần quản trị lâu dài. Có thể áp dụng bản ghi quản lý sau cho cổng đào tạo:
+For an organization, a client is an object requiring long-term governance. The following management record can be applied to the training portal:
 
-| Thuộc tính quản lý | Ví dụ |
+| Management attribute | Example |
 |---|---|
-| Chủ sở hữu | Nhóm Learning Platform |
-| Mục đích | Đăng nhập học viên và đọc khóa học |
-| Môi trường | Production |
-| Callback được duyệt | `https://learn.example.com/oauth/callback` |
-| Quyền cần thiết | Danh sách phục vụ chức năng đang có |
-| Credential nếu có | Nơi quản lý, người chịu trách nhiệm và lịch thay thế |
-| Khi ngừng sử dụng | Thu hồi quyền liên quan, xử lý credential và xóa đăng ký theo quy trình |
+| Owner | Learning Platform team |
+| Purpose | Learner sign-in and reading courses |
+| Environment | Production |
+| Approved callback | `https://learn.example.com/oauth/callback` |
+| Required permissions | List serving current features |
+| Credential, if any | Storage location, accountable person, and rotation schedule |
+| When decommissioned | Revoke related grants, handle credentials, and delete registration per process |
 
-Ví dụ sự cố: đội phát triển đổi tên miền cổng học nhưng quên gỡ callback cũ. Bản ghi có chủ sở hữu và lịch rà soát giúp phát hiện cấu hình không còn phục vụ chức năng nào. Khi xử lý sự cố secret bị lộ, cần xem cả credential, token và phiên liên quan theo khả năng của hệ thống; chỉ thay một chuỗi cấu hình chưa đủ để kết luận mọi quyền truy cập cũ đã hết hiệu lực.
+Incident example: the development team changes the learning portal domain name but forgets to remove the old callback. A record with an owner and review schedule helps spot configurations no longer serving any feature. When handling a leaked secret incident, credentials, tokens, and related sessions must all be reviewed according to the system's capabilities; simply rotating one configuration string is not enough to conclude all old access has ceased.
 
-## 9. Tự kiểm tra bằng một tình huống
+## 9. Self-Check with a Scenario
 
-Nhóm dự án muốn dùng chung `client_id` của SPA học viên cho backend quản trị, đặt secret vào JavaScript và dùng ID token để gọi API điểm thi. Cần chỉ ra ba vấn đề riêng:
+A project team wants to share the learner SPA's `client_id` with the admin backend, place a secret in JavaScript, and use an ID token to call the exam scores API. Three separate issues must be pointed out:
 
-1. Hai thành phần có mục đích và ranh giới triển khai khác nhau cần được đánh giá đăng ký riêng; dùng chung làm việc giới hạn quyền và truy vết khó hơn.
-2. Secret trong JavaScript không tạo được khả năng giữ credential bí mật cho SPA.
-3. ID token dành cho client không thay thế access token mà API điểm thi yêu cầu.
+1. Two components with different purposes and deployment boundaries need separate registration evaluations; sharing makes limiting permissions and tracing harder.
+2. A secret in JavaScript cannot provide confidential credential storage capability for an SPA.
+3. An ID token intended for a client does not replace the access token required by the exam scores API.
 
-Một thiết kế rõ ràng phải trả lời được: client nào xin token, thành phần nào giữ token, người dùng nào được xác thực, token dành cho đâu và API căn cứ vào chính sách nào để cho phép thao tác. Đó là nền tảng để nối OAuth/OIDC với nguyên tắc ít quyền nhất trong IAM.
+A clear design must answer: which client requests the token, which component holds the token, which user is authenticated, who the token is intended for, and which policy the API relies on to allow the operation. That is the foundation for connecting OAuth/OIDC with the principle of least privilege in IAM.

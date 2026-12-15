@@ -1,156 +1,156 @@
-# Post-incident review (Đánh giá sau sự cố xác thực)
+# Post-incident review (Authentication post-incident review)
 
-> **Chương:** Incident response  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** Incident response  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. Learners know how to model trust boundaries, defend against phishing, replay, and login abuse, and design secure authentication flows.
 >
-> **Trọng tâm:** Tổ chức đánh giá sau sự cố liên quan đến authentication và identity; dựng lại timeline dựa trên bằng chứng, xác định phạm vi ảnh hưởng và điều kiện góp phần, đánh giá detection/response/recovery, chuyển bài học thành hành động khắc phục có owner và tiêu chí xác minh; xây dựng văn hóa học hỏi, không đổ lỗi cá nhân.
+> **Focus:** Organizing post-incident reviews for authentication and identity incidents; reconstructing evidence-backed timelines, determining blast radius and contributing factors, evaluating detection/response/recovery, turning lessons into corrective actions with owners and verification criteria; building a learning culture without blaming individuals.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích mục tiêu của post-incident review và phân biệt nó với điều tra kỹ thuật, báo cáo tuân thủ và đánh giá hiệu suất cá nhân.
-2. Xác định khi nào cần tổ chức review cho account takeover, MFA bypass, token/session compromise, federation và workload identity incident.
-3. Thu thập, bảo toàn và liên kết bằng chứng từ IdP, RP, gateway, session/token service, audit trail và downstream API.
-4. Dựng timeline có nguồn, timezone, độ tin cậy và khoảng trống dữ liệu.
-5. Đánh giá phạm vi ảnh hưởng theo principal, tenant, credential, session, token, resource và dữ liệu.
-6. Phân biệt trigger trực tiếp, nguyên nhân hệ thống và yếu tố góp phần mà không quy mọi lỗi về một cá nhân.
-7. Đánh giá hiệu quả phát hiện, triage, containment, eradication, recovery và communication.
-8. Xây dựng corrective action có owner, deadline, priority, dependency và tiêu chí hoàn thành kiểm chứng được.
-9. Đo hiệu quả sau khắc phục và kiểm tra nguy cơ tái diễn.
-10. Viết báo cáo sau sự cố rõ ràng, bảo vệ dữ liệu nhạy cảm và có thể dùng cho engineering, security, operations và leadership.
+1. Explain the purpose of a post-incident review and distinguish it from technical forensic investigation, compliance reporting, and individual performance evaluation.
+2. Identify when to hold a review for account takeover, MFA bypass, token/session compromise, federation, and workload identity incidents.
+3. Collect, preserve, and correlate evidence from IdPs, RPs, gateways, session/token services, audit trails, and downstream APIs.
+4. Construct a timeline with sources, timezones, confidence levels, and data gaps.
+5. Assess blast radius across principals, tenants, credentials, sessions, tokens, resources, and data.
+6. Distinguish direct triggers, systemic causes, and contributing factors without pinning all blame on an individual.
+7. Evaluate effectiveness of detection, triage, containment, eradication, recovery, and communication.
+8. Create corrective actions with owners, deadlines, priorities, dependencies, and verifiable completion criteria.
+9. Measure post-remediation effectiveness and inspect recurrence risk.
+10. Write clear post-incident reports that protect sensitive data and serve engineering, security, operations, and leadership.
 
-## 1. Post-incident review là gì?
+## 1. What Is a Post-Incident Review?
 
-**Post-incident review (đánh giá sau sự cố)** là hoạt động có cấu trúc diễn ra sau khi một sự cố đã được kiểm soát để hiểu điều gì đã xảy ra, vì sao các điều kiện dẫn đến sự cố tồn tại, hệ thống đã phát hiện và phản ứng như thế nào, tác động thực tế là gì và cần thay đổi điều gì để giảm khả năng tái diễn hoặc giảm thiệt hại lần sau.
+A **post-incident review** is a structured activity conducted after an incident has been brought under control to understand what happened, why the conditions enabling the incident existed, how the system detected and responded, what the actual impact was, and what must change to reduce recurrence likelihood or future damage.
 
-Trong module authentication, review tập trung vào các sự cố như:
+In the authentication module, reviews focus on incidents such as:
 
-- Tài khoản người dùng hoặc quản trị viên bị chiếm.
-- Password spraying hoặc credential stuffing dẫn tới truy cập trái phép.
-- MFA fatigue, recovery abuse hoặc authenticator enrollment bị lạm dụng.
-- Passkey, certificate hoặc private key bị compromise.
-- Access token, refresh token hoặc session bị đánh cắp/replay.
-- OIDC/SAML federation trust hoặc claim mapping bị cấu hình sai.
-- Workload identity bị giả mạo hoặc service credential bị lộ.
-- Deprovisioning/revocation không lan truyền tới downstream service.
-- Authentication service outage khiến người dùng không thể đăng nhập hoặc policy bị degrade.
+- User or administrator account takeover.
+- Password spraying or credential stuffing leading to unauthorized access.
+- MFA fatigue, recovery abuse, or abused authenticator enrollment.
+- Passkey, certificate, or private key compromise.
+- Access token, refresh token, or session theft/replay.
+- Misconfigured OIDC/SAML federation trust or claim mapping.
+- Spoofed workload identity or leaked service credentials.
+- Deprovisioning/revocation failing to propagate to downstream services.
+- Authentication service outages preventing user login or degrading policy.
 
-### Review hướng tới cải thiện hệ thống
+### Reviews Aim at Systemic Improvement
 
-Review không nhằm tìm một người để quy trách nhiệm cho toàn bộ sự cố. Cần hiểu các điều kiện kỹ thuật, quy trình, quyền hạn, giao diện, cảnh báo, tài liệu và quyết định vận hành đã kết hợp như thế nào.
+A review does not aim to find one person to blame for the entire incident. It must understand how technical conditions, processes, permissions, interfaces, alerts, documentation, and operational decisions interacted.
 
-Điều này không loại bỏ accountability. Người sở hữu hệ thống vẫn cần nhận trách nhiệm về hành động khắc phục, quyết định rủi ro và việc xác minh. Mục tiêu là làm cho hệ thống và quy trình an toàn hơn thay vì dừng ở nhận xét “người vận hành đã thao tác sai”.
+This does not eliminate accountability. System owners still take responsibility for corrective actions, risk decisions, and verification. The goal is making systems and workflows safer rather than stopping at “the operator made a mistake.”
 
-## 2. Phân biệt incident response, forensic investigation và post-incident review
+## 2. Distinguishing Incident Response, Forensic Investigation, and Post-Incident Review
 
-| Hoạt động | Câu hỏi chính | Thời điểm | Sản phẩm |
+| Activity | Primary Question | Timing | Deliverable |
 | --- | --- | --- | --- |
-| Incident response | Làm gì để ngăn thiệt hại đang diễn ra? | Trong sự cố | Containment, eradication, recovery và status update. |
-| Forensic investigation | Điều gì đã xảy ra và bằng chứng nào chứng minh? | Trong và sau sự cố | Evidence, timeline, scope và findings. |
-| Post-incident review | Vì sao hệ thống cho phép sự cố xảy ra và cần cải thiện gì? | Sau containment/recovery phù hợp | Review report, lessons và corrective actions. |
-| Compliance/legal review | Nghĩa vụ thông báo, lưu giữ và xử lý dữ liệu là gì? | Theo trigger và thời hạn áp dụng | Assessment, notification và evidence package. |
-| Performance review | Một cá nhân thực hiện công việc ra sao? | Quy trình nhân sự riêng | Không phải mục tiêu của post-incident review. |
+| Incident response | What stops ongoing harm? | During the incident | Containment, eradication, recovery, and status updates. |
+| Forensic investigation | What happened and what evidence proves it? | During and after the incident | Evidence, timeline, scope, and findings. |
+| Post-incident review | Why did the system permit this and what needs improvement? | After appropriate containment/recovery | Review report, lessons, and corrective actions. |
+| Compliance/legal review | What are notification, retention, and data handling obligations? | Per triggers and applicable deadlines | Assessment, notifications, and evidence package. |
+| Performance review | How did an individual perform? | Separate HR process | Not an objective of post-incident review. |
 
-Các hoạt động có thể diễn ra song song nhưng không nên nhầm mục đích. Post-incident review không thay thế điều tra pháp chứng, quy trình thông báo vi phạm dữ liệu hoặc nghĩa vụ pháp lý.
+Activities may run in parallel, but their purposes must not be confused. A post-incident review does not replace forensic investigation, breach notification workflows, or legal obligations.
 
-## 3. Khi nào cần tổ chức review?
+## 3. When Should a Review Be Held?
 
-Không phải mọi lỗi login đều cần một buổi review đầy đủ. Cần quy định tiêu chí theo mức độ ảnh hưởng, rủi ro và giá trị học hỏi.
+Not every login error needs a full review session. Define criteria based on impact, risk, and learning value.
 
-### Nên review đầy đủ khi
+### Hold a Full Review When
 
-- Có account takeover hoặc truy cập trái phép được xác nhận.
-- Tài khoản đặc quyền, staff hoặc workload identity bị ảnh hưởng.
-- MFA, passkey, recovery hoặc federation control bị bypass.
-- Token signing key, client secret, certificate hoặc session store bị compromise.
-- Quyền thu hồi không hoạt động hoặc deprovisioning vượt SLA.
-- Có truy cập cross-tenant hoặc dữ liệu nhạy cảm bị lộ.
-- Một lỗi cấu hình ảnh hưởng nhiều người dùng/service.
-- Detection hoặc response chậm khiến blast radius tăng đáng kể.
-- Sự cố lặp lại dù đã có corrective action trước đó.
+- Confirmed account takeover or unauthorized access occurred.
+- Privileged accounts, staff, or workload identities were affected.
+- MFA, passkey, recovery, or federation controls were bypassed.
+- Token signing keys, client secrets, certificates, or session stores were compromised.
+- Revocation failed to take effect or deprovisioning exceeded SLA.
+- Cross-tenant access or sensitive data exposure occurred.
+- A misconfiguration affected many users/services.
+- Slow detection or response significantly expanded blast radius.
+- An incident recurred despite prior corrective actions.
 
-### Review nhẹ hoặc operational review
+### Lightweight or Operational Review
 
-Có thể dùng review ngắn cho sự cố không có truy cập trái phép nhưng gây gián đoạn lớn, ví dụ IdP outage, certificate hết hạn hoặc event pipeline ngừng ghi audit. Mục tiêu vẫn là xác định nguyên nhân và cải thiện reliability.
+A shorter review suits incidents without unauthorized access that caused major disruption, such as an IdP outage, expired certificate, or audit pipeline stoppage. The objective remains identifying root causes and improving reliability.
 
-### Ngưỡng review
+### Review Thresholds
 
-Tổ chức cần định nghĩa trigger theo severity, account criticality, tenant count, dữ liệu, thời gian gián đoạn và nghĩa vụ pháp lý. Không áp một con số duy nhất cho mọi hệ thống.
+Organizations should define triggers by severity, account criticality, tenant count, data sensitivity, outage duration, and legal obligations. Do not apply a single rigid number across every system.
 
-## 4. Các dạng sự cố xác thực cần phân tích
+## 4. Types of Authentication Incidents to Analyze
 
-| Nhóm | Ví dụ | Câu hỏi review |
+| Category | Examples | Review Questions |
 | --- | --- | --- |
-| Password attack | Brute force, spraying, credential stuffing. | Vì sao credential reuse hoặc rate control không ngăn được truy cập? |
-| MFA abuse | Push fatigue, OTP replay, factor downgrade. | Challenge có gắn đúng transaction và risk context không? |
-| Passkey/authenticator | Enrollment trái phép, mất private key, xóa factor. | Quy trình registration/removal và recovery có đủ assurance không? |
-| Session/token | Session theft, refresh reuse, token audience sai. | Token/session được phát hành, ràng buộc, rotate và revoke thế nào? |
-| Federation | Issuer/key/claim mapping sai, SAML replay. | Trust configuration và validation boundary nào thất bại? |
-| Workload identity | Service credential lộ, certificate clone, token cấp sai scope. | Workload được xác thực và cấp quyền ra sao? |
-| Account recovery | Recovery channel bị chiếm, helpdesk bypass. | Recovery có yếu hơn login hoặc thiếu audit/approval không? |
-| Lifecycle/revocation | User đã deprovision nhưng API vẫn cho truy cập. | State propagation, cache và token lifetime có phù hợp không? |
-| Availability | IdP, KMS, session store hoặc database outage. | Fail behavior có giữ được security và availability cần thiết không? |
+| Password attacks | Brute force, spraying, credential stuffing. | Why did credential reuse or rate controls fail to stop access? |
+| MFA abuse | Push fatigue, OTP replay, factor downgrade. | Were challenges properly bound to transaction and risk context? |
+| Passkeys/authenticators | Unauthorized enrollment, lost private key, factor removal. | Did registration/removal and recovery flows have adequate assurance? |
+| Sessions/tokens | Session theft, refresh reuse, wrong token audience. | How are tokens/sessions issued, bound, rotated, and revoked? |
+| Federation | Wrong issuer/key/claim mapping, SAML replay. | Which trust configuration and validation boundaries failed? |
+| Workload identity | Service credential leak, cloned certificate, over-scoped token. | How are workloads authenticated and authorized? |
+| Account recovery | Compromised recovery channel, help desk bypass. | Is recovery weaker than login or lacking audit/approval? |
+| Lifecycle/revocation | User deprovisioned yet APIs still allow access. | Are state propagation, caches, and token lifetimes appropriate? |
+| Availability | IdP, KMS, session store, or database outage. | Did failure behavior preserve required security and availability? |
 
-## 5. Vai trò và trách nhiệm trong review
+## 5. Roles and Responsibilities in a Review
 
-Một review hiệu quả cần người điều phối, chủ sở hữu hệ thống và người hiểu bằng chứng.
+An effective review needs a facilitator, system owners, and people who understand the evidence.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Review facilitator | Giữ phạm vi, điều phối thảo luận, bảo đảm không đổ lỗi và ghi quyết định. |
-| Incident commander | Tóm tắt diễn biến, quyết định và trạng thái response. |
-| Incident lead/investigator | Trình bày evidence, timeline, scope và mức độ chắc chắn. |
-| Identity/authentication owner | Giải thích flow, credential, session, token, policy và trust boundary. |
-| Platform/SRE owner | Giải thích deployment, network, logging, availability và dependency. |
-| SOC/detection owner | Đánh giá alert, triage, escalation và detection gap. |
-| Product/business owner | Đánh giá ảnh hưởng người dùng và nghiệp vụ. |
-| Privacy/legal/compliance | Xác định nghĩa vụ xử lý, lưu giữ hoặc thông báo khi cần. |
-| Action owner | Nhận corrective action và chịu trách nhiệm xác minh hoàn thành. |
+| Review facilitator | Keeps scope, guides discussion, ensures blamelessness, and records decisions. |
+| Incident commander | Summarizes events, decisions, and response status. |
+| Incident lead/investigator | Presents evidence, timeline, scope, and confidence levels. |
+| Identity/authentication owner | Explains flows, credentials, sessions, tokens, policies, and trust boundaries. |
+| Platform/SRE owner | Explains deployments, networking, logging, availability, and dependencies. |
+| SOC/detection owner | Evaluates alerts, triage, escalation, and detection gaps. |
+| Product/business owner | Evaluates user and business impact. |
+| Privacy/legal/compliance | Identifies handling, retention, or notification obligations when needed. |
+| Action owner | Owns corrective actions and verifies completion. |
 
-Không cần tất cả vai trò tham dự mọi review. Chọn người có kiến thức hoặc quyền quyết định liên quan; tránh mời quá đông khiến việc chia sẻ evidence bị hạn chế.
+Not every role needs to attend every review. Invite people with relevant knowledge or decision authority; avoid overly large meetings that restrict sharing sensitive evidence.
 
-## 6. Chuẩn bị review và bảo toàn bằng chứng
+## 6. Preparing the Review and Preserving Evidence
 
-Review nên bắt đầu sau khi response đã ổn định đủ để người tham gia phân tích mà không làm gián đoạn containment. Nếu điều tra pháp chứng hoặc legal hold vẫn đang diễn ra, phải xác định rõ dữ liệu nào được phép sử dụng và ai được truy cập.
+Reviews should begin once response has stabilized enough for participants to analyze without disrupting containment. If forensic investigations or legal holds are ongoing, clarify which data may be used and who has access.
 
-### Tài liệu cần chuẩn bị
+### Materials to Prepare
 
-- Incident summary và severity.
-- Detection/alert record cùng rule version.
-- Timeline và nguồn timestamp.
-- Audit trail, authentication event và session/token event.
-- IdP/RP/gateway/service logs đã redact.
-- Credential, key, certificate hoặc policy change history.
-- Deployment/change ticket liên quan.
-- Danh sách account, tenant, service và resource bị ảnh hưởng.
-- Containment/recovery action log.
-- Communication và user support summary.
-- Các giả thuyết đã được xác nhận hoặc bác bỏ.
+- Incident summary and severity.
+- Detection/alert records with rule versions.
+- Timeline and timestamp sources.
+- Audit trails, authentication events, and session/token events.
+- Redacted IdP/RP/gateway/service logs.
+- Credential, key, certificate, or policy change histories.
+- Related deployment/change tickets.
+- List of affected accounts, tenants, services, and resources.
+- Containment/recovery action logs.
+- Communication and user support summaries.
+- Confirmed or refuted hypotheses.
 
-### Bảo toàn evidence
+### Preserving Evidence
 
-- Giữ bản gốc ở nơi có quyền truy cập kiểm soát.
-- Ghi nguồn, người thu thập, thời gian và công cụ.
-- Tạo hash/manifest cho export quan trọng khi phù hợp.
-- Dùng bản sao đã redact cho buổi review.
-- Ghi rõ evidence thiếu, bị sampling hoặc có clock skew.
-- Không đưa password, OTP, token, private key hoặc raw recovery secret vào tài liệu.
-- Không sửa bản gốc để làm sạch dữ liệu; tạo bản sao và ghi rõ thao tác redact.
+- Keep originals in access-controlled storage.
+- Record source, collector, timestamp, and tools.
+- Generate hashes/manifests for critical exports where appropriate.
+- Use redacted copies for the review session.
+- Explicitly document missing, sampled, or clock-skewed evidence.
+- Never place passwords, OTPs, tokens, private keys, or raw recovery secrets in documents.
+- Never edit originals to scrub data; create copies and document redactions.
 
-### Mức độ chắc chắn
+### Confidence Levels
 
-Phân biệt:
-- **Confirmed:** có evidence trực tiếp đủ mạnh.
-- **Strongly supported:** nhiều nguồn độc lập cùng hỗ trợ.
-- **Likely:** phù hợp với dữ liệu nhưng còn khoảng trống.
-- **Unknown:** chưa có bằng chứng để kết luận.
+Distinguish:
+- **Confirmed:** strong direct evidence.
+- **Strongly supported:** corroborated by multiple independent sources.
+- **Likely:** consistent with data yet gaps remain.
+- **Unknown:** insufficient evidence to conclude.
 
-Không biến giả thuyết thành fact trong báo cáo.
+Never present hypotheses as facts in the report.
 
-## 7. Dựng timeline có thể kiểm chứng
+## 7. Building a Verifiable Timeline
 
-Timeline là xương sống của review. Nó nối detection, authentication decision, session/token activity, thay đổi identity và hành động response.
+The timeline is the backbone of the review. It connects detection, authentication decisions, session/token activity, identity changes, and response actions.
 
 ~~~mermaid
 flowchart LR
@@ -163,25 +163,25 @@ flowchart LR
     G --> H["Post-incident review"]
 ~~~
 
-### Các mốc nên ghi
+### Milestones to Record
 
-- Thời điểm hành vi đầu tiên được biết hoặc nghi ngờ.
-- Thời điểm event đầu tiên còn lưu.
-- Thời điểm detection rule kích hoạt.
-- Thời điểm alert được tạo, giao và acknowledge.
-- Thời điểm incident được declare.
-- Thời điểm xác định account/session/token bị ảnh hưởng.
-- Thời điểm containment bắt đầu và hoàn tất.
-- Thời điểm credential/session/grant bị revoke.
-- Thời điểm service phục hồi.
-- Thời điểm xác nhận không còn truy cập trái phép.
-- Thời điểm user/business được thông báo theo policy.
+- Earliest known or suspected suspicious activity.
+- Earliest retained event.
+- When detection rules fired.
+- When alerts were created, assigned, and acknowledged.
+- When the incident was declared.
+- When affected accounts/sessions/tokens were identified.
+- When containment started and finished.
+- When credentials/sessions/grants were revoked.
+- When services recovered.
+- When no further unauthorized access was confirmed.
+- When users/business were notified per policy.
 
-### occurred_at và observed_at
+### `occurred_at` and `observed_at`
 
-Event có thể xảy ra tại service A nhưng collector nhận sau vài phút. Dùng occurred_at và observed_at riêng; ghi timezone, clock source và sai lệch đã biết. Không sắp xếp toàn bộ bằng timestamp nếu clock của các hệ thống không đồng bộ.
+An event may occur on service A yet reach the collector minutes later. Track `occurred_at` and `observed_at` separately; record timezone, clock source, and known skew. Do not blindly sort solely by timestamp if system clocks are unsynchronized.
 
-### Timeline mẫu
+### Sample Timeline
 
 ~~~text
 09:10:12Z  First suspicious login failures observed
@@ -195,193 +195,193 @@ Event có thể xảy ra tại service A nhưng collector nhận sau vài phút.
 11:30:00Z  Monitoring shows no further accepted requests
 ~~~
 
-Đây là timeline minh họa. Báo cáo thực tế cần trỏ tới evidence reference cho mỗi mốc, không dùng thời gian ví dụ làm bằng chứng.
+This is an illustrative timeline. Real reports must link each milestone to an evidence reference rather than using example timestamps as evidence.
 
-## 8. Xác định phạm vi ảnh hưởng
+## 8. Determining Blast Radius
 
-Không chỉ hỏi “bao nhiêu account bị ảnh hưởng”. Cần phân tích principal, tenant, credential, session, token, quyền và dữ liệu.
+Do not ask only “how many accounts were affected.” Analyze principals, tenants, credentials, sessions, tokens, privileges, and data.
 
-### Identity scope
+### Identity Scope
 
-- User, admin, service principal hoặc workload.
-- Account active, suspended hay deprovisioned.
-- Tenant/organization và external identity link.
-- Authenticator, passkey, certificate hoặc recovery channel.
-- Session và refresh-token family.
-- OAuth client, grant và delegated subject.
+- Users, admins, service principals, or workloads.
+- Active, suspended, or deprovisioned accounts.
+- Tenants/organizations and external identity links.
+- Authenticators, passkeys, certificates, or recovery channels.
+- Sessions and refresh-token families.
+- OAuth clients, grants, and delegated subjects.
 
-### Access scope
+### Access Scope
 
-- API/resource đã được truy cập.
-- Hành động read, write, export, delete hoặc privilege change.
-- Dữ liệu cá nhân hoặc dữ liệu nhạy cảm.
-- Cross-tenant boundary.
-- Downstream service nhận token/identity context.
-- Các session hoặc token còn hiệu lực sau containment.
+- Accessed APIs/resources.
+- Read, write, export, delete, or privilege-change actions.
+- Personal or sensitive data.
+- Cross-tenant boundaries.
+- Downstream services receiving tokens/identity context.
+- Sessions or tokens still valid post-containment.
 
-### Business scope
+### Business Scope
 
-- Người dùng bị khóa hoặc không thể đăng nhập.
-- Giao dịch hoặc workflow bị gián đoạn.
-- Staff/admin operation bị ảnh hưởng.
-- Tổ chức/tenant cần thông báo.
-- Chi phí support, recovery và điều tra.
-- Nghĩa vụ privacy/legal/compliance cần đánh giá.
+- Locked-out users or blocked logins.
+- Disrupted transactions or workflows.
+- Impacted staff/admin operations.
+- Organizations/tenants requiring notification.
+- Support, recovery, and investigation costs.
+- Privacy/legal/compliance obligations requiring assessment.
 
-### Phân biệt confirmed và potential impact
+### Distinguishing Confirmed and Potential Impact
 
-Báo cáo nên tách:
-- Truy cập trái phép được xác nhận.
-- Truy cập có khả năng đã xảy ra nhưng thiếu log.
-- Resource có thể truy cập theo quyền nhưng chưa thấy bằng chứng bị đọc.
-- Account/token có khả năng bị ảnh hưởng nhưng chưa xác minh.
+The report should separate:
+- Confirmed unauthorized access.
+- Probable access lacking logs.
+- Resources accessible under permissions with no observed read evidence.
+- Accounts/tokens potentially affected yet unverified.
 
-Không tuyên bố “không có dữ liệu bị truy cập” chỉ vì không có log nếu hệ thống không ghi đầy đủ read/export event.
+Never state “no data was accessed” simply due to a lack of logs if the system does not comprehensively log read/export events.
 
-## 9. Đánh giá detection: sự cố được phát hiện như thế nào?
+## 9. Evaluating Detection: How Was the Incident Detected?
 
-Cần phân tích cả tín hiệu kích hoạt lẫn tín hiệu đã có nhưng không được phát hiện.
+Analyze both signals that fired and signals that existed yet went undetected.
 
-### Câu hỏi
+### Questions
 
-- Event nào là dấu hiệu đầu tiên?
-- Detection rule nào phát hiện và rule version nào đang chạy?
-- Event source có đầy đủ và đáng tin không?
-- Rule dùng threshold, window, grouping và baseline nào?
-- Có false positive/noise làm analyst bỏ qua không?
-- Alert có đúng owner và severity không?
-- Có event bị mất, trễ hoặc không correlate được không?
-- Có tín hiệu xuất hiện trước nhưng không tạo alert không?
-- Detection phụ thuộc IP/device signal nào có chất lượng thấp?
-- Có alert bị suppress hoặc deduplicate quá rộng không?
+- Which event was the earliest indicator?
+- Which detection rule fired and which rule version was running?
+- Were event sources complete and reliable?
+- What thresholds, windows, groupings, and baselines did the rule use?
+- Did false positives/noise cause analysts to overlook alerts?
+- Did the alert reach the right owner at the right severity?
+- Were events dropped, delayed, or uncorrelated?
+- Did earlier signals appear without generating an alert?
+- Did detection rely on low-quality IP/device signals?
+- Were alerts overly suppressed or deduplicated?
 
-### Detection gap
+### Detection Gaps
 
-Ví dụ, hệ thống phát hiện nhiều login failure nhưng không liên kết login success, authenticator enrollment và session creation. Alert có thể chỉ cho thấy brute force mà bỏ qua dấu hiệu account takeover đã xảy ra.
+For example, a system detects high login failures yet fails to correlate subsequent login success, authenticator enrollment, and session creation. Alerts may show only brute force while missing the resulting account takeover.
 
-### Đánh giá coverage
+### Evaluating Coverage
 
-- Event coverage: sự kiện cần thiết có được ghi không?
-- Rule coverage: threat use case có rule không?
-- Context coverage: actor, tenant, device, auth method có đủ không?
-- Routing coverage: alert có tới người chịu trách nhiệm không?
-- Response coverage: alert có runbook và action phù hợp không?
+- Event coverage: are required events logged?
+- Rule coverage: do threat use cases have rules?
+- Context coverage: are actor, tenant, device, and auth method included?
+- Routing coverage: do alerts reach responsible owners?
+- Response coverage: do alerts have runbooks and appropriate actions?
 
-Không chỉ đếm số rule. Một rule có thể tồn tại nhưng vô dụng nếu event thiếu hoặc owner không nhận được alert.
+Do not merely count rules. A rule may exist yet prove useless if events are missing or owners never receive the alert.
 
-## 10. Đánh giá triage và escalation
+## 10. Evaluating Triage and Escalation
 
-Alert được tạo đúng nhưng xử lý chậm hoặc thiếu context vẫn có thể làm tăng blast radius.
+Even accurate alerts can widen blast radius if handled slowly or without context.
 
-### Câu hỏi review
+### Review Questions
 
-- Alert được acknowledge trong bao lâu?
-- Analyst có thấy actor, subject, tenant và evidence reference không?
-- Có phải tìm thủ công log từ nhiều hệ thống không?
-- Severity và confidence có phản ánh đúng tác động không?
-- Có nhầm outage/misconfiguration với credential attack không?
-- Escalation path có rõ và hoạt động ngoài giờ không?
-- Có quyết định trì hoãn containment nào? Cơ sở là gì?
-- Có ai có quyền hành động nhưng không được thông báo?
-- Có thông tin nào không thể chia sẻ do privacy hoặc access boundary?
+- How long did alert acknowledgement take?
+- Could analysts see actor, subject, tenant, and evidence references?
+- Did they have to manually hunt logs across many systems?
+- Did severity and confidence reflect real impact?
+- Was an outage/misconfiguration mistaken for a credential attack (or vice versa)?
+- Were escalation paths clear and effective after hours?
+- Were any containment delays justified? On what basis?
+- Was anyone with authority to act left unnotified?
+- Was any information unshareable due to privacy or access boundaries?
 
-### Tín hiệu cải thiện
+### Improvement Signals
 
-- Thêm correlation ID xuyên IdP, RP, session và gateway.
-- Bổ sung dashboard theo tenant/account/session.
-- Chuẩn hóa reason code.
-- Gán owner cho từng alert family.
-- Viết runbook cho token/session revocation.
-- Diễn tập escalation ngoài giờ.
-- Giảm alert noise bằng grouping có kiểm soát.
+- Add correlation IDs across IdP, RP, session store, and gateway.
+- Add tenant/account/session dashboards.
+- Standardize reason codes.
+- Assign owners to each alert family.
+- Write runbooks for token/session revocation.
+- Drill after-hours escalation.
+- Reduce alert noise via controlled grouping.
 
-## 11. Đánh giá containment và eradication
+## 11. Evaluating Containment and Eradication
 
-Containment ngăn sự cố lan rộng; eradication loại bỏ nguyên nhân hoặc foothold còn tồn tại. Cần xem liệu hành động có đúng phạm vi và đủ nhanh không.
+Containment halts spread; eradication removes root causes or remaining footholds. Assess whether actions were properly scoped and timely.
 
-### Authentication-specific containment
+### Authentication-Specific Containment
 
-- Revoke session và refresh-token family.
-- Disable credential hoặc OAuth client bị compromise.
-- Revoke certificate hoặc workload identity.
-- Suspend account hoặc yêu cầu step-up.
-- Chặn recovery workflow đáng ngờ.
-- Thu hồi federation trust/key theo quy trình.
-- Chặn API principal tại resource server.
-- Hạn chế source/network khi evidence đủ mạnh.
+- Revoke sessions and refresh-token families.
+- Disable compromised credentials or OAuth clients.
+- Revoke certificates or workload identities.
+- Suspend accounts or require step-up.
+- Block suspicious recovery workflows.
+- Revoke federation trust/keys per procedure.
+- Block API principals at resource servers.
+- Restrict sources/networks when evidence is strong.
 
-### Câu hỏi
+### Questions
 
-- Có thu hồi đúng subject, actor, client và tenant không?
-- Token đã phát hành còn được API chấp nhận tới exp không?
-- Session store và downstream cache đã nhận revoke chưa?
-- Connection/session đang mở có tiếp tục hoạt động không?
-- Có key/secret bản sao ở CI, image, backup hoặc local config không?
-- Có account, role hoặc credential phụ được attacker tạo không?
-- Có cần rotate signing key hoặc client credential?
-- Containment có khóa nhầm người dùng hoặc gây outage không?
+- Were the right subjects, actors, clients, and tenants revoked?
+- Did APIs keep accepting issued tokens until `exp`?
+- Did session stores and downstream caches receive the revocation?
+- Did open connections/sessions continue operating?
+- Were copies of keys/secrets present in CI, images, backups, or local configs?
+- Did the attacker create secondary accounts, roles, or credentials?
+- Did signing keys or client credentials require rotation?
+- Did containment lock out legitimate users or cause an outage?
 
-### Không dừng ở đổi password
+### Do Not Stop at Password Change
 
-Đổi password không tự động revoke mọi session, refresh token, OAuth grant, passkey, recovery method hoặc API key. Cần inventory credential và token family liên quan, sau đó áp dụng revocation theo từng loại.
+Changing a password does not automatically revoke all sessions, refresh tokens, OAuth grants, passkeys, recovery methods, or API keys. Inventory related credentials and token families, then revoke by type.
 
-## 12. Đánh giá recovery và xác minh an toàn
+## 12. Evaluating Recovery and Safety Verification
 
-Recovery hoàn tất khi hệ thống đã trở lại trạng thái an toàn và nghiệp vụ có thể tiếp tục theo policy.
+Recovery is complete when the system returns to a safe state and business operations resume under policy.
 
-### Kiểm tra sau khắc phục
+### Post-Remediation Checks
 
-- Credential bị compromise đã bị revoke.
-- Session/token/grant cũ không còn được chấp nhận theo SLA.
-- Authenticator và recovery channel đã được xác minh.
-- Account/tenant membership và role đúng.
-- Downstream service đã nhận trạng thái mới.
-- Cache và replica không còn state cũ ngoài giới hạn.
-- User có thể đăng nhập lại bằng phương thức an toàn.
-- Monitoring không thấy hoạt động đáng ngờ tiếp diễn.
-- Dữ liệu và transaction đã được kiểm tra integrity.
-- Support team có hướng dẫn nhất quán.
+- Compromised credentials are revoked.
+- Old sessions/tokens/grants are no longer accepted within SLA.
+- Authenticators and recovery channels are verified.
+- Account/tenant memberships and roles are accurate.
+- Downstream services received the updated state.
+- Caches and replicas hold no stale state beyond bounds.
+- Users can sign in again safely.
+- Monitoring shows no ongoing suspicious activity.
+- Data and transactions passed integrity checks.
+- Support teams have consistent guidance.
 
-### Recovery không được tạo lỗ hổng mới
+### Recovery Must Not Introduce New Vulnerabilities
 
-Không dùng quy trình support bỏ qua MFA mà không có audit/approval. Không gửi credential tạm qua email/chat không an toàn. Không khôi phục account chỉ dựa vào thông tin do người đang gọi tự khai.
+Never use support procedures that bypass MFA without audit/approval. Never send temporary credentials over insecure email/chat. Never recover accounts solely on caller self-attestation.
 
-## 13. Root cause và contributing factors
+## 13. Root Cause and Contributing Factors
 
-Root cause analysis cần giải thích điều kiện hệ thống cho phép sự cố xảy ra hoặc làm hậu quả tăng lên. Không nên dừng ở mô tả hành động cuối cùng của attacker.
+Root cause analysis must explain the systemic conditions that enabled the incident or amplified its consequences. Do not stop at describing the attacker's final action.
 
-### Các lớp nguyên nhân
+### Causal Layers
 
-1. **Trigger:** hành động khởi đầu, ví dụ credential bị lộ.
-2. **Control failure:** lớp bảo vệ không ngăn hoặc phát hiện đúng.
-3. **Contributing factor:** điều kiện làm sự cố dễ xảy ra hoặc khó xử lý.
-4. **Detection gap:** dấu hiệu không được ghi, tương quan hoặc cảnh báo.
-5. **Response gap:** containment/recovery chậm hoặc không đầy đủ.
-6. **Impact amplifier:** điều kiện làm tăng phạm vi thiệt hại.
+1. **Trigger:** initiating event, e.g., an exposed credential.
+2. **Control failure:** protection that failed to prevent or detect properly.
+3. **Contributing factor:** conditions making the incident easier to occur or harder to handle.
+4. **Detection gap:** signals not logged, correlated, or alerted.
+5. **Response gap:** slow or incomplete containment/recovery.
+6. **Impact amplifier:** conditions increasing blast radius.
 
-### Ví dụ
+### Example
 
-Sự cố account takeover không nên kết luận đơn giản là “người dùng dùng password yếu”. Có thể cần xem:
+An account takeover should not conclude simply “the user used a weak password.” Examine:
 
-- Password reuse từ một dịch vụ khác.
-- Không có phishing-resistant MFA cho account rủi ro cao.
-- Rate limit chỉ theo IP nên password spraying phân tán.
-- Recovery channel có assurance thấp.
-- Alert không correlate login success với authenticator enrollment.
-- Session không rotate/revoke đúng.
-- Downstream API chấp nhận token lâu hơn cần thiết.
+- Password reuse from another service.
+- Absence of phishing-resistant MFA on high-risk accounts.
+- IP-only rate limiting permitting distributed password spraying.
+- Low-assurance recovery channels.
+- Alerts failing to correlate login success with authenticator enrollment.
+- Sessions failing to rotate/revoke properly.
+- Downstream APIs accepting tokens longer than necessary.
 
-### Dùng 5 Whys có giới hạn
+### Using 5 Whys with Limits
 
-5 Whys có thể giúp khám phá chuỗi nguyên nhân nhưng dễ ép câu chuyện thành một nguyên nhân duy nhất. Kết hợp timeline, causal graph, fault tree và evidence. Chấp nhận nhiều contributing factors và ghi rõ điều gì chưa biết.
+5 Whys can help explore causal chains yet tends to force stories into a single root cause. Combine timelines, causal graphs, fault trees, and evidence. Accept multiple contributing factors and explicitly record unknowns.
 
-### Blameless không có nghĩa bỏ qua quyết định
+### Blameless Does Not Mean Ignoring Decisions
 
-Có thể đánh giá một quyết định vận hành đã dựa trên thông tin nào, policy nào và áp lực nào. Tập trung vào điều kiện, guardrail, quyền và quy trình; không gán động cơ hoặc dùng hindsight để phán xét.
+You can evaluate which information, policies, and pressures shaped an operational decision. Focus on conditions, guardrails, permissions, and workflows; do not assign motives or judge with hindsight.
 
-## 14. Review các trust boundary của authentication
+## 14. Reviewing Authentication Trust Boundaries
 
-Sau sự cố, vẽ lại đường đi của danh tính và bằng chứng để xác định nơi trust bị đặt sai.
+After an incident, remap the path of identities and proofs to pinpoint misplaced trust.
 
 ~~~mermaid
 flowchart LR
@@ -398,188 +398,188 @@ flowchart LR
     D --> L
 ~~~
 
-### Câu hỏi theo boundary
+### Boundary Questions
 
-- Browser có được tin khi gửi actor, tenant hoặc role không?
-- RP có kiểm tra issuer, audience, state, nonce và PKCE không?
-- API có xác minh token tại resource boundary không?
-- Gateway có xóa header do client gửi và xác thực backend hop không?
-- Downstream có kiểm tra audience/delegation hay nhận token rộng?
-- Session revocation có lan tới mọi node?
-- Workload identity có được ánh xạ đúng service và environment?
-- Recovery flow có assurance tương đương rủi ro của account?
-- Audit event có nguồn có thẩm quyền và integrity không?
+- Is the browser trusted when asserting actor, tenant, or role?
+- Does the RP validate issuer, audience, `state`, `nonce`, and PKCE?
+- Do APIs validate tokens at the resource boundary?
+- Does the gateway strip client-supplied headers and authenticate backend hops?
+- Do downstream services validate audience/delegation or accept broad tokens?
+- Does session revocation propagate to every node?
+- Are workload identities mapped to exact services and environments?
+- Do recovery flows match account risk assurance?
+- Do audit events come from authoritative sources with integrity?
 
-## 15. Review các miền credential và identity cụ thể
+## 15. Reviewing Specific Credential and Identity Domains
 
-### Password và credential stuffing
+### Passwords and Credential Stuffing
 
-- Credential có thể đã lộ ở đâu?
-- Có reuse hoặc password spraying pattern không?
-- Hashing/storage có phù hợp không?
-- Rate limit/challenge có phân tán theo account/source không?
-- Reset có revoke session và refresh token không?
+- Where could credentials have leaked?
+- Were there reuse or password spraying patterns?
+- Were hashing/storage mechanisms appropriate?
+- Were rate limits/challenges distributed across accounts/sources?
+- Did resets revoke sessions and refresh tokens?
 
-### MFA và passkey
+### MFA and Passkeys
 
-- Factor enrollment/removal có yêu cầu step-up không?
-- Push approval có number matching hoặc transaction context không?
-- Passkey registration kiểm tra challenge, origin và RP ID thế nào?
-- Recovery có bypass factor mạnh không?
-- User có nhận notification khi authenticator thay đổi không?
+- Did factor enrollment/removal require step-up?
+- Did push approvals use number matching or transaction context?
+- How did passkey registration validate challenge, origin, and RP ID?
+- Could recovery bypass strong factors?
+- Were users notified when authenticators changed?
 
-### Token và session
+### Tokens and Sessions
 
-- Issuer, audience, scope và token type có được kiểm tra không?
-- Token lifetime có quá dài không?
-- Refresh token rotation/reuse detection có hoạt động không?
-- Session ID có rotate sau login/step-up không?
-- Revoke có hiệu lực ở mọi resource server không?
+- Were issuer, audience, scope, and token type verified?
+- Were token lifetimes excessive?
+- Were refresh token rotation/reuse detection active?
+- Did session IDs rotate after login/step-up?
+- Did revocations take effect at all resource servers?
 
 ### Federation
 
-- Issuer và signing key có được quản lý theo trust domain không?
-- Claim mapping có thể cấp role quá rộng không?
-- OIDC state/nonce/PKCE hoặc SAML InResponseTo/replay có được kiểm tra không?
-- Key rotation và emergency trust suspension có runbook không?
+- Were issuers and signing keys managed per trust domain?
+- Could claim mapping grant overly broad roles?
+- Were OIDC `state`/`nonce`/PKCE or SAML `InResponseTo`/replay validated?
+- Did key rotation and emergency trust suspension have runbooks?
 
-### Workload identity
+### Workload Identity
 
-- Service có identity riêng không?
-- Secret/key có thể bị đọc từ workload khác không?
-- Certificate/short-lived token rotation có hoạt động không?
-- API scope/audience có giới hạn theo service không?
-- Deprovision có thu hồi downstream access không?
+- Did each service have a distinct identity?
+- Could secrets/keys be read by other workloads?
+- Was certificate/short-lived token rotation operational?
+- Were API scopes/audiences restricted per service?
+- Did deprovisioning revoke downstream access?
 
-## 16. Đánh giá communication và tác động người dùng
+## 16. Evaluating Communication and User Impact
 
-Communication là một phần của response, đặc biệt khi account hoặc dữ liệu cá nhân bị ảnh hưởng.
+Communication is part of response, especially when accounts or personal data are affected.
 
-### Nội dung cần review
+### Areas to Review
 
-- Người dùng/tenant được thông báo khi nào và qua kênh nào?
-- Thông báo có chính xác, dễ hiểu và không tiết lộ chi tiết giúp attacker không?
-- Có hướng dẫn reset/re-enroll an toàn không?
-- Support team có script và escalation path nhất quán không?
-- Có người dùng hợp lệ bị khóa hoặc mất authenticator không?
-- Có cập nhật cho leadership, privacy/legal và đối tác theo policy không?
-- Có tránh gửi token, password hoặc evidence thô qua kênh chat/email không?
+- When and through which channels were users/tenants notified?
+- Were notifications accurate, clear, and free of details aiding attackers?
+- Was safe reset/re-enrollment guidance provided?
+- Did support teams have consistent scripts and escalation paths?
+- Were legitimate users locked out or deprived of authenticators?
+- Were leadership, privacy/legal, and partners updated per policy?
+- Were chat/email channels kept free of tokens, passwords, or raw evidence?
 
-### Nguyên tắc
+### Principles
 
-Nói rõ điều đã xác nhận, điều đang điều tra và hành động người dùng cần làm. Không phóng đại phạm vi; cũng không khẳng định không có ảnh hưởng khi log thiếu. Thông báo bên ngoài cần được người có thẩm quyền review theo quy trình tổ chức.
+State clearly what is confirmed, what is under investigation, and what users need to do. Neither exaggerate scope nor claim zero impact when logs are missing. External communications require authorized review per organizational process.
 
-## 17. Tổ chức buổi post-incident review
+## 17. Facilitating the Post-Incident Review Meeting
 
-### Agenda tham khảo
+### Sample Agenda
 
-1. Mục tiêu, phạm vi và nguyên tắc blameless.
-2. Tóm tắt sự cố và impact đã xác nhận.
-3. Timeline dựa trên evidence.
-4. Detection và triage.
-5. Containment, eradication và recovery.
-6. Root cause và contributing factors.
+1. Objectives, scope, and blameless principles.
+2. Incident summary and confirmed impact.
+3. Evidence-based timeline.
+4. Detection and triage.
+5. Containment, eradication, and recovery.
+6. Root causes and contributing factors.
 7. Trust boundary/control gaps.
-8. Những gì hoạt động tốt và điều gì gây khó khăn.
-9. Corrective action và owner.
-10. Rủi ro còn lại, quyết định và follow-up.
+8. What worked well and what created friction.
+9. Corrective actions and owners.
+10. Residual risks, decisions, and follow-up.
 
-### Facilitator
+### Facilitator Practices
 
-- Gửi tài liệu trước để người tham gia chuẩn bị.
-- Tách fact, hypothesis và opinion.
-- Hỏi “điều kiện nào khiến hành động đó hợp lý lúc ấy?”.
-- Không dùng câu hỏi dẫn tới đổ lỗi.
-- Ghi nhận bất đồng và mức độ chắc chắn.
-- Chốt action owner, deadline và verification.
-- Không đưa secret/PII không cần thiết vào meeting notes.
+- Distribute pre-reads so participants come prepared.
+- Separate facts, hypotheses, and opinions.
+- Ask “what conditions made that action reasonable at the time?”
+- Avoid leading questions that assign blame.
+- Record disagreements and confidence levels.
+- Lock in action owners, deadlines, and verification methods.
+- Exclude unnecessary secrets/PII from meeting notes.
 
-### Câu hỏi hữu ích
+### Helpful Questions
 
-- Chúng ta kỳ vọng hệ thống sẽ làm gì?
-- Thực tế hệ thống đã làm gì?
-- Người vận hành nhìn thấy thông tin nào tại thời điểm quyết định?
-- Guardrail nào tồn tại và guardrail nào thiếu?
-- Điều gì giúp phát hiện hoặc containment nhanh hơn?
-- Điều gì có thể làm giảm blast radius lần sau?
+- What did we expect the system to do?
+- What did the system actually do?
+- What information was visible to operators when making decisions?
+- Which guardrails existed and which were missing?
+- What would have enabled faster detection or containment?
+- What would reduce blast radius next time?
 
-## 18. Corrective action: biến bài học thành thay đổi
+## 18. Corrective Actions: Turning Lessons into Change
 
-Review không hoàn chỉnh nếu kết thúc bằng danh sách khuyến nghị chung chung.
+A review is incomplete if it ends with a list of generic recommendations.
 
-### Action tốt cần có
+### Good Actions Require
 
-- **Mô tả cụ thể:** thay đổi code, policy, configuration, process hoặc training nào?
-- **Risk addressed:** contributing factor nào được xử lý?
-- **Owner:** một cá nhân/role chịu trách nhiệm điều phối.
-- **Priority:** dựa trên impact và likelihood.
-- **Due date:** thời hạn thực tế.
-- **Dependency:** team, migration, vendor hoặc approval cần thiết.
-- **Verification:** test, metric, evidence hoặc drill chứng minh hoàn thành.
-- **Rollback/contingency:** cách xử lý nếu thay đổi gây lỗi.
+- **Specific description:** what code, policy, configuration, process, or training changes?
+- **Risk addressed:** which contributing factor is mitigated?
+- **Owner:** a single person/role accountable for coordination.
+- **Priority:** based on impact and likelihood.
+- **Due date:** realistic deadline.
+- **Dependencies:** required teams, migrations, vendors, or approvals.
+- **Verification:** tests, metrics, evidence, or drills proving completion.
+- **Rollback/contingency:** how to handle failures caused by the change.
 - **Status:** open, in progress, blocked, done, verified.
 
-### Ví dụ action
+### Action Examples
 
-| Finding | Corrective action | Verification |
+| Finding | Corrective Action | Verification |
 | --- | --- | --- |
-| Refresh token reuse không bị phát hiện | Bật family reuse detection và revoke grant theo policy. | Replay test xác nhận reuse bị phát hiện và family bị revoke. |
-| Recovery method đổi không yêu cầu step-up | Bắt buộc re-authentication đủ assurance và notification. | Test recovery từ session cũ/thiết bị mới bị chặn khi thiếu step-up. |
-| Revocation propagation chậm | Thêm version invalidation và giảm cache TTL cho session nhạy cảm. | Đo revoke propagation dưới SLA ở mọi API node. |
-| Alert không nối login success với passkey enrollment | Bổ sung correlation rule và event fields. | Replay incident fixture tạo alert có đủ evidence. |
-| Workload dùng shared DB/API identity | Tách principal và thu hẹp scope theo service. | Negative test xác nhận service A không gọi được API của service B. |
+| Refresh token reuse undetected | Enable family reuse detection and revoke grants per policy. | Replay test confirms reuse is detected and family is revoked. |
+| Recovery method change lacks step-up | Enforce sufficient-assurance reauthentication and notification. | Test recovery change from old session/new device is blocked without step-up. |
+| Slow revocation propagation | Add version invalidation and shorten cache TTL for sensitive sessions. | Measure revocation propagation below SLA on every API node. |
+| Alert fails to correlate login success with passkey enrollment | Add correlation rule and event fields. | Replay incident fixture generates alert with full evidence. |
+| Workloads share DB/API identity | Split principals and narrow per-service scopes. | Negative test confirms service A cannot call service B's API. |
 
-### Tránh action mơ hồ
+### Avoid Vague Actions
 
-“Improve monitoring”, “train staff” hoặc “be more careful” không phải action đủ rõ. Hãy chỉ ra rule, control, tài liệu, workflow hoặc test nào thay đổi và cách chứng minh.
+“Improve monitoring,” “train staff,” or “be more careful” are not actionable. Specify which rule, control, doc, workflow, or test changes and how it is proven.
 
-## 19. Ưu tiên và quản lý action backlog
+## 19. Prioritizing and Managing the Action Backlog
 
-Không phải action nào cũng có thể hoàn thành ngay. Ưu tiên theo risk reduction, phạm vi, độ khẩn cấp và chi phí.
+Not every action can finish immediately. Prioritize by risk reduction, scope, urgency, and cost.
 
-### Phân loại
+### Categories
 
-- **Immediate:** containment hoặc control gap có thể tái khai thác ngay.
-- **Near-term:** sửa lỗi logic, policy, alert hoặc quyền trong sprint gần.
-- **Strategic:** thay đổi kiến trúc, federation model, identity platform hoặc migration.
-- **Accepted risk:** có owner, rationale, expiry/review date và approval.
+- **Immediate:** containment or control gaps immediately re-exploitable.
+- **Near-term:** logic, policy, alert, or permission fixes in upcoming sprints.
+- **Strategic:** architectural changes, federation models, identity platforms, or migrations.
+- **Accepted risk:** has owner, rationale, expiry/review date, and approval.
 
-### Theo dõi
+### Tracking
 
-- Không đóng action chỉ vì code đã merge.
-- Kiểm tra rollout trên mọi environment/replica.
-- Xác minh metric và test thực tế.
-- Ghi dependency và blocker.
-- Reopen nếu test thất bại hoặc incident tái diễn.
-- Gắn action với risk/finding và incident reference.
-- Review action quá hạn trong security governance.
+- Never close an action merely because code merged.
+- Verify rollout across all environments/replicas.
+- Verify real metrics and tests.
+- Document dependencies and blockers.
+- Reopen if tests fail or incidents recur.
+- Link actions to risks/findings and incident references.
+- Review overdue actions in security governance.
 
-### Completion khác verification
+### Completion vs. Verification
 
-Một ticket có trạng thái Done chưa chứng minh risk đã giảm. Cần evidence như test result, policy snapshot, metric trước/sau, tabletop hoặc production observation có kiểm soát.
+A ticket marked Done does not prove risk decreased. Require evidence such as test results, policy snapshots, before/after metrics, tabletops, or controlled production observations.
 
-## 20. Đo lường hiệu quả sau sự cố
+## 20. Measuring Post-Incident Effectiveness
 
-Metrics giúp xác định response và corrective action có cải thiện hay không.
+Metrics help determine whether response and corrective actions improved.
 
-| Metric | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | Interpretation |
 | --- | --- | --- |
-| MTTD | Mean Time to Detect. | Thời gian từ dấu hiệu bắt đầu tới detection; cần định nghĩa mốc đầu. |
-| MTTA | Mean Time to Acknowledge. | Thời gian từ alert tới người có trách nhiệm nhận xử lý. |
-| MTTC | Mean Time to Contain. | Thời gian tới khi truy cập trái phép bị chặn. |
-| MTTR | Mean Time to Recover/Resolve. | Cần định nghĩa rõ recover hay resolve trong tổ chức. |
-| Revocation propagation | Thời gian revoke tới khi mọi resource server từ chối. | Quan trọng với token/session compromise. |
-| Scope discovery time | Thời gian xác định account/tenant/resource bị ảnh hưởng. | Phản ánh chất lượng inventory và correlation. |
-| Evidence completeness | Tỷ lệ nguồn quan trọng có log/evidence usable. | Không chỉ đo số lượng event. |
-| Alert precision | Tỷ lệ alert được xác nhận là actionable theo tiêu chí. | Cần thống nhất disposition. |
-| Recurrence rate | Sự cố cùng nguyên nhân tái diễn. | Kiểm tra action có hiệu quả không. |
-| Action verification rate | Tỷ lệ corrective action có evidence xác minh. | Không chỉ đếm ticket Done. |
+| MTTD | Mean Time to Detect. | Time from earliest signal to detection; requires defining the start anchor. |
+| MTTA | Mean Time to Acknowledge. | Time from alert to owner acknowledgement. |
+| MTTC | Mean Time to Contain. | Time until unauthorized access is blocked. |
+| MTTR | Mean Time to Recover/Resolve. | Must explicitly distinguish recover vs. resolve in the organization. |
+| Revocation propagation | Time from revoke until every resource server rejects. | Crucial for token/session compromise. |
+| Scope discovery time | Time to determine affected accounts/tenants/resources. | Reflects inventory and correlation quality. |
+| Evidence completeness | Share of key sources with usable logs/evidence. | Not merely event counts. |
+| Alert precision | Share of alerts confirmed actionable per criteria. | Requires standardized dispositions. |
+| Recurrence rate | Incidents recurring from the same cause. | Tests whether actions worked. |
+| Action verification rate | Share of corrective actions with verification evidence. | Not merely counting Done tickets. |
 
-Không tối ưu một metric đơn lẻ. MTTD giảm nhưng false positive tăng mạnh có thể làm SOC quá tải. MTTR giảm bằng cách khóa mọi account có thể gây tác động lớn tới người dùng hợp lệ.
+Never optimize a single metric in isolation. Lowering MTTD while spiking false positives overwhelms the SOC. Lowering MTTR by locking out every account causes severe disruption to legitimate users.
 
-## 21. Mẫu báo cáo post-incident review
+## 21. Post-Incident Review Report Template
 
-Mẫu dưới đây có thể dùng làm cấu trúc tài liệu nội bộ.
+The template below can structure internal reports.
 
 ~~~text
 1. Incident overview
@@ -645,180 +645,180 @@ Mẫu dưới đây có thể dùng làm cấu trúc tài liệu nội bộ.
    - Tabletop or recovery drill:
 ~~~
 
-Báo cáo cần có bản chia sẻ phù hợp với từng audience. Executive summary không cần chứa raw forensic details; bản kỹ thuật có thể tham chiếu evidence store được kiểm soát.
+Reports need audience-appropriate versions. Executive summaries need not contain raw forensic details; technical reports can link to the controlled evidence store.
 
-## 22. Ví dụ thực tế: Account takeover qua recovery abuse
+## 22. Real-World Example: Account Takeover via Recovery Abuse
 
-Learning Platform phát hiện một học viên bị truy cập trái phép. Attacker có password đã bị lộ và tìm cách thay recovery method.
+Learning Platform detects unauthorized access to a learner account. The attacker obtained an exposed password and attempted to change the recovery method.
 
-### Diễn biến được xác nhận
+### Confirmed Sequence
 
-1. Nhiều login failure xuất hiện trước một login success.
-2. Login success dùng password nhưng không có step-up phù hợp với risk policy.
-3. Recovery email được thay đổi từ một session mới.
-4. Password reset được hoàn tất qua recovery channel.
-5. Session mới tiếp tục truy cập Enrollment và Transcript API.
-6. Alert chỉ được tạo sau khi phát hiện export dữ liệu bất thường.
-7. SOC revoke session và refresh-token family, sau đó suspend recovery workflow để điều tra.
-8. Team xác minh phạm vi account và resource đã truy cập.
+1. Multiple login failures appeared before a login success.
+2. Login success used a password without step-up matching risk policy.
+3. Recovery email was modified from the new session.
+4. Password reset completed via the recovery channel.
+5. The new session accessed the Enrollment and Transcript APIs.
+6. An alert fired only after anomalous data export detection.
+7. SOC revoked the session and refresh-token family, then suspended the recovery workflow to investigate.
+8. The team scoped affected accounts and accessed resources.
 
-### Phân tích contributing factors
+### Contributing Factors Analysis
 
-- Rate limit chủ yếu theo IP, chưa phát hiện pattern nhiều account.
-- Recovery method change không yêu cầu step-up đủ assurance.
-- Notification về thay đổi recovery gửi chậm.
-- Alert chưa correlate login success, recovery change và data export.
-- Downstream API cache authorization state lâu hơn mục tiêu.
-- Runbook revoke session không nêu cách xác minh mọi node đã nhận revoke.
+- Rate limiting was primarily IP-based, failing to detect multi-account patterns.
+- Recovery method changes did not require sufficient-assurance step-up.
+- Notifications for recovery changes were delayed.
+- Alerts did not correlate login success, recovery changes, and data exports.
+- Downstream APIs cached authorization state longer than targeted.
+- The session revocation runbook lacked steps to verify every node received the revocation.
 
-Không quy toàn bộ sự cố cho việc học viên dùng lại password. Cần xử lý các điều kiện khiến một credential bị lộ có thể dẫn tới thay đổi recovery và truy cập dữ liệu.
+Do not blame the entire incident on the learner reusing a password. Address the systemic conditions that allowed one exposed credential to lead to recovery modification and data access.
 
-### Corrective actions
+### Corrective Actions
 
 | Priority | Action | Verification |
 | --- | --- | --- |
-| P0 | Revoke session/token và xác minh downstream deny. | Test session cũ trên mọi API node bị từ chối. |
-| P1 | Step-up cho recovery method change. | Negative test từ session mới không đủ assurance. |
-| P1 | Correlate login, recovery và export event. | Replay fixture tạo alert trước khi export hoàn tất. |
-| P1 | Cải thiện rate limit theo account/source/tenant. | Password spraying test không vượt detection window. |
-| P2 | Cập nhật user notification và support runbook. | Tabletop recovery abuse và review support script. |
-| P2 | Đo revocation propagation. | Dashboard và SLO thể hiện thời gian thực tế. |
+| P0 | Revoke sessions/tokens and verify downstream denial. | Test old sessions rejected on every API node. |
+| P1 | Require step-up for recovery method changes. | Negative test from a fresh low-assurance session fails. |
+| P1 | Correlate login, recovery, and export events. | Replay fixture triggers alert before export completes. |
+| P1 | Improve rate limiting by account/source/tenant. | Password spraying test stays within detection window. |
+| P2 | Update user notifications and support runbook. | Recovery abuse tabletop and support script review. |
+| P2 | Measure revocation propagation. | Dashboard and SLO display real-time lag. |
 
-## 23. Ví dụ thực tế: Signing key hoặc federation trust compromise
+## 23. Real-World Example: Signing Key or Federation Trust Compromise
 
-Một signing key của IdP bị nghi lộ. Đây là sự cố có thể ảnh hưởng nhiều RP và tenant.
+An IdP signing key is suspected exposed. This incident can affect multiple RPs and tenants.
 
-### Review cần xác định
+### What the Review Must Determine
 
-- Key nào, issuer nào và environment nào bị ảnh hưởng?
-- Key có được dùng để ký token/assertion trái phép không?
-- RP nào đã tin key và trong khoảng thời gian nào?
-- JWKS/cache refresh có giới hạn hoặc stale quá lâu không?
-- Token lifetime và audience có làm tăng blast radius không?
-- Có cơ chế emergency key rotation và trust suspension không?
-- RP có nhận được revoke/trust-change signal không?
-- Audit có ghi key access, rotation và metadata change không?
+- Which key, issuer, and environment were affected?
+- Was the key used to sign unauthorized tokens/assertions?
+- Which RPs trusted the key and during what timeframe?
+- Were JWKS/cache refresh bounds or stale periods too long?
+- Did token lifetimes and audiences increase blast radius?
+- Were emergency key rotation and trust suspension mechanisms ready?
+- Did RPs receive revocation/trust-change signals?
+- Did audits record key accesses, rotations, and metadata changes?
 
 ### Recovery
 
-- Suspend trust/key theo incident plan.
-- Phát hành key mới qua KMS/HSM và quy trình được xác minh.
-- Cập nhật metadata và cache ở RP.
-- Revoke session/token/grant liên quan theo policy.
-- Xác minh key cũ không còn được chấp nhận.
-- Kiểm tra event và token đã phát hành trong khoảng nghi compromise.
-- Theo dõi lỗi login hợp lệ sau rotation để tránh tạo outage kéo dài.
+- Suspend trust/key per incident plan.
+- Issue a new key via KMS/HSM and verified workflows.
+- Update metadata and caches at RPs.
+- Revoke related sessions/tokens/grants per policy.
+- Verify the old key is no longer accepted.
+- Inspect events and tokens issued during the suspected compromise window.
+- Monitor legitimate login errors post-rotation to prevent prolonged outages.
 
-### Bài học
+### Lesson
 
-Không chỉ hỏi “đã rotate key chưa”. Cần kiểm tra toàn bộ consumer, metadata cache, token lifetime, audience, incident communication và khả năng xác minh key cũ đã bị loại bỏ.
+Do not ask only “was the key rotated?” Check all consumers, metadata caches, token lifetimes, audiences, incident communications, and verification that the old key is eliminated.
 
-## 24. Kiểm thử quy trình post-incident review
+## 24. Testing the Post-Incident Review Process
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | Test Method | Expected Result |
 | --- | --- | --- |
-| Account takeover | Dùng tabletop fixture với login, MFA và recovery events. | Timeline, scope và action có evidence. |
-| MFA bypass | Mô phỏng factor removal/recovery abuse. | Review nhận diện trust boundary và corrective action. |
-| Session compromise | Revoke session/token rồi kiểm tra downstream. | Revocation propagation được đo và xác minh. |
-| Federation key incident | Tabletop key compromise và emergency rotation. | RP, cache, token và communication được bao phủ. |
-| Workload identity leak | Mô phỏng secret/certificate compromise. | Principal revoke, scope review và downstream inventory đầy đủ. |
-| Deprovision gap | User bị deprovision nhưng một consumer giữ cache cũ. | Review phát hiện propagation SLA và reconciliation gap. |
-| Evidence gap | Tắt một nguồn log trong fixture. | Báo cáo nêu rõ unknown/limitation, không kết luận quá mức. |
-| Clock skew | Dùng event timestamp lệch giữa service. | Timeline phân biệt occurred_at/observed_at và nêu uncertainty. |
-| Duplicate event | Replay event trong audit pipeline. | Timeline không đếm sai và giữ evidence reference. |
-| Privacy review | Kiểm tra bản review report. | Không có password, token, OTP, private key hoặc PII thừa. |
-| Blameless facilitation | Tabletop có sai sót vận hành giả lập. | Review tập trung điều kiện, guardrail và cải thiện. |
-| Action quality | Đánh giá corrective action được đề xuất. | Mỗi action có owner, deadline, risk và verification. |
-| Action verification | Đóng ticket trước khi chạy test. | Review process không coi Done là Verified. |
-| Recurrence | Replay cùng failure mode sau remediation. | Regression test phát hiện hoặc control ngăn tái diễn. |
-| Stakeholder communication | Mô phỏng user/tenant notification. | Thông tin chính xác, được duyệt và không lộ evidence. |
-| Legal hold | Đặt hold cho evidence fixture. | Retention workflow không xóa dữ liệu đang được giữ. |
-| Recovery validation | Khôi phục account sau containment. | User access an toàn; session/credential cũ không hoạt động. |
-| Executive summary | Yêu cầu tóm tắt cho lãnh đạo. | Nêu impact, status, risk và action mà không có chi tiết thừa. |
+| Account takeover | Use tabletop fixture with login, MFA, and recovery events. | Timeline, scope, and actions have evidence. |
+| MFA bypass | Simulate factor removal/recovery abuse. | Review identifies trust boundaries and corrective actions. |
+| Session compromise | Revoke sessions/tokens, then check downstream. | Revocation propagation measured and verified. |
+| Federation key incident | Tabletop key compromise and emergency rotation. | RPs, caches, tokens, and communications covered. |
+| Workload identity leak | Simulate secret/certificate compromise. | Principal revocation, scope review, and downstream inventory complete. |
+| Deprovisioning gap | User deprovisioned while one consumer retains stale cache. | Review detects propagation SLA and reconciliation gap. |
+| Evidence gap | Disable one log source in fixture. | Report states unknowns/limitations without over-concluding. |
+| Clock skew | Skew event timestamps across services. | Timeline separates `occurred_at`/`observed_at` and notes uncertainty. |
+| Duplicate events | Replay events in audit pipeline. | Timeline avoids double-counting while retaining evidence references. |
+| Privacy review | Inspect review report. | Free of passwords, tokens, OTPs, private keys, or excess PII. |
+| Blameless facilitation | Tabletop includes simulated operator error. | Review focuses on conditions, guardrails, and improvements. |
+| Action quality | Evaluate proposed corrective actions. | Each action has owner, deadline, risk, and verification. |
+| Action verification | Close ticket before running tests. | Review process does not treat Done as Verified. |
+| Recurrence | Replay same failure mode post-remediation. | Regression test detects or control blocks recurrence. |
+| Stakeholder communication | Simulate user/tenant notification. | Accurate, approved, and free of exposed evidence. |
+| Legal hold | Place hold on evidence fixture. | Retention workflow does not purge held data. |
+| Recovery validation | Recover account post-containment. | User accesses safely; old sessions/credentials fail. |
+| Executive summary | Request leadership summary. | States impact, status, risk, and actions without excess detail. |
 
-## 25. Những lỗi review thường gặp
+## 25. Common Review Mistakes
 
-| Lỗi | Vì sao không hiệu quả | Cách cải thiện |
+| Mistake | Why Ineffective | Improvement |
 | --- | --- | --- |
-| Tìm người để đổ lỗi | Bỏ qua điều kiện hệ thống và guardrail. | Dùng blameless causal analysis. |
-| Chỉ kể lại timeline | Không giải thích vì sao control thất bại. | Phân tích trigger, contributing factor và impact amplifier. |
-| Kết luận quá mức | Biến giả thuyết thành fact. | Gắn confidence và evidence reference. |
-| Không xác định scope | Có thể bỏ sót tenant, token hoặc downstream resource. | Inventory principal, session, grant và data access. |
-| Chỉ đổi password | Session/token/recovery hoặc key khác vẫn còn. | Credential inventory và revoke theo từng loại. |
-| Bỏ qua detection gap | Sự cố tương tự vẫn có thể kéo dài. | Review event coverage, rule và routing. |
-| Action chung chung | Không thể xác minh hoàn thành. | Owner, deadline, test và measurable outcome. |
-| Đóng action khi merge code | Rollout hoặc behavior thực tế có thể chưa đúng. | Verification trên environment và production observation. |
-| Không audit communication | Người dùng nhận thông tin sai hoặc trễ. | Review channel, approval và support readiness. |
-| Lưu raw evidence vào tài liệu | Tăng nguy cơ lộ credential/PII. | Evidence reference và bản copy đã redact. |
-| Không theo dõi recurrence | Không biết remediation có hiệu quả không. | Regression, metric và review định kỳ. |
+| Hunting for someone to blame | Ignores systemic conditions and guardrails. | Use blameless causal analysis. |
+| Only narrating the timeline | Fails to explain why controls failed. | Analyze triggers, contributing factors, and impact amplifiers. |
+| Over-concluding | Turns hypotheses into facts. | Attach confidence levels and evidence references. |
+| Failing to scope | Misses tenants, tokens, or downstream resources. | Inventory principals, sessions, grants, and data access. |
+| Only changing password | Other sessions/tokens/recovery or keys persist. | Credential inventory and per-type revocation. |
+| Ignoring detection gaps | Similar incidents can persist undetected. | Review event coverage, rules, and routing. |
+| Vague actions | Impossible to verify completion. | Owners, deadlines, tests, and measurable outcomes. |
+| Closing actions on code merge | Actual rollout or behavior may be flawed. | Verify in environments and production observations. |
+| Failing to audit communication | Users receive inaccurate or late info. | Review channels, approvals, and support readiness. |
+| Putting raw evidence in docs | Increases credential/PII exposure risk. | Evidence references and redacted copies. |
+| Failing to track recurrence | Unclear if remediation worked. | Regressions, metrics, and periodic reviews. |
 
-## 26. Checklist post-incident review
+## 26. Post-Incident Review Checklist
 
-- [ ] Trigger review và phạm vi đã được xác định.
-- [ ] Facilitator, investigator, system owner và action owner đã rõ.
-- [ ] Evidence được bảo toàn, có provenance và quyền truy cập.
-- [ ] Timeline có timezone, source, confidence và uncertainty.
-- [ ] Impact được phân tích theo account, principal, tenant, credential, session, token, resource và data.
-- [ ] Confirmed impact được tách khỏi potential impact.
-- [ ] Detection, triage, escalation và response latency được đánh giá.
-- [ ] Containment/eradication bao phủ session, token, grant, authenticator, key và workload khi liên quan.
-- [ ] Recovery được xác minh ở mọi downstream trust boundary.
-- [ ] Root cause và contributing factors dựa trên evidence, không đổ lỗi.
-- [ ] Trust boundary và authorization assumptions được xem xét.
-- [ ] Communication và user recovery được đánh giá.
-- [ ] Corrective action có risk, owner, priority, deadline và dependency.
-- [ ] Mỗi action có verification evidence và rollback/contingency.
-- [ ] Residual risk có owner, approval và review date.
-- [ ] Audit/evidence report không chứa raw secret hoặc PII không cần thiết.
-- [ ] Có regression test, tabletop hoặc recovery drill.
-- [ ] Metrics trước/sau được định nghĩa.
-- [ ] Action được theo dõi tới Verified, không chỉ Done.
-- [ ] Có review recurrence và cập nhật runbook/detection.
+- [ ] Review trigger and scope defined.
+- [ ] Facilitator, investigator, system owners, and action owners assigned.
+- [ ] Evidence preserved with provenance and access controls.
+- [ ] Timeline includes timezones, sources, confidence, and uncertainty.
+- [ ] Impact analyzed by account, principal, tenant, credential, session, token, resource, and data.
+- [ ] Confirmed impact separated from potential impact.
+- [ ] Detection, triage, escalation, and response latency evaluated.
+- [ ] Containment/eradication covers sessions, tokens, grants, authenticators, keys, and workloads as applicable.
+- [ ] Recovery verified across all downstream trust boundaries.
+- [ ] Root causes and contributing factors grounded in evidence, blameless.
+- [ ] Trust boundaries and authorization assumptions examined.
+- [ ] Communication and user recovery evaluated.
+- [ ] Corrective actions specify risk, owner, priority, deadline, and dependencies.
+- [ ] Every action has verification evidence and rollback/contingency.
+- [ ] Residual risks have owner, approval, and review date.
+- [ ] Audit/evidence reports free of raw secrets or unnecessary PII.
+- [ ] Regression tests, tabletops, or recovery drills scheduled.
+- [ ] Before/after metrics defined.
+- [ ] Actions tracked to Verified, not just Done.
+- [ ] Recurrence review and runbook/detection updates completed.
 
-## 27. Tự kiểm tra
+## 27. Self-Check
 
-**Câu 1.** Mục tiêu chính của post-incident review là gì?
+**Question 1.** What is the primary objective of a post-incident review?
 
-**Đáp án:** Hiểu điều gì xảy ra, điều kiện nào dẫn đến sự cố, tác động và hiệu quả response; chuyển bài học thành cải thiện có thể kiểm chứng để giảm tái diễn và blast radius.
+**Answer:** Understand what happened, what conditions enabled the incident, its impact, and response effectiveness; convert lessons into verifiable improvements to reduce recurrence and blast radius.
 
-**Câu 2.** Post-incident review khác forensic investigation thế nào?
+**Question 2.** How does a post-incident review differ from a forensic investigation?
 
-**Đáp án:** Forensic investigation thu thập và phân tích bằng chứng để xác định sự thật/phạm vi; post-incident review dùng kết quả đó để cải thiện hệ thống, quy trình và response.
+**Answer:** Forensic investigation collects and analyzes evidence to establish facts/scope; post-incident review uses those findings to improve systems, workflows, and response.
 
-**Câu 3.** Vì sao cần phân biệt confirmed impact và potential impact?
+**Question 3.** Why distinguish confirmed impact from potential impact?
 
-**Đáp án:** Vì thiếu log hoặc evidence không chứng minh rằng truy cập không xảy ra. Phân loại giúp báo cáo chính xác mức chắc chắn và tránh kết luận quá mức.
+**Answer:** Because missing logs or evidence do not prove access did not happen. Classification accurately communicates certainty and avoids over-concluding.
 
-**Câu 4.** Actor và subject có thể khác nhau trong sự cố identity không?
+**Question 4.** Can actor and subject differ in an identity incident?
 
-**Đáp án:** Có. Ví dụ helpdesk operator là actor thực hiện reset authenticator; học viên là subject bị tác động.
+**Answer:** Yes. For example, a help desk operator is the actor performing an authenticator reset; the learner is the affected subject.
 
-**Câu 5.** Vì sao đổi password chưa chắc khắc phục account takeover?
+**Question 5.** Why is changing a password unlikely to resolve an account takeover on its own?
 
-**Đáp án:** Session, refresh token, OAuth grant, passkey, recovery method hoặc workload credential có thể vẫn còn hiệu lực. Cần inventory và revoke từng loại liên quan.
+**Answer:** Sessions, refresh tokens, OAuth grants, passkeys, recovery methods, or workload credentials may remain active. You must inventory and revoke each related type.
 
-**Câu 6.** Root cause analysis có nên kết thúc bằng “nhân viên thao tác sai” không?
+**Question 6.** Should root cause analysis end with “employee made a mistake”?
 
-**Đáp án:** Không. Cần phân tích thông tin, quyền, guardrail, giao diện, quy trình và điều kiện hệ thống khiến hành động đó có thể xảy ra; vẫn giữ accountability cho corrective action.
+**Answer:** No. Analyze the information, permissions, guardrails, interfaces, processes, and systemic conditions that allowed the action; still maintain accountability for corrective actions.
 
-**Câu 7.** Một corrective action tốt cần có gì?
+**Question 7.** What must a good corrective action contain?
 
-**Đáp án:** Mô tả cụ thể, risk addressed, owner, priority, deadline, dependency và verification evidence; có rollback/contingency nếu phù hợp.
+**Answer:** Specific description, risk addressed, owner, priority, deadline, dependencies, and verification evidence; plus rollback/contingency if appropriate.
 
-**Câu 8.** Vì sao cần đo revocation propagation?
+**Question 8.** Why measure revocation propagation?
 
-**Đáp án:** Token/session có thể được cache ở nhiều API node. Đo thời gian từ revoke tới khi mọi resource server từ chối giúp xác minh containment thực tế.
+**Answer:** Tokens/sessions may be cached across many API nodes. Measuring the time from revocation until every resource server rejects validates real containment.
 
-**Câu 9.** Action ticket đã Done có đồng nghĩa risk đã được xử lý không?
+**Question 9.** Does an action ticket marked Done mean the risk is resolved?
 
-**Đáp án:** Không. Cần kiểm tra rollout và chạy test/metric/drill để xác minh control hoạt động; chỉ khi có evidence mới đánh dấu Verified.
+**Answer:** No. Verify rollout and run tests/metrics/drills to confirm the control works; mark Verified only with evidence.
 
-**Câu 10.** Audit record có chứng minh người sở hữu account thực sự điều khiển thiết bị không?
+**Question 10.** Does an audit record prove the account owner actually controlled the device?
 
-**Đáp án:** Không tự nó. Record liên kết hành động với principal và nguồn đã xác thực; session theft, malware hoặc shared device có thể khiến người điều khiển thực tế khác chủ tài khoản.
+**Answer:** Not by itself. Records link actions to an authenticated principal and source; session theft, malware, or shared devices can mean the actual operator differs from the account owner.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Post-incident review** biến một sự cố đã được kiểm soát thành cơ hội cải thiện hệ thống. Với authentication, cần dựng timeline và scope từ evidence đáng tin, xem xét credential, MFA/passkey, token/session, federation, workload identity, recovery và revocation xuyên các trust boundary.
+A **post-incident review** turns a contained incident into an opportunity for systemic improvement. For authentication, build timelines and scope from trustworthy evidence, examining credentials, MFA/passkeys, tokens/sessions, federation, workload identities, recovery, and revocation across trust boundaries.
 
-Phân biệt fact với hypothesis, confirmed impact với potential impact; tìm contributing factors thay vì quy mọi thứ về một cá nhân. Corrective action phải có owner, deadline, priority và cách xác minh; ticket Done chưa đồng nghĩa risk đã giảm. Bảo vệ chain of custody, privacy và secret trong toàn bộ review. **Một review thành công khi hệ thống thay đổi theo cách có thể kiểm chứng và sự cố tương tự khó tái diễn hoặc gây thiệt hại nhỏ hơn.**
+Separate facts from hypotheses, confirmed impact from potential impact; look for contributing factors rather than blaming an individual. Corrective actions require owners, deadlines, priorities, and verification; a Done ticket does not mean risk decreased. Protect chain of custody, privacy, and secrets throughout the review. **A review succeeds when systems change in verifiable ways so similar incidents are less likely to recur or cause smaller harm.**

@@ -1,77 +1,77 @@
-# Approval và execution tách nhau: phân tách phê duyệt với thực thi trong authorization
+# Separating approval and execution: decoupling approval from execution in authorization
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong một hệ thống có thao tác nhạy cảm, người có thể **đề nghị** thay đổi không nên mặc nhiên được **phê duyệt** đề nghị đó. Ngay cả khi đã được phê duyệt, thao tác **thực thi** cũng không phải quyền chung cho mọi người hoặc mọi dữ liệu. Phải xác minh người thực thi, đúng nội dung đã phê duyệt, đúng tài nguyên, đúng tenant, đúng thời điểm và trạng thái hiện hành.
+In a system with sensitive operations, someone who can **propose** a change should not automatically be allowed to **approve** that proposal. Even after approval, the **execution** operation is not a blanket permission for everyone or every piece of data. The system must verify the executor, the exact approved content, the target resource, the tenant, the timestamp, and the current state.
 
-**Separation of Duties (SoD)** là nguyên tắc **phân tách nhiệm vụ** để một chủ thể không thể đơn phương hoàn thành toàn bộ chuỗi hành động nhạy cảm khi chính sách đòi hỏi kiểm soát độc lập. Chủ đề **“Approval và execution tách nhau”** đi sâu vào ranh giới giữa **quyết định phê duyệt** và **quyền thực hiện thay đổi**: chúng là hai hành động riêng, có principal, permission, thời điểm và bằng chứng riêng.
+**Separation of Duties (SoD)** is the principle of **separating responsibilities** so a single subject cannot unilaterally complete an entire sensitive action chain when policy requires independent controls. The topic **"Separating approval and execution"** examines the boundary between **the approval decision** and **the permission to execute a change**: they are two separate actions with distinct principals, permissions, timestamps, and evidence.
 
-Bài thuộc chương **Separation of duties** trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung kết hợp mô hình **subject–action–resource–context**, RBAC, ABAC, quyền theo đối tượng/tenant, kiểm tra server-side, quản lý policy, kiểm toán và kiểm thử lỗi truy cập.
+This lesson belongs to the **Separation of duties** chapter in the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Its content combines the **subject–action–resource–context** model, RBAC, ABAC, object/tenant-scoped permissions, server-side enforcement, policy management, auditing, and access-vulnerability testing.
 
-Học xong, bạn có thể:
+After completing this lesson, you can:
 
-1. Giải thích khác nhau giữa **requester/maker**, **approver/checker** và **executor/doer**.
-2. Phân biệt **static SoD** (chặn tổ hợp role) với **dynamic/transaction SoD** (chặn cùng chủ thể ở các bước trên một giao dịch).
-3. Viết policy tách `propose`, `approve` và `execute` bằng canonical action cụ thể.
-4. Gắn approval với **tenant, resource, action, người tham gia, nội dung đề xuất, phiên bản và thời hạn**.
-5. Thực thi qua PEP/PDP/PIP và transaction guard, kiểm tra lại điều kiện trước khi commit.
-6. Chống self-approval, self-execution khi policy cấm, approval replay, TOCTOU, stale cache và confused deputy qua worker.
-7. Thiết kế ma trận kiểm thử không chỉ dựa trên HTTP status mà còn xác minh **không có side effect trái quyền**.
+1. Explain the differences between **requester/maker**, **approver/checker**, and **executor/doer**.
+2. Distinguish **static SoD** (blocking conflicting role combinations) from **dynamic/transaction SoD** (blocking the same subject across steps of a single transaction).
+3. Write policies separating `propose`, `approve`, and `execute` using specific canonical actions.
+4. Bind approvals to **tenant, resource, action, participants, proposed content, version, and expiration**.
+5. Enforce via PEP/PDP/PIP and transaction guards, rechecking conditions before commit.
+6. Prevent self-approval, self-execution when forbidden by policy, approval replay, TOCTOU, stale caches, and confused deputies via workers.
+7. Design a test matrix that does not rely solely on HTTP status codes, but also verifies **no unauthorized side effects**.
 
-## 1. Tách approval và execution nghĩa là gì?
+## 1. What does separating approval and execution mean?
 
-Giả sử nền tảng học tập có một **điều chỉnh điểm đã chốt**. Điểm đã công bố cần thủ tục thay đổi minh bạch:
+Suppose a learning platform has a **finalized grade correction**. Published grades require a transparent change procedure:
 
 ```text
-Bước 1 — PROPOSE:
-  Giảng viên An đề nghị sửa điểm học viên từ 7.5 lên 8.5.
+Step 1 — PROPOSE:
+  Instructor An proposes changing a student's grade from 7.5 to 8.5.
 
-Bước 2 — APPROVE:
-  Quản lý học vụ Bình kiểm tra và duyệt đúng đề nghị đó.
+Step 2 — APPROVE:
+  Academic manager Binh reviews and approves that exact proposal.
 
-Bước 3 — EXECUTE:
-  Nhân viên vận hành Chi áp dụng thay đổi đã duyệt,
-  sau khi xác minh quyền và trạng thái hiện hành.
+Step 3 — EXECUTE:
+  Operations staff Chi applies the approved change,
+  after verifying current permissions and state.
 ```
 
-Đây là ví dụ **ba vai trò tách biệt** (*maker–checker–executor*). Nhưng không phải tổ chức nào cũng cần ba người cho mọi thao tác.
+This is an example of **three separate roles** (*maker–checker–executor*). However, not every organization needs three people for every operation.
 
-| Mô hình | Người đề xuất | Người phê duyệt | Người thực thi | Mức tách biệt |
+| Model | Proposer | Approver | Executor | Level of separation |
 | --- | --- | --- | --- | --- |
-| **Hai người (maker–checker)** | An | Bình | An, sau khi Bình duyệt | An không tự duyệt; An có thể thực thi nếu policy cho phép |
-| **Ba người** | An | Bình | Chi | Cấm cùng một người làm hai/ba nhiệm vụ trong giao dịch |
-| **Quorum** | An | Bình và Chi | Người thực thi được cấp quyền riêng | Cần nhiều approver độc lập theo số phiếu/điều kiện |
-| **Phê duyệt có điều kiện** | An | Bình | Một service được ủy nhiệm trong phạm vi đề nghị | Service không được vượt scope hoặc chạy vô hạn |
+| **Two-person (maker–checker)** | An | Binh | An, after Binh approves | An cannot self-approve; An may execute if policy permits |
+| **Three-person** | An | Binh | Chi | Forbids the same person from performing two/three duties in a transaction |
+| **Quorum** | An | Binh and Chi | Separately authorized executor | Requires multiple independent approvers per vote count/conditions |
+| **Conditional approval** | An | Binh | A delegated service within the proposal scope | Service must not exceed scope or run indefinitely |
 
-**Điểm quan trọng:** “approval và execution tách nhau” không nhất thiết đồng nghĩa luôn phải có ba tài khoản. Nó có nghĩa **hai hành động và hai kiểm soát quyền phải độc lập về semantics**; khi policy yêu cầu người phê duyệt **khác** người thực thi, phải kiểm tra ràng buộc danh tính đó. Khi policy cho phép maker tự execute sau checker độc lập, phải ghi rõ điều kiện.
+**Key point:** "Separating approval and execution" does not necessarily mean always requiring three accounts. It means **the two actions and two permission checks must be semantically independent**; when policy requires the approver to **differ from** the executor, that identity constraint must be checked. When policy lets the maker execute after an independent checker approves, those conditions must be explicitly stated.
 
-### Authentication không thay authorization
+### Authentication does not replace authorization
 
-Một session hợp lệ chỉ chứng minh người đang đăng nhập là ai. Nó không tự chứng minh người đó được `grade:approve_correction` hoặc `grade:apply_correction`, càng không chứng minh approval gắn đúng giao dịch.
+A valid session only proves who is logged in. It does not prove that person holds `grade:approve_correction` or `grade:apply_correction`, let alone that an approval binds to the exact transaction.
 
-## 2. Vì sao không nên gộp “approve và execute” thành một quyền?
+## 2. Why shouldn't "approve and execute" be merged into one permission?
 
-Cách sai thường gặp:
+A common mistake:
 
 ```ts
-// SAI: đã có role admin thì vừa duyệt vừa ghi kết quả.
+// WRONG: having the admin role means both approving and writing the result.
 if (user.isAdmin) {
   await approveProposal(proposalId);
   await applyGradeChange(proposalId);
 }
 ```
 
-Rủi ro:
+Risks:
 
-- **Tự phê duyệt:** người tạo đề nghị tự tạo chứng cứ được duyệt.
-- **Thiếu kiểm soát độc lập:** một người có cả hai role thực hiện toàn bộ giao dịch.
-- **Gán sai nội dung:** approval chỉ nói “đã duyệt” nhưng thay giá trị khác.
-- **Dùng sai tenant/tài nguyên:** approval của khóa học A áp lên khóa học B.
-- **Thực thi với quyền đã hết hạn:** role hoặc approval bị thu hồi trước commit.
-- **Lạm dụng service account:** executor service có quyền DB rộng hơn người được ủy nhiệm.
-- **Audit không phân biệt:** log “approved=true” không biết ai duyệt, ai thực thi, thay đổi nào được áp dụng.
+- **Self-approval:** the proposer creates their own approval evidence.
+- **Lack of independent control:** one person holding both roles completes the entire transaction.
+- **Wrong content binding:** the approval merely says "approved" while another value is substituted.
+- **Wrong tenant/resource:** an approval from course A is applied to course B.
+- **Executing with expired permissions:** role or approval was revoked before commit.
+- **Service account abuse:** an executor service holds broader DB rights than the delegating user.
+- **Undifferentiated audits:** a log entry `"approved=true"` hides who approved, who executed, and what change was applied.
 
-Nên tách rõ canonical action:
+Canonical actions should be explicitly separated:
 
 ```text
 grade:propose_correction
@@ -82,136 +82,136 @@ grade:apply_correction
 grade:read_correction_history
 ```
 
-**Được quyền approve không tự đồng nghĩa có quyền execute**, và ngược lại. Một người có role thực thi vẫn phải có **approval hợp lệ cho giao dịch cụ thể**.
+**Holding approve permission does not imply holding execute permission**, and vice versa. Someone with an execute role still needs a **valid approval for that specific transaction**.
 
-## 3. Subject–action–resource–context ở từng bước
+## 3. Subject–action–resource–context at each step
 
-Một permission phải được xét trong ngữ cảnh của **lần thực hiện action**.
+A permission must be evaluated in the context of **the specific action execution**.
 
-| Bước | Subject | Action | Resource | Context cần xem |
+| Step | Subject | Action | Resource | Context to inspect |
 | --- | --- | --- | --- | --- |
-| Tạo đề nghị | Giảng viên An | `grade:propose_correction` | Enrollment/grade thuộc course 42 | An được phân công, trạng thái đã chốt, lý do hợp lệ |
-| Duyệt | Quản lý Bình | `grade:approve_correction` | Proposal P-77 và enrollment đích | Bình có quyền ở course/tenant, khác maker, proposal còn submitted |
-| Thực thi | Người vận hành Chi | `grade:apply_correction` | Proposal P-77, enrollment đích | Chi có quyền execute, khác checker theo policy, approval đúng nội dung/phiên bản/chưa hết hạn |
-| Thu hồi | Người đủ thẩm quyền | `grade:revoke_approval` | Approval A-77 | Trạng thái chưa applied, scope và lý do thu hồi |
-| Xem lịch sử | Auditor | `grade:read_correction_history` | Audit records | Phạm vi tenant, dữ liệu nhạy cảm và field permission |
+| Create proposal | Instructor An | `grade:propose_correction` | Enrollment/grade in course 42 | An is assigned, grade finalized, valid reason |
+| Approve | Manager Binh | `grade:approve_correction` | Proposal P-77 and target enrollment | Binh has course/tenant permission, differs from maker, proposal still submitted |
+| Execute | Operator Chi | `grade:apply_correction` | Proposal P-77, target enrollment | Chi has execute permission, differs from checker per policy, approval matches content/version/not expired |
+| Revoke | Authorized person | `grade:revoke_approval` | Approval A-77 | Not yet applied, valid scope and revocation reason |
+| View history | Auditor | `grade:read_correction_history` | Audit records | Tenant scope, sensitive data, and field permissions |
 
-Trong mỗi bước, **resource không chỉ là ID**: phải kiểm tra tenant, quan hệ đối tượng, trạng thái, owner/assignment và các điều kiện ABAC.
+At each step, **a resource is not just an ID**: verify tenant, object relationships, state, owner/assignment, and ABAC conditions.
 
-### Quyết định approval không phải quyết định authorization vĩnh viễn
+### An approval decision is not a permanent authorization decision
 
-Approval là **bằng chứng workflow** cho một thay đổi được chấp thuận. Authorization là **quyết định hiện tại** xem một actor có thể thực hiện một action trên resource/context. Một approval hợp lệ chưa đủ nếu:
+An approval is **workflow evidence** for an accepted change. Authorization is a **current decision** on whether an actor may execute an action given resource/context. Even a valid approval is insufficient if:
 
-- Executor không có permission `grade:apply_correction`.
-- Executor chính là approver trong policy cấm tự duyệt–tự thực thi.
-- Proposal/grade đã thay đổi so với nội dung được duyệt.
-- Giao dịch chuyển tenant hoặc resource không còn thuộc scope.
-- Approval bị revoke/expire/consume.
-- Việc ghi vi phạm invariants mới tại thời điểm commit.
+- The executor lacks `grade:apply_correction`.
+- The executor is the approver under a policy prohibiting approve-and-execute by the same person.
+- The proposal/grade changed relative to the approved content.
+- The transaction moved tenants or the resource is no longer in scope.
+- The approval was revoked/expired/consumed.
+- Writing violates new invariants at commit time.
 
-## 4. Static SoD và Dynamic SoD
+## 4. Static SoD and Dynamic SoD
 
-**Static Separation of Duties (SSD)** hạn chế **tổ hợp vai trò** được gán cho một principal. Ví dụ policy có thể cấm một user đồng thời giữ role `payment_approver` và `payment_executor`.
+**Static Separation of Duties (SSD)** restricts **combinations of roles** assigned to a principal. For example, a policy may forbid a user from simultaneously holding `payment_approver` and `payment_executor`.
 
-**Dynamic Separation of Duties (DSD)** hạn chế **vai trò/action được kích hoạt hoặc thực hiện trong cùng phiên/giao dịch**. Một user có thể giữ hai permission vì nhu cầu vận hành, nhưng không được duyệt rồi thực thi **cùng yêu cầu** nếu policy cấm.
+**Dynamic Separation of Duties (DSD)** restricts **roles/actions activated or executed within the same session/transaction**. A user may hold both permissions for operational needs, yet must not approve and then execute **the same request** if policy forbids it.
 
-| Hình thức | Kiểm tra ở đâu? | Ví dụ | Điểm cần lưu ý |
+| Form | Where checked? | Example | Key point |
 | --- | --- | --- | --- |
-| SSD — role assignment | IAM/PAP khi gán role | Không cấp cả approver và executor cho một tài khoản | Giảm rủi ro từ gốc nhưng có thể khó vận hành |
-| DSD — role activation | Khi kích hoạt role/session | Không cho kích hoạt hai vai trò xung đột cùng phiên | Cần biết role thực sự được dùng |
-| Transaction-level SoD | PDP/PEP theo proposal/approval | `approverId != executorId` cho P-77 | Cần binding và identity đã xác minh |
-| Multi-party approval | Workflow/quorum | Hai approver khác nhau phải chấp thuận | Không đếm hai session của cùng người |
-| Policy-independent reviewer | Governance review | Reviewer không phải proposer, không phải beneficiary | Có thể cần xét xung đột lợi ích |
+| SSD — role assignment | IAM/PAP at role assignment | Do not grant both approver and executor to one account | Reduces risk at the root, though may hinder operations |
+| DSD — role activation | At role/session activation | Prevent activating two conflicting roles in one session | Must know which role is actually active |
+| Transaction-level SoD | PDP/PEP per proposal/approval | `approverId != executorId` for P-77 | Needs bindings and verified identities |
+| Multi-party approval | Workflow/quorum | Two different approvers must consent | Do not count two sessions of one person |
+| Policy-independent reviewer | Governance review | Reviewer is neither proposer nor beneficiary | May need conflict-of-interest checks |
 
-**Không chỉ xem role:** một người có hai tài khoản, shared account hoặc identity mapping không đầy đủ có thể phá giả định độc lập. Nếu hệ thống yêu cầu độc lập theo **con người thực**, cần quy tắc quản lý định danh và chống tài khoản dùng chung; so sánh hai chuỗi user ID chỉ là điều kiện kỹ thuật tối thiểu.
+**Do not look only at roles:** one person with two accounts, shared accounts, or incomplete identity mappings can break independence assumptions. If the system requires independence by **real human**, identity governance and rules against shared accounts are needed; comparing two user ID strings is only a minimal technical check.
 
-### Không phải mọi action đều cần SSD
+### Not every action needs SSD
 
-Tổ chức nhỏ có thể cho phép một người giữ cả role maker và executor để bảo đảm vận hành, nhưng yêu cầu **checker độc lập cho từng transaction**. Chính sách phải thể hiện sự lựa chọn; không tự thiết lập ngưỡng khắt khe hay lỏng hơn mà không có căn cứ nghiệp vụ.
+A small organization may allow one person to hold both maker and executor roles for operational continuity, while requiring **an independent checker per transaction**. Policies must reflect that choice; never set thresholds stricter or looser without business justification.
 
-## 5. State machine của quy trình đề nghị–duyệt–thực thi
+## 5. State machine of the propose–approve–execute workflow
 
-Luồng có trạng thái rõ giúp tránh endpoint “update status” bỏ qua action và approval.
+An explicit stateful flow prevents "update status" endpoints from bypassing actions and approvals.
 
 ```mermaid
 flowchart TD
     D[Draft] -->|submit| S[Submitted]
     S -->|reject| R[Rejected]
-    S -->|approve đúng scope| A[Approved]
+    S -->|approve within scope| A[Approved]
     S -->|withdraw| W[Withdrawn]
     A -->|revoke| V[Revoked]
     A -->|expiry| E[Expired]
-    A -->|execute với guard| C[Applied]
+    A -->|execute with guard| C[Applied]
     A -->|resource/policy conflict| K[Conflict / Needs re-review]
     K -->|new proposal| D
-    C --> X[Audit + outbox, không replay]
+    C --> X[Audit + outbox, no replay]
 ```
 
-Một state machine không đủ nếu user được tùy ý gửi:
+A state machine is insufficient if users can arbitrarily send:
 
 ```http
 PATCH /grade-corrections/P-77
 {"status":"applied"}
 ```
 
-và repository lưu nguyên dữ liệu. Các chuyển trạng thái nhạy cảm cần **canonical action riêng** cùng PEP; state transition chỉ xảy ra trong domain service được bảo vệ.
+and the repository persists it verbatim. Sensitive state transitions need **dedicated canonical actions** with PEPs; state transitions occur only inside protected domain services.
 
-### Chuyển trạng thái theo quyền
+### Permission-based state transitions
 
-| From | To | Action | Chủ thể hợp lệ theo ví dụ |
+| From | To | Action | Valid subject in example |
 | --- | --- | --- | --- |
-| Draft | Submitted | `grade:propose_correction` | Maker được phân công |
-| Submitted | Approved | `grade:approve_correction` | Checker độc lập, đủ quyền |
-| Submitted | Rejected | `grade:reject_correction` | Checker đủ quyền |
-| Approved | Revoked | `grade:revoke_approval` | Người có quyền thu hồi, trước khi applied |
-| Approved | Applied | `grade:apply_correction` | Executor có quyền, approval và resource vẫn hợp lệ |
-| Applied | Applied lần hai | Không phải chuyển trạng thái mới | Bị chặn bởi idempotency/consumed state |
+| Draft | Submitted | `grade:propose_correction` | Assigned maker |
+| Submitted | Approved | `grade:approve_correction` | Independent, authorized checker |
+| Submitted | Rejected | `grade:reject_correction` | Authorized checker |
+| Approved | Revoked | `grade:revoke_approval` | Authorized revoker, before applied |
+| Approved | Applied | `grade:apply_correction` | Authorized executor, approval and resource still valid |
+| Applied | Applied a second time | Not a new state transition | Blocked by idempotency/consumed state |
 
-## 6. Hai quy tắc “khác người” phải được viết rõ
+## 6. Two "different person" rules must be stated explicitly
 
-Có nhiều cặp danh tính:
+There are multiple identity pairs:
 
 ```text
-requesterId = ai tạo đề nghị
-approverId  = ai phê duyệt
-executorId  = ai áp thay đổi
-beneficiaryId = ai hưởng lợi hoặc bị tác động
+requesterId   = who created the proposal
+approverId    = who approved
+executorId    = who applied the change
+beneficiaryId = who benefits or is impacted
 ```
 
-Các điều kiện thường được dùng:
+Commonly used conditions:
 
 ```text
 approverId != requesterId
 executorId != approverId
-executorId != requesterId  // CHỈ nếu policy đòi ba người độc lập
-approverId != beneficiaryId // khi policy coi đây là xung đột lợi ích
+executorId != requesterId  // ONLY if policy requires three independent people
+approverId != beneficiaryId // when policy treats this as a conflict of interest
 ```
 
-**Không biến quy tắc phụ thuộc nghiệp vụ thành mặc định của mọi tổ chức.** Ví dụ:
+**Do not turn business-dependent rules into universal defaults for every organization.** For example:
 
-- Maker–checker hai người: `approverId != requesterId`, maker có thể execute.
-- Ba vai trò độc lập: mọi cặp `requester/approver/executor` đều khác.
-- Thao tác hoàn tiền: người duyệt còn có thể phải khác **người nhận tiền**, kể cả không phải maker.
-- Hành động quản trị policy: người viết rule không nên tự approve/publish rule đó khi policy yêu cầu independent review.
+- Two-person maker–checker: `approverId != requesterId`, maker may execute.
+- Three independent roles: every pair among `requester/approver/executor` differs.
+- Refund operations: approver may also need to differ from **the payee**, even if not the maker.
+- Policy administration: rule author should not self-approve/publish that rule when policy requires independent review.
 
-Ở ví dụ chính của bài, ta chọn **ba người độc lập** để minh họa quy trình rủi ro cao. Những bài toán khác cần policy cụ thể.
+In this lesson's primary example, we choose **three independent people** to illustrate a high-risk process. Other domains need tailored policies.
 
-### “Khác role” không chứng minh “khác người”
+### "Different roles" does not prove "different people"
 
-Hai role khác nhau có thể cùng gán vào một user. Không thể viết:
+Two different roles can be assigned to the same user. Never write:
 
 ```ts
-// Sai: có hai role không chứng minh hai người độc lập.
+// Wrong: having two roles does not prove two independent people.
 if (roles.has("approver") && roles.has("executor")) {
   return "safe_two_person_control";
 }
 ```
 
-Cần ID người thực sự tham gia, nguồn xác thực, quan hệ với proposal và permission của mỗi bước.
+You need the real participating person's ID, authentication provenance, relationship to the proposal, and permissions at each step.
 
-## 7. Approval phải được bind vào giao dịch cụ thể
+## 7. Approvals must bind to a specific transaction
 
-Approval không phải cờ `approved=true` dùng chung. Mỗi approval cần đủ thông tin chứng minh **điều gì được duyệt**.
+An approval is not a generic `approved=true` flag. Each approval needs sufficient data proving **what was approved**.
 
 ```text
 Approval A-77:
@@ -230,41 +230,41 @@ Approval A-77:
   policyVersion: grade-correction-v4
 ```
 
-Những yêu cầu phải bị chặn:
+Requests that must be blocked:
 
-| Yêu cầu áp approval A-77 | Vì sao sai? |
+| Attempt to apply approval A-77 | Why is it invalid? |
 | --- | --- |
-| Áp lên `enrollment-20` | Sai resource |
-| Áp điểm mới `10` | Sai nội dung phê duyệt |
-| Áp trên tenant B | Sai tenant |
-| Đổi action thành `grade:delete` | Sai action |
-| Dùng sau khi version enrollment là 15 | Bản dữ liệu đã đổi |
-| Dùng proposal khác nhưng cùng điểm 8.5 | Sai proposal |
-| Approval đã bị revoked hoặc consumed | Không còn hiệu lực |
-| Checker chính là executor khi policy cấm | Vi phạm SoD ở execution |
-| Executor không có role `grade_operator` | Không có permission execute |
+| Apply to `enrollment-20` | Wrong resource |
+| Apply a new grade `10` | Wrong approved content |
+| Apply in tenant B | Wrong tenant |
+| Change action to `grade:delete` | Wrong action |
+| Use after enrollment version became 15 | Underlying data changed |
+| Use on another proposal that also proposes grade 8.5 | Wrong proposal |
+| Approval already revoked or consumed | No longer valid |
+| Checker is also executor when policy forbids | SoD violation at execution |
+| Executor lacks `grade_operator` role | Lacks execute permission |
 
-Đối với thay đổi nhiều trường, nên bind **tập trường được thay, giá trị trước/sau, đơn vị, phiên bản, người thụ hưởng** hoặc hash canonical của payload bất biến được review. Hash chỉ bảo vệ binding khi source proposal không thể bị sửa trái quyền; **hash không tự chứng minh thẩm quyền**.
+For multi-field changes, bind **the set of modified fields, before/after values, units, version, beneficiary**, or a canonical hash of the reviewed immutable payload. A hash only protects binding if the source proposal cannot be altered without authorization; **a hash alone does not prove authority**.
 
-### “Lý do có mặt” không chứng minh lý do đúng
+### "Having a reason" does not prove a valid reason
 
-Client có thể nhập `reason="Sửa nhập sai điểm"`. Chuỗi lý do có thể là dữ liệu audit, nhưng không tự trở thành bằng chứng pháp lý/nghiệp vụ. Nếu approval cần xác thực lý do, phải có reviewer/ticket/workflow có thẩm quyền.
+A client can submit `reason="Typo fix during entry"`. A reason string can serve as audit data, but never becomes legal/business proof on its own. If approval requires validating justification, an authorized reviewer/ticket/workflow is needed.
 
-## 8. Policy theo tenant và đối tượng
+## 8. Tenant-scoped and object-scoped policies
 
-Một approval thuộc tenant A không được sử dụng cho tài nguyên tenant B, ngay cả khi cùng user có role cao ở A.
+An approval belonging to tenant A must never be used for a tenant B resource, even if the same user holds a high role in A.
 
 ```text
-actor có role grade_operator tại tenant-A
-proposal thuộc tenant-A
-approval thuộc tenant-A
-enrollment thực tế thuộc tenant-B
+actor has grade_operator role in tenant-A
+proposal belongs to tenant-A
+approval belongs to tenant-A
+actual enrollment belongs to tenant-B
 => DENY
 ```
 
-**Tenant authoritative của enrollment** phải lấy từ backend. `tenantId` trong header/path/body là mục tiêu request, không tự tạo quyền.
+The **authoritative tenant of the enrollment** must be fetched from the backend. `tenantId` in header/path/body is a request target, never a source of authority.
 
-Kiểm tra cần nối:
+Checks must chain:
 
 ```text
 proposal.tenantId == enrollment.tenantId
@@ -275,59 +275,59 @@ approval.enrollmentId == enrollment.id
 approval.proposalId == proposal.id
 ```
 
-Nếu có sharing xuyên tenant thật sự, phải có **policy ngoại lệ tường minh** về principal, scope, action, thời hạn và quyền của bên nguồn/đích, chứ không bỏ qua các so sánh tenant.
+If genuine cross-tenant sharing exists, there must be an **explicit exception policy** specifying principal, scope, action, expiry, and permissions on both source and target sides, rather than skipping tenant comparisons.
 
-### Resource ownership khác quyền duyệt
+### Resource ownership differs from approval authority
 
-Giảng viên là owner course không có nghĩa họ được phê duyệt yêu cầu điểm của chính mình. Role tenant admin cũng không mặc nhiên được xem mọi điểm hoặc override SoD. Chính sách có thể yêu cầu **quản lý học vụ được phân công với course**, không chỉ có tên role giống nhau.
+An instructor being a course owner does not mean they may approve grade corrections of their own course. Nor does a tenant admin role automatically allow viewing all grades or overriding SoD. Policy may require an **assigned academic manager for the course**, not merely a matching role name.
 
-## 9. Multi-approver, quorum và thứ tự phê duyệt
+## 9. Multi-approver, quorum, and approval ordering
 
-Đối với thao tác rủi ro cao, một checker có thể chưa đủ. Ví dụ xóa dữ liệu lớn cần **hai approver độc lập**, hoặc phê duyệt theo thứ tự quản lý học vụ rồi bảo mật.
+For high-risk operations, one checker may be insufficient. For example, bulk data deletion may need **two independent approvers**, or sequential approval by academic management followed by security.
 
-| Mô hình approval | Điều kiện | Rủi ro cần chặn |
+| Approval model | Condition | Risk to block |
 | --- | --- | --- |
-| Single independent checker | Một người duyệt khác maker | Self-approval |
-| 2-of-3 quorum | Hai ID người duyệt khác nhau trong nhóm đủ quyền | Đếm hai phiếu của một người |
-| Ordered approvals | Bộ phận A duyệt trước bộ phận B | Bỏ qua bước bắt buộc |
-| Role-specific quorum | Cần ít nhất một academic manager và một data steward | Hai người cùng role không đáp ứng yêu cầu |
-| Transaction-specific exception | Người được ủy quyền theo case/ticket | Token/ủy nhiệm dùng ngoài scope |
+| Single independent checker | One approver differing from maker | Self-approval |
+| 2-of-3 quorum | Two distinct authorized approver IDs in eligible group | Counting two votes from one person |
+| Ordered approvals | Department A approves before Department B | Skipping a required stage |
+| Role-specific quorum | Needs at least one academic manager and one data steward | Two people in the same role fail requirement |
+| Transaction-specific exception | Delegate authorized per case/ticket | Token/delegation used outside scope |
 
-Ví dụ quorum:
+Quorum example:
 
 ```text
 countDistinct(
-  approvedReviewerIds có quyền hợp lệ,
-  không phải maker hoặc executor theo policy,
-  approval có binding đúng proposal
+  approvedReviewerIds with valid permissions,
+  not maker or executor per policy,
+  approval bound to exact proposal
 ) >= 2
 ```
 
-Đếm theo **distinct verified identity**, không theo số lần gửi request, số dòng approval hay số role. Các phiếu phải có **đúng nội dung proposal và phiên bản**; sau khi proposal đổi thì cần tái duyệt theo policy.
+Count by **distinct verified identities**, not by request submissions, approval rows, or roles. Votes must match **exact proposal content and version**; if the proposal changes, re-approval is required per policy.
 
-Quorum có thể thay đổi theo mức tác động, giá trị tiền, loại dữ liệu; các ngưỡng do tổ chức phê duyệt chứ không lấy từ client tự khai.
+Quorum can scale with impact, monetary value, or data classification; thresholds are approved by the organization, never taken from client input.
 
-## 10. Nguồn tin cậy: ai phát hành bằng chứng approval?
+## 10. Trust sources: who issues approval evidence?
 
-Cần tách **dữ liệu client đề nghị** và **bằng chứng server chứng nhận**.
+Separate **client-proposed data** from **server-certified evidence**.
 
-| Thuộc tính | Client có thể gửi? | Nguồn để quyết định |
+| Attribute | Can client send? | Source of truth for decision |
 | --- | --- | --- |
-| `proposalId` | Có, ID tham chiếu | Proposal store |
-| `newGrade` | Có, dữ liệu đề xuất | Đối chiếu proposal bất biến và approval |
-| `approved` | Có thể bị client tự thêm | **Không tin**; approval workflow |
-| `approverId` | Có thể bị client giả mạo | Session đã xác thực lúc approve, audit store |
-| `executorId` | Client có thể tự khai | Session/workload delegation đáng tin |
-| `tenantId` | Chỉ là selector | Resource store + membership |
-| `courseId/enrollmentId` | ID mục tiêu | DB và quan hệ course–enrollment |
-| `role/permission` | Không được tự chứng nhận | IAM/PIP membership theo tenant |
-| `approval.status/expiresAt` | Không | Workflow store + server time |
-| `approval.policyVersion` | Không | PAP/approval record đáng tin |
-| `mfaRecent` | Không | Authentication/session provider |
-| `resource.version` | Có thể làm precondition | DB authoritative |
-| `transactionId/idempotencyKey` | Có thể là tham chiếu | Server validate binding và state |
+| `proposalId` | Yes, reference ID | Proposal store |
+| `newGrade` | Yes, proposed data | Cross-check immutable proposal and approval |
+| `approved` | Client may inject it | **Never trust**; approval workflow |
+| `approverId` | Client may spoof it | Authenticated session at approval time, audit store |
+| `executorId` | Client may self-declare | Trusted session/workload delegation |
+| `tenantId` | Selector only | Resource store + membership |
+| `courseId/enrollmentId` | Target IDs | DB and course–enrollment relation |
+| `role/permission` | Never self-certified | IAM/PIP tenant membership |
+| `approval.status/expiresAt` | No | Workflow store + server time |
+| `approval.policyVersion` | No | PAP/trusted approval record |
+| `mfaRecent` | No | Authentication/session provider |
+| `resource.version` | Can serve as precondition | Authoritative DB |
+| `transactionId/idempotencyKey` | Can serve as reference | Server validates binding and state |
 
-Ví dụ request nguy hiểm:
+Dangerous request example:
 
 ```http
 POST /api/grade-corrections/P-77/apply
@@ -342,18 +342,18 @@ Content-Type: application/json
 }
 ```
 
-**Không được** lấy các field này để công nhận giao dịch. Server nên chỉ nhận những input đã định nghĩa (ví dụ proposal ID và idempotency key), sau đó tải đề nghị, phê duyệt và tài nguyên từ nguồn có thẩm quyền.
+**Never** use these fields to validate the transaction. The server should accept only defined inputs (e.g., proposal ID and idempotency key), then load the proposal, approval, and resource from authoritative sources.
 
-## 11. PIP, PDP, PEP và PAP trong chuỗi SoD
+## 11. PIP, PDP, PEP, and PAP in the SoD chain
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **PIP — Policy Information Point** | Cung cấp subject membership, role, course/enrollment, proposal, approval, trạng thái/time/version |
-| **PDP — Policy Decision Point** | Ra quyết định cho **mỗi** action propose/approve/execute theo policy |
-| **PEP — Policy Enforcement Point** | Ngăn action không có Permit tại handler/service/worker/DB, áp transaction guards |
-| **PAP — Policy Administration Point** | Quản lý action catalog, xung đột role, SoD rules, quorum, policy version và review |
+| **PIP — Policy Information Point** | Supplies subject membership, roles, course/enrollment, proposal, approval, state/time/version |
+| **PDP — Policy Decision Point** | Decides for **each** propose/approve/execute action per policy |
+| **PEP — Policy Enforcement Point** | Blocks actions without Permit at handler/service/worker/DB; enforces transaction guards |
+| **PAP — Policy Administration Point** | Manages action catalog, conflicting roles, SoD rules, quorum, policy versions, and reviews |
 
-Quy trình:
+Flow:
 
 ```mermaid
 sequenceDiagram
@@ -361,7 +361,7 @@ sequenceDiagram
     participant API as API / PEP
     participant PIP as PIP / Stores
     participant PDP as PDP
-    participant C as Checker Bình
+    participant C as Checker Binh
     participant E as Executor Chi
     participant DB as Transactional DB
     M->>API: Submit proposal P-77
@@ -383,36 +383,36 @@ sequenceDiagram
     DB-->>API: Applied or Conflict/Denied
 ```
 
-PDP có thể ở cùng process hoặc dịch vụ riêng. Không được xem một lệnh từ worker là đáng tin chỉ vì nó bắt nguồn từ nội bộ; vẫn cần **workload authentication, actor delegation và scope**.
+The PDP may run in-process or as a separate service. Never treat a worker command as trusted solely because it comes from inside the network; **workload authentication, actor delegation, and scope** are still required.
 
-## 12. Phân biệt phê duyệt nghiệp vụ và quyền thực thi kỹ thuật
+## 12. Separating business approval from technical execution permission
 
-Một người duyệt proposal trong workflow tạo **business approval evidence**. Nhưng người chạy code/DB phải có **authorization để thực thi**.
+Someone approving a proposal in the workflow produces **business approval evidence**. Yet whoever runs code/DB updates must hold **authorization to execute**.
 
-Ví dụ:
+Example:
 
 ```text
-Checker có:
+Checker has:
   grade:approve_correction
-  không có grade:apply_correction
+  lacks grade:apply_correction
 
-Executor có:
+Executor has:
   grade:apply_correction
-  không có grade:approve_correction
+  lacks grade:approve_correction
 
-Worker service account có:
-  quyền hạ tầng chạy job/ghi DB,
-  nhưng phải kiểm tra ủy nhiệm người thực thi, tenant,
-  đúng proposal và policy.
+Worker service account has:
+  infrastructure permissions to run jobs/write DB,
+  but must verify executor delegation, tenant,
+  exact proposal, and policy.
 ```
 
-Nếu service account có thể thực hiện mọi thay đổi mà không cần evidence, service trở thành **confused deputy**: principal quyền thấp điều khiển một dịch vụ quyền cao để làm điều mình không được phép.
+If a service account can perform any change without evidence, it becomes a **confused deputy**: a low-privilege principal manipulates a high-privilege service into doing something they are not allowed to do.
 
-Một cách thiết kế là domain service chỉ cung cấp `applyApprovedCorrection(...)` và **tự guard các điều kiện bảo mật**, thay vì cho mọi caller gọi repository `updateGrade(...)` trực tiếp.
+One design pattern is exposing only `applyApprovedCorrection(...)` from the domain service, which **self-guards security conditions**, rather than letting any caller invoke `updateGrade(...)` directly on the repository.
 
-## 13. Data model: proposal, approval và execution
+## 13. Data model: proposal, approval, and execution
 
-Một mô hình khái niệm:
+Conceptual model:
 
 ```text
 CorrectionProposal:
@@ -431,18 +431,18 @@ Execution:
   appliedEnrollmentVersion, approvalRevision
 ```
 
-Tách bảng/đối tượng giúp tránh nhầm:
+Separating tables/objects avoids confusion:
 
-- Proposal **đề nghị thay đổi**.
-- Approval **chấp thuận đúng proposal theo policy**.
-- Execution **thực sự áp thay đổi** và lưu kết quả.
+- Proposal **proposes a change**.
+- Approval **accepts the exact proposal per policy**.
+- Execution **actually applies the change** and stores the outcome.
 
-**Không dùng một cờ `approved: boolean` trong enrollment để đại diện tất cả bằng chứng.** Cần truy xuất được ai duyệt gì, lúc nào, và có quyền gì.
+**Never use a single `approved: boolean` flag on enrollment to represent all evidence.** You must be able to trace who approved what, when, and under what permissions.
 
-### Schema SQL minh họa
+### Illustrative SQL schema
 
 ```sql
--- PostgreSQL-style pseudocode; chưa phải migration đầy đủ.
+-- PostgreSQL-style pseudocode; not a complete migration.
 CREATE TABLE grade_correction_proposals (
   tenant_id           TEXT NOT NULL,
   proposal_id         TEXT NOT NULL,
@@ -475,13 +475,13 @@ CREATE TABLE grade_correction_approvals (
 );
 ```
 
-Cần bổ sung constraints/status enums, FK theo tenant từ course/enrollment, immutable proposal semantics, role grants, index, idempotency key, approval quorum và audit/outbox theo thiết kế thực tế. Không nên để foreign key chỉ kiểm tra `proposal_id` nhưng bỏ tenant, vì có thể nối nhầm dữ liệu xuyên tenant.
+In a real design, add status enum constraints, tenant-scoped FKs from course/enrollment, immutable proposal semantics, role grants, indexes, idempotency keys, approval quorum, and audit/outbox. Never use a foreign key referencing only `proposal_id` while omitting `tenant_id`, as that could link data across tenants.
 
-## 14. TypeScript: mô hình principal và transaction
+## 14. TypeScript: principal and transaction model
 
-Ví dụ tiếp theo dùng policy **ba người độc lập** cho thay đổi điểm đã chốt. Không áp dụng nguyên xi cho các workflow chỉ yêu cầu hai người.
+The next example uses a **three-independent-person** policy for modifying finalized grades. Do not apply it verbatim to workflows requiring only two people.
 
-### 14.1. Kiểu dữ liệu
+### 14.1. Data types
 
 ```ts
 type Role =
@@ -491,7 +491,7 @@ type Role =
 
 type Actor = {
   userId: string;
-  tenantId: string;                  // Active tenant membership đã xác minh.
+  tenantId: string;                  // Verified active tenant membership.
   roles: ReadonlySet<Role>;
   assignedCourseIds: ReadonlySet<string>;
   membershipRevision: number;
@@ -541,9 +541,9 @@ type Decision =
 const POLICY_VERSION = "grade-correction-v4";
 ```
 
-**Contract trust:** kiểu `Actor`, `Enrollment`, `Proposal` và `Approval` trong PDP phải được tạo từ session và PIP/repository tin cậy. Chỉ đổi tên một object `req.body` thành `Approval` không làm nó đáng tin.
+**Trust contract:** `Actor`, `Enrollment`, `Proposal`, and `Approval` in the PDP must be constructed from the session and trusted PIP/repositories. Simply typing a `req.body` object as `Approval` does not make it trustworthy.
 
-### 14.2. Điểm kiểm tra chung
+### 14.2. Shared check helpers
 
 ```ts
 function sameTransaction(
@@ -559,23 +559,23 @@ function sameTransaction(
 }
 
 function validGrade(value: number): boolean {
-  // Thang 0-10 chỉ là quy tắc minh họa của bài học.
+  // 0-10 scale is just an illustrative lesson rule.
   return Number.isFinite(value) && value >= 0 && value <= 10;
 }
 ```
 
-Hai hàm này chỉ xử lý các điều kiện cơ bản. Nếu hệ thống có **đơn vị tiền tệ, nhiều trường dữ liệu hoặc danh sách đối tượng**, cần canonical payload/binding và validation tương ứng.
+These two functions handle only basic checks. If the system includes **currencies, multiple fields, or lists of objects**, canonical payload/binding and corresponding validation are required.
 
-## 15. PDP cho action approval
+## 15. PDP for the approval action
 
-Một checker có quyền duyệt khi:
+A checker is authorized to approve when:
 
-- Có role `academic_manager` **trong tenant của enrollment**.
-- Được phân công phạm vi khóa học theo policy ví dụ.
-- **Không phải requester**.
-- Proposal ở trạng thái `submitted` và khớp enrollment/version.
-- Giá trị sửa hợp lệ và quy trình chưa bị thu hồi.
-- Các điều kiện khác như thời hạn/MFA được áp theo policy thực.
+- Holding `academic_manager` **in the enrollment's tenant**.
+- Assigned to the course scope under the example policy.
+- **Not the requester**.
+- Proposal is `submitted` and matches the enrollment/version.
+- Proposed value is valid and workflow has not been revoked.
+- Other conditions like expiry/MFA are applied per real policy.
 
 ```ts
 function decideApprove(
@@ -616,19 +616,19 @@ function decideApprove(
 }
 ```
 
-**Không tin `approverId` do maker gửi.** Checker ID phải đến từ principal đã xác thực khi gọi endpoint approve. Việc approval được lưu thành công phải gắn với **đúng payload, revision và policy version** đã duyệt, không chỉ cập nhật `proposal.status="approved"`.
+**Never trust `approverId` sent by the maker.** The checker ID must come from the authenticated principal calling the approve endpoint. Successfully storing an approval must bind to **the exact approved payload, revision, and policy version**, not merely update `proposal.status="approved"`.
 
-## 16. PDP cho action execution
+## 16. PDP for the execution action
 
-Một executor có quyền thực thi khi:
+An executor is authorized to execute when:
 
-1. Có role `grade_operator` và course assignment hợp lệ **tại tenant resource**.
-2. Theo policy ba người, executor khác maker **và** checker.
-3. Proposal và approval đều đang hiệu lực.
-4. Approval gắn đúng proposal/action/resource/tenant/grade/phiên bản.
-5. Enrollment hiện ở trạng thái finalized, chưa bị thay bởi transaction khác.
-6. Approval chưa hết hạn/thu hồi/consume.
-7. Phiên bản policy áp dụng được xác định và mọi nghĩa vụ bắt buộc đã đáp ứng.
+1. Holding `grade_operator` and valid course assignment **in the resource's tenant**.
+2. Under the three-person policy, executor differs from maker **and** checker.
+3. Both proposal and approval remain valid.
+4. Approval binds to the exact proposal/action/resource/tenant/grade/version.
+5. Enrollment is currently finalized and unmodified by another transaction.
+6. Approval is not expired, revoked, or consumed.
+7. Applied policy version is verified and all mandatory obligations are met.
 
 ```ts
 function decideExecute(
@@ -687,17 +687,17 @@ function decideExecute(
 }
 ```
 
-Đây là **PDP minh họa**, giả định phiên bản policy phải trùng `POLICY_VERSION`; một sản phẩm thực tế có thể chọn cơ chế đánh giá lại policy hiện hành hoặc cho phép approval cũ theo rule migration được phê duyệt. Không tự đóng băng toàn bộ quyền bằng việc dùng vô hạn một approval đã được phát hành.
+This is an **illustrative PDP**, assuming policy version must equal `POLICY_VERSION`; a real product may evaluate against current policy or allow older approvals under approved migration rules. Never freeze all permissions indefinitely by making an issued approval valid forever.
 
-**Lưu ý:** `proposal.revision` và `approval.proposalRevision` phải phản ánh phiên bản payload đang được duyệt. Nếu việc đổi status `submitted → approved` cũng tăng revision, thiết kế phải định nghĩa rõ **content revision khác state revision** để không làm approval vừa phát hành lập tức không hợp lệ. Trong ví dụ, `proposal.revision` được hiểu là **phiên bản nội dung bất biến**, không tăng khi chỉ đổi workflow status.
+**Note:** `proposal.revision` and `approval.proposalRevision` must reflect the payload version under review. If transitioning `submitted → approved` also increments a revision, the design must separate **content revision from state revision** so a freshly issued approval does not immediately invalidate itself. In this example, `proposal.revision` represents an **immutable content revision**, unchanged by workflow status updates.
 
-### Nếu cho maker execute sau approval?
+### What if the maker is allowed to execute after approval?
 
-Ở mô hình hai người, bỏ điều kiện `executor.userId !== proposal.requesterId` nhưng **giữ** điều kiện checker khác requester và checker khác executor nếu policy yêu cầu. Không bỏ các kiểm tra binding, tenant và permission execution.
+In a two-person model, omit `executor.userId !== proposal.requesterId` while **keeping** checker ≠ requester and checker ≠ executor if policy demands. Never remove binding, tenant, or execution-permission checks.
 
-## 17. PEP tại API: không tin cờ “đã duyệt” từ request
+## 17. Server PEP: never trust an "approved" flag from the request
 
-Ví dụ endpoint execution:
+Execution endpoint example:
 
 ```ts
 async function applyApprovedGradeCorrection(
@@ -707,7 +707,7 @@ async function applyApprovedGradeCorrection(
   const session = await authn.requireVerifiedSession(req);
   if (!session) return res.sendStatus(401);
 
-  // Client chỉ nêu proposal ID; backend quyết định action.
+  // Client supplies only proposal ID; backend determines action.
   const proposalId = parseIdentifier(req.params.proposalId);
   if (!proposalId) return res.sendStatus(400);
 
@@ -719,8 +719,8 @@ async function applyApprovedGradeCorrection(
   } | null;
 
   try {
-    // Resolver phải tải source-of-truth, ràng buộc tenant,
-    // enrollment/course, active membership, proposal và approval.
+    // Resolver must load source-of-truth, bind tenant,
+    // enrollment/course, active membership, proposal, and approval.
     ctx = await correctionContextResolver.loadForExecution(
       session,
       proposalId,
@@ -766,26 +766,26 @@ async function applyApprovedGradeCorrection(
 }
 ```
 
-Các hàm repository, parser, authn, audit và kiểu HTTP là **interface minh họa**. Tên `applyWithGuards` cùng các tham số version **không tự thực thi chính sách**. Implementation phải kiểm tra lại các điều kiện trong cơ chế transaction/consistency phù hợp.
+Repository functions, parsers, authn, audit, and HTTP types are **illustrative interfaces**. The name `applyWithGuards` and its version parameters **do not automatically enforce policy**. The implementation must re-check conditions under an appropriate transaction/consistency mechanism.
 
-### Endpoint approve cũng phải có PEP riêng
+### The approve endpoint also needs its own PEP
 
-Endpoint `POST /proposals/P-77/approve` phải xác thực checker, gọi `decideApprove` rồi ghi approval có khóa/guard. Một executor không được gọi approve chỉ vì họ có permission execute. Tương tự, một checker không được tự gửi request `apply` nếu thiếu quyền và vi phạm SoD.
+`POST /proposals/P-77/approve` must authenticate the checker, call `decideApprove`, and persist the approval with locking/guards. An executor must not call approve merely because they hold execute permission. Likewise, a checker must not send an `apply` request if lacking permission and violating SoD.
 
-## 18. Database transaction: đảm bảo Permit vẫn đúng lúc commit
+## 18. Database transactions: ensuring Permit remains valid at commit
 
-Một authorization check có thể đúng lúc `t1` nhưng sai ở `t3`:
+An authorization check valid at `t1` can become invalid at `t3`:
 
 ```text
-t0: Proposal P-77 approved, checker Bình hợp lệ.
-t1: PDP trả Permit cho executor Chi.
-t2: Approval bị revoke hoặc role executor bị thu hồi.
-t3: Chi cố UPDATE enrollment và đánh dấu proposal applied.
+t0: Proposal P-77 approved, checker Binh valid.
+t1: PDP returns Permit for executor Chi.
+t2: Approval is revoked or executor's role is revoked.
+t3: Chi attempts to UPDATE enrollment and mark proposal applied.
 ```
 
-Nếu ghi thành công ở `t3` mà không tái xác minh những điều kiện bắt buộc, đây là **TOCTOU — time-of-check/time-of-use**.
+Committing successfully at `t3` without re-verifying mandatory conditions is **TOCTOU — time-of-check/time-of-use**.
 
-### SQL guard một phần
+### Partial SQL guard
 
 ```sql
 UPDATE enrollments
@@ -797,9 +797,9 @@ WHERE id = :enrollment_id
   AND version = :approved_base_version;
 ```
 
-Query này chỉ bảo vệ tenant, resource status và version. Nó **chưa kiểm tra** approval, actor role, SoD, proposal status hoặc việc approval đã bị consume.
+This query only protects tenant, resource status, and version. It **does not check** approval, actor role, SoD, proposal status, or whether the approval was already consumed.
 
-### Luồng transaction nguyên tử — pseudo-code
+### Atomic transaction flow — pseudocode
 
 ```text
 BEGIN TRANSACTION
@@ -810,8 +810,8 @@ BEGIN TRANSACTION
     - enrollment tenant/course/version/state
     - proposal content, status, revision
     - approval status/expiry/revision, binding
-    - executor active membership + role/assignment (theo consistency rule)
-    - approver eligibility/revocation nếu policy yêu cầu
+    - executor active membership + role/assignment (per consistency rule)
+    - approver eligibility/revocation if policy requires
 
   Evaluate same action and SoD on trusted state.
   If not Permit: ROLLBACK (or fail safely).
@@ -824,24 +824,24 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-**Không đủ chỉ khóa bảng enrollment** khi approval hoặc role nằm ở hệ thống khác. Nếu nhiều service, cần chiến lược revision/lease, trạng thái *reserved/consuming*, transaction/outbox hoặc saga có giới hạn để kiểm soát hiệu lực. Không được giả định một lần đọc từ remote service luôn phản ánh thu hồi ở thời điểm commit.
+**Locking only the enrollment table is insufficient** if approvals or roles live in other systems. Across multiple services, a revision/lease strategy, *reserved/consuming* states, transaction/outbox, or bounded saga is needed to control validity. Never assume a read from a remote service reflects revocations at commit time.
 
-### Khi quyền bị thu hồi đồng thời
+### When permissions are revoked concurrently
 
-Chính sách phải xác định **cam kết hiệu lực thu hồi** (ví dụ action nhạy cảm yêu cầu kiểm tra hiện hành tại commit). Các công cụ cache/JWT cần phù hợp với cam kết đó; nếu không, việc gọi PIP trước transaction có thể chưa đủ.
+Policies must define **revocation enforcement guarantees** (e.g., sensitive actions require checking current status at commit). Caches and JWTs must align with those guarantees; otherwise calling the PIP before the transaction may not suffice.
 
-## 19. Approval replay, double execution và idempotency
+## 19. Approval replay, double execution, and idempotency
 
-Khi client timeout, request execute có thể được gửi lại. Queue cũng có thể redeliver message. Nếu không kiểm soát, một approval cho một giao dịch có thể bị dùng **nhiều lần**.
+When a client times out, an execute request may be retried. Queues can also redeliver messages. Without controls, a single approval for one transaction could be consumed **multiple times**.
 
-### Nguyên tắc
+### Principles
 
-- Proposal/approval chỉ chuyển `approved → applied/consumed` **một lần**, theo hợp đồng.
-- Idempotency key phải gắn **tenant, action, proposal, executor/ủy nhiệm, payload/version**.
-- Retry cùng key và cùng payload không tạo thêm execution/event.
-- Retry cùng key nhưng payload khác phải bị từ chối/xung đột.
-- User không được lấy idempotency key của người khác để vượt quyền xem kết quả.
-- Nếu approval đã revoked/expired, không tự coi retry là Permit cho một lần thực thi mới.
+- Proposal/approval transitions `approved → applied/consumed` **once**, per contract.
+- Idempotency key must bind **tenant, action, proposal, executor/delegation, payload/version**.
+- Retries with the same key and same payload must not create extra executions/events.
+- Retries with the same key and a different payload must be rejected/conflicted.
+- Users must not use another user's idempotency key to bypass permissions and view results.
+- If the approval was revoked/expired, a retry must never treat idempotency as a Permit for a fresh execution.
 
 ```text
 idempotency binding:
@@ -853,15 +853,15 @@ idempotency binding:
   approvedGrade = 8.5
 ```
 
-**Idempotency không thay thế authorization.** Nó chặn thực thi lặp, nhưng vẫn cần kiểm tra đúng người/action/resource và status của giao dịch.
+**Idempotency does not replace authorization.** It prevents duplicate execution, while still requiring checks for the right actor/action/resource and transaction status.
 
 ### Transactional outbox
 
-Chỉ phát `GradeCorrected` sau khi giao dịch đã commit hợp lệ. Không phát event hoặc email thành công ngay khi PDP trả Permit nếu update DB có thể thất bại hoặc bị rollback.
+Emit `GradeCorrected` only after the transaction commits validly. Never emit success events or emails right when the PDP returns Permit if the DB update might fail or roll back.
 
-## 20. Workflow approval không được sửa trực tiếp qua field
+## 20. Workflow approvals must never be editable directly via fields
 
-Các đường bypass thường xảy ra qua một endpoint chung:
+Bypass paths frequently arise through generic endpoints:
 
 ```http
 PATCH /api/grade-corrections/P-77
@@ -874,127 +874,127 @@ Content-Type: application/json
 }
 ```
 
-Nếu backend lưu nguyên body, một editor/maker có thể tự phê duyệt hoặc áp dụng giao dịch mà không đi qua các action.
+If the backend persists the raw body, an editor/maker can self-approve or apply a transaction without invoking dedicated actions.
 
-**Khắc phục:**
+**Remediation:**
 
-1. Định nghĩa command riêng cho `submit`, `approve`, `reject`, `revoke`, `execute`.
-2. Mỗi command chọn canonical action từ server.
-3. Input validation dùng allowlist, không cho client định nghĩa approver/role/status.
-4. Đặt PEP tại handler và domain service nhạy cảm.
-5. Ghi state transition trong transaction có authorization guard.
-6. Đảm bảo GraphQL/RPC/worker không có đường gọi trực tiếp bỏ qua guard.
+1. Define separate commands for `submit`, `approve`, `reject`, `revoke`, and `execute`.
+2. Each command selects its canonical action on the server.
+3. Input validation uses allowlists, forbidding clients from specifying approver/role/status.
+4. Place PEPs at handlers and sensitive domain services.
+5. Write state transitions inside transactions with authorization guards.
+6. Ensure GraphQL/RPC/workers have no direct path bypassing guards.
 
-### BFLA, BOLA và field-level có thể kết hợp
+### BFLA, BOLA, and field-level issues can combine
 
-- **BFLA:** Maker gọi endpoint approve mà thiếu permission.
-- **BOLA/IDOR:** Checker được duyệt course 42 nhưng dùng quyền đó cho proposal thuộc course 99.
-- **Field-level:** Client sửa `approval.status` hoặc `approverId` qua PATCH nội dung.
-- **Cross-tenant:** Actor có role manager tenant A duyệt proposal tenant B.
-- **SoD:** Checker tự execute cùng proposal dù có role operator.
-- **TOCTOU:** Approval bị revoke sau PDP nhưng trước commit.
+- **BFLA:** Maker calls the approve endpoint without permission.
+- **BOLA/IDOR:** Checker authorized for course 42 uses it on a proposal in course 99.
+- **Field-level:** Client modifies `approval.status` or `approverId` via content PATCH.
+- **Cross-tenant:** Actor with manager role in tenant A approves a tenant B proposal.
+- **SoD:** Checker self-executes the same proposal despite holding operator role.
+- **TOCTOU:** Approval is revoked after PDP but before commit.
 
-## 21. Worker/queue: tách executor service với người được ủy nhiệm
+## 21. Workers/queues: separating the executor service from the delegated human
 
-Trong kiến trúc bất đồng bộ:
+In an asynchronous architecture:
 
 ```text
-Checker Bình approve P-77.
-API enqueue ApplyCorrection(P-77, approved=true).
-Worker chạy với service account có quyền DB cao.
+Checker Binh approves P-77.
+API enqueues ApplyCorrection(P-77, approved=true).
+Worker runs with a service account holding high DB privileges.
 ```
 
-Một queue message tự khai `approved=true` **không phải bằng chứng**. Worker phải kiểm tra nguồn message, ủy nhiệm, approval và policy trước khi ghi.
+A queue message claiming `approved=true` **is not evidence**. The worker must verify message provenance, delegation, approval, and policy before writing.
 
-| Thành phần | Identity | Điều được phép |
+| Component | Identity | What is permitted |
 | --- | --- | --- |
-| Maker | Giảng viên | Đề nghị, không tự approve |
-| Checker | Quản lý học vụ | Phê duyệt theo scope, không tự execute trong policy ba người |
-| Executor | Nhân viên được cấp `grade_operator` | Execute đúng proposal đã duyệt |
-| Worker | Workload identity | Thực hiện tác vụ hạ tầng trong scope ủy nhiệm, không tự có nghiệp vụ vô hạn |
+| Maker | Instructor | Propose, cannot self-approve |
+| Checker | Academic manager | Approve within scope, cannot self-execute in three-person policy |
+| Executor | Staff holding `grade_operator` | Execute exact approved proposal |
+| Worker | Workload identity | Perform infrastructure job within delegated scope, never unlimited business authority |
 
-### Ba cách quản lý worker
+### Three ways to govern workers
 
-1. **Đánh giá lại lúc worker chạy:** actor/tenant/action/approval hiện hành được xác minh.
-2. **Delegation/capability giới hạn:** phát hành bằng hệ thống tin cậy, bind actor/action/resource/tenant/payload/TTL và quy tắc thu hồi.
-3. **Hủy job khi quyền/approval thay đổi:** nếu job chưa chạy và điều kiện không còn đáp ứng.
+1. **Re-evaluate when the worker runs:** verify current actor/tenant/action/approval.
+2. **Bounded delegation/capability:** issued by a trusted system, binding actor/action/resource/tenant/payload/TTL and revocation rules.
+3. **Cancel job when permissions/approvals change:** if the job has not run and conditions no longer hold.
 
-Một worker có thể là executor về mặt **kỹ thuật**, trong khi người ủy nhiệm là executor về mặt **nghiệp vụ**. Chính sách phải ghi rõ danh tính nào tham gia SoD và audit cả hai, để không dùng service account chung che khuất người chịu trách nhiệm.
+A worker may be the executor **technically**, while the delegating human is the executor **business-wise**. Policy must specify which identities participate in SoD and audit both, so a shared service account never obscures accountability.
 
-### Nếu checker trigger job trực tiếp?
+### What if the checker triggers the job directly?
 
-Nếu chính sách yêu cầu checker không được execute, không thể cho checker gọi một endpoint “enqueue apply” dùng service account để chạy ngay và coi đó là chuyện khác. Hành động enqueue tạo việc áp dụng điểm cũng phải xét **quyền execution hoặc ủy nhiệm hợp lệ**.
+If policy forbids the checker from executing, the checker cannot be allowed to call an "enqueue apply" endpoint that uses a service account to run immediately and treat it as different. Enqueuing a grade application must also verify **execution permission or valid delegation**.
 
-## 22. Quản lý policy, role và separation constraints
+## 22. Managing policies, roles, and separation constraints
 
-Những role thường gặp:
+Common roles:
 
-| Role | Permission ứng viên | Giới hạn |
+| Role | Candidate permission | Restriction |
 | --- | --- | --- |
-| `teacher` | `grade:propose_correction` | Enrollment/course được phân công |
-| `academic_manager` | `grade:approve_correction` | Đúng tenant/course, khác maker |
-| `grade_operator` | `grade:apply_correction` | Khác checker/maker theo policy ví dụ |
-| `auditor` | `grade:read_correction_history` | Đọc log theo scope, không tự approve/execute |
-| `tenant_admin` | `membership:manage_limited` | Không mặc định có approve/execute |
-| `policy_admin` | `policy:propose_change` | Publish/review policy tách riêng theo quy định |
+| `teacher` | `grade:propose_correction` | Assigned enrollment/course |
+| `academic_manager` | `grade:approve_correction` | Exact tenant/course, differs from maker |
+| `grade_operator` | `grade:apply_correction` | Differs from checker/maker per example policy |
+| `auditor` | `grade:read_correction_history` | Read logs in scope, never approve/execute |
+| `tenant_admin` | `membership:manage_limited` | Does not include approve/execute by default |
+| `policy_admin` | `policy:propose_change` | Policy publishing/review separated per governance rules |
 
-Cần phân biệt role **được gán** và role **được dùng trong giao dịch**. Một user có role senior kế thừa permission approver và executor vẫn có thể bị DSD ngăn tham gia cả hai bước cùng một proposal.
+Distinguish **assigned** roles from **roles exercised in a transaction**. A user with a senior role inheriting both approver and executor permissions can still be blocked by DSD from performing both steps on the same proposal.
 
-### Policy change cũng cần SoD
+### Policy changes also need SoD
 
-Người viết rule SoD có thể tìm cách **nới rule trước khi duyệt**. Vì vậy thay role mapping, role hierarchy, action catalog, quorum hoặc policy combining cần quyền quản trị riêng, review tác động và có thể áp SoD cho cả việc **phát hành policy**.
+Someone writing SoD rules might try **relaxing rules before approving**. Changing role mappings, role hierarchies, action catalogs, quorums, or policy combining therefore requires dedicated admin permissions, impact review, and potentially SoD on **publishing policies** themselves.
 
-Ví dụ:
+Example:
 
 ```text
 policy:propose_change     -> security engineer
-policy:approve_change     -> reviewer độc lập
-policy:publish            -> operator được ủy quyền
+policy:approve_change     -> independent reviewer
+policy:publish            -> authorized operator
 ```
 
-Không cho một người tự tạo rule “self-approval allowed”, tự approve rồi tự publish nếu governance policy cấm.
+Never let one person write a "self-approval allowed" rule, self-approve it, and self-publish it if governance policy forbids.
 
-## 23. Fail closed và xử lý lỗi nguồn dữ liệu
+## 23. Fail closed and handling data-source failures
 
-Workflow dùng nhiều PIP: membership, approval, resource, policy bundle. Một hệ thống dễ bị mở quyền khi phụ thuộc timeout.
+Workflows rely on multiple PIPs: membership, approvals, resources, and policy bundles. Systems easily fail open when dependencies time out.
 
-| Tình huống | Kết quả có thể xác định | Hành vi an toàn |
+| Scenario | Determinable outcome | Safe behavior |
 | --- | --- | --- |
-| Checker chính là maker | Deny rõ | Không tạo approval |
-| Executor chính là checker khi policy cấm | Deny rõ | Không apply |
-| Approval khác proposal/tenant/resource | Deny rõ | Không apply |
-| Approval expired/revoked | Deny rõ | Không apply |
-| Approval store timeout | Không đủ dữ liệu | Không apply, lỗi dịch vụ phù hợp |
-| Membership/role PIP không khả dụng | Không chứng minh đủ quyền | Không tự coi actor là admin |
-| Resource version thay đổi | Conflict/không còn áp đúng đề nghị | Không ghi đè |
-| PDP trả NotApplicable/Indeterminate | Không có Permit hợp lệ | Không thực thi |
-| Audit obligation bắt buộc không ghi được | Không đáp ứng nghĩa vụ | Dừng hoặc dùng cơ chế ghi bền vững theo policy |
-| Cache approval/role stale | Không chắc current permission | Không dùng cache hết hiệu lực làm Allow |
+| Checker is the maker | Explicit Deny | Do not create approval |
+| Executor is the checker when policy forbids | Explicit Deny | Do not apply |
+| Approval belongs to another proposal/tenant/resource | Explicit Deny | Do not apply |
+| Approval expired/revoked | Explicit Deny | Do not apply |
+| Approval store timeout | Insufficient data | Do not apply, appropriate service error |
+| Membership/role PIP unavailable | Cannot prove permissions | Never assume actor is admin |
+| Resource version changed | Conflict/no longer matches proposal | Do not overwrite |
+| PDP returns NotApplicable/Indeterminate | No valid Permit | Do not execute |
+| Mandatory audit obligation cannot write | Obligation unmet | Halt or use durable write per policy |
+| Stale approval/role cache | Current permission uncertain | Never treat stale cache as Allow |
 
-Ví dụ sai:
+Incorrect examples:
 
 ```ts
-// SAI: PIP lỗi -> mặc định coi approval đã tồn tại.
+// WRONG: PIP fails -> assume approval exists by default.
 const approval = await loadApproval(id).catch(() => ({
   status: "approved",
 }));
 
-// SAI: chỉ chặn đúng Deny, undefined bị xem là Allow.
+// WRONG: only block exact Deny; undefined is treated as Allow.
 if (decision?.effect !== "Deny") {
   await applyCorrection();
 }
 
-// SAI: role của tenant A được dùng cho proposal tenant B.
+// WRONG: tenant A role used on tenant B proposal.
 if (actor.rolesAcrossAllTenants.has("academic_manager")) {
   await approveProposal(proposalId);
 }
 ```
 
-**Fail closed** có nghĩa không có side effect trái quyền khi thiếu Permit đáng tin; không bắt buộc mọi lỗi đều trả HTTP `403`. Credential sai có thể là 401, thiếu quyền 403, che giấu object 404, nguồn authorization lỗi 503, xung đột version 409 theo contract.
+**Fail closed** means zero unauthorized side effects without a trusted Permit; it does not require every error to return HTTP `403`. Invalid credentials may return 401, missing permissions 403, hidden objects 404, unavailable authz sources 503, and version conflicts 409 per contract.
 
-## 24. Audit từng bước và bằng chứng kiểm toán
+## 24. Per-step auditing and audit evidence
 
-Phải phân biệt **decision** và **execution outcome**. Một `Permit` được cấp tại `t1` có thể dẫn đến `Conflict` vì approval bị revoke tại `t2`.
+Distinguish **decision** from **execution outcome**. A `Permit` issued at `t1` can result in `Conflict` if the approval is revoked at `t2`.
 
 ```json
 {
@@ -1019,24 +1019,24 @@ Phải phân biệt **decision** và **execution outcome**. Một `Permit` đư�
 }
 ```
 
-Đây là schema minh họa, không phải chuẩn chung. Audit có thể ghi:
+This is an illustrative schema, not a universal standard. Audits can record:
 
-- Actor thực hiện mỗi action và principal người được ủy nhiệm.
-- Tenant, action, resource, proposal/approval/transaction IDs.
-- Role/membership scope và **policy version** được dùng.
-- Nội dung đã được phê duyệt dưới dạng digest/revision hoặc record có truy cập hạn chế.
-- Checker IDs/quorum khi cần, trạng thái approval và expiry.
-- PDP decision, reason code và kết quả commit.
-- Dấu vết revoke, retry, concurrency và event/outbox.
-- Không ghi token/secret, thông tin cá nhân/điểm số quá mức vào log thông thường.
+- Actor performing each action and the delegating principal.
+- Tenant, action, resource, and proposal/approval/transaction IDs.
+- Role/membership scope and **policy version** applied.
+- Approved content as a digest/revision or access-controlled record.
+- Checker IDs/quorum when needed, approval status, and expiry.
+- PDP decision, reason code, and commit outcome.
+- Trails of revocations, retries, concurrency, and events/outbox.
+- Never log tokens/secrets, or excessive personal/grade details in routine logs.
 
-### Không dùng log “approved=true” thay bằng chứng
+### Never use an `"approved=true"` log in place of evidence
 
-Một dòng “approved=true” không trả lời **ai duyệt**, **được quyền duyệt không**, **giao dịch nào**, **giá trị nào**, **bao giờ hết hạn** hoặc **đã apply chưa**. Approval evidence phải có nguồn đáng tin và tính toàn vẹn.
+A line `"approved=true"` does not answer **who approved**, **whether they were authorized**, **which transaction**, **what value**, **when it expires**, or **whether it was applied**. Approval evidence must have a trusted source and integrity.
 
-## 25. Ma trận kiểm thử tách approval và execution
+## 25. Test matrix for separating approval and execution
 
-Giả sử:
+Assume:
 
 ```text
 tenant A / course-42 / enrollment-19 (grade finalized, version 14)
@@ -1045,47 +1045,47 @@ Proposal P-77:
   proposedGrade = 8.5
   status = approved
 Approval A-77:
-  approver = Bình
+  approver = Binh
   target = P-77 / enrollment-19
   approvedGrade = 8.5
   baseEnrollmentVersion = 14
-  status = approved, chưa hết hạn
+  status = approved, not expired
 
-Role:
+Roles:
   An   = teacher, assigned course-42
-  Bình = academic_manager, assigned course-42
+  Binh = academic_manager, assigned course-42
   Chi  = grade_operator, assigned course-42
-  Dũng = viewer
+  Dung = viewer
 ```
 
 ### 25.1. Policy matrix
 
-| Chủ thể | Hành động | Context | Kỳ vọng |
+| Subject | Action | Context | Expected |
 | --- | --- | --- | --- |
-| An | `grade:propose_correction` | Course 42 assigned, finalized | Có thể Permit |
-| An | `grade:approve_correction` | Proposal do An tạo | Deny |
-| Bình | `grade:approve_correction` | P-77 submitted, khác requester | Có thể Permit |
-| Chi | `grade:approve_correction` | Không có role manager | Deny |
-| Chi | `grade:apply_correction` | P-77 approved và valid | Có thể Permit |
-| Bình | `grade:apply_correction` | Bình là checker | Deny theo chính sách ba người |
-| An | `grade:apply_correction` | An là maker | Deny theo chính sách ba người |
-| Dũng | `grade:apply_correction` | Approval hợp lệ nhưng thiếu role | Deny |
-| Chi | `grade:apply_correction` | Approval cho điểm 8.5, request điểm 10 | Deny |
-| Chi | `grade:apply_correction` | Approval của enrollment khác | Deny |
-| Chi | `grade:apply_correction` | Resource tenant B | Deny |
+| An | `grade:propose_correction` | Course 42 assigned, finalized | May Permit |
+| An | `grade:approve_correction` | Proposal created by An | Deny |
+| Binh | `grade:approve_correction` | P-77 submitted, differs from requester | May Permit |
+| Chi | `grade:approve_correction` | Lacks manager role | Deny |
+| Chi | `grade:apply_correction` | P-77 approved and valid | May Permit |
+| Binh | `grade:apply_correction` | Binh is checker | Deny per three-person policy |
+| An | `grade:apply_correction` | An is maker | Deny per three-person policy |
+| Dung | `grade:apply_correction` | Valid approval but lacks role | Deny |
+| Chi | `grade:apply_correction` | Approval for grade 8.5, request grade 10 | Deny |
+| Chi | `grade:apply_correction` | Approval for another enrollment | Deny |
+| Chi | `grade:apply_correction` | Resource in tenant B | Deny |
 | Chi | `grade:apply_correction` | Enrollment version 15 | Deny/Conflict |
 | Chi | `grade:apply_correction` | Approval revoked/expired/consumed | Deny |
-| Chi | `grade:apply_correction` | PIP approval timeout | Không thực thi |
-| Worker | `grade:apply_correction` | Chỉ có message approved=true | Không thực thi |
-| Chi | Retry đã applied | Cùng idempotency binding | Không ghi lần hai |
-| Chi | Permit trước khi reviewer revoke | Revoke trước commit | Guard từ chối/conflict |
+| Chi | `grade:apply_correction` | PIP approval timeout | Do not execute |
+| Worker | `grade:apply_correction` | Only message `approved=true` | Do not execute |
+| Chi | Retry already applied | Same idempotency binding | No second write |
+| Chi | Permit before reviewer revokes | Revoked before commit | Guard rejects/conflicts |
 
-### 25.2. Unit tests cho checker và executor
+### 25.2. Unit tests for checker and executor
 
 ```ts
 import { expect, it } from "vitest";
 
-// Fixture đã được PIP/authentication mô phỏng một cách nhất quán.
+// Fixture simulated consistently with PIP/authentication.
 const maker: Actor = {
   userId: "An",
   tenantId: "tenant-A",
@@ -1124,7 +1124,7 @@ const proposal: Proposal = {
   proposedGrade: 8.5,
   baseEnrollmentVersion: 14,
   status: "approved",
-  revision: 3, // content revision, không phải state revision
+  revision: 3, // content revision, not state revision
 };
 
 const approval: Approval = {
@@ -1196,136 +1196,136 @@ it("maker cannot approve own proposal", () => {
 });
 ```
 
-**Giới hạn:** test PDP trên object fixture không chứng minh resolver lấy approval từ nguồn đáng tin hoặc transaction guard đã được triển khai; cần integration tests và fault injection.
+**Limitations:** PDP tests on object fixtures do not prove the resolver pulls approvals from trusted sources or that transaction guards are implemented; integration tests and fault injection are still required.
 
-### 25.3. Integration test qua API và database
+### 25.3. Integration tests across API and database
 
 ```text
-Given: An là maker P-77, có cả role academic_manager
-When:  An gọi POST /proposals/P-77/approve
-Then:  PEP từ chối self-approval
-And:   proposal không trở thành approved, không có ApprovalCreated
+Given: An is maker of P-77, also holding academic_manager role
+When:  An calls POST /proposals/P-77/approve
+Then:  PEP denies self-approval
+And:   proposal does not become approved, no ApprovalCreated
 
-Given: Bình duyệt P-77 theo policy
-When:  Bình gọi POST /proposals/P-77/approve
-Then:  approval chứa đúng subject/action/resource/value/version
-And:   audit ghi checker identity được xác minh
+Given: Binh approves P-77 per policy
+When:  Binh calls POST /proposals/P-77/approve
+Then:  approval records exact subject/action/resource/value/version
+And:   audit logs verified checker identity
 
-Given: Bình vừa là checker vừa có role grade_operator
-When:  Bình gọi POST /proposals/P-77/apply
-Then:  DSD/transaction SoD từ chối
-And:   grade/version không đổi, không event GradeCorrected
+Given: Binh is both checker and holds grade_operator role
+When:  Binh calls POST /proposals/P-77/apply
+Then:  DSD/transaction SoD denies
+And:   grade/version unchanged, no GradeCorrected event
 
-Given: Chi là operator độc lập, P-77 approved
-When:  Chi thực thi đúng content
-Then:  grade được cập nhật một lần, approval consumed
-And:   audit/outbox ghi Applied sau commit
+Given: Chi is independent operator, P-77 approved
+When:  Chi executes exact content
+Then:  grade updates once, approval consumed
+And:   audit/outbox records Applied after commit
 
-Given: Chi có Permit nhưng approval bị revoke trước DB write
-When:  transaction guard kiểm tra lại approval
-Then:  không cập nhật grade, không phát GradeCorrected
+Given: Chi gets Permit but approval is revoked before DB write
+When:  transaction guard rechecks approval
+Then:  grade not updated, GradeCorrected not emitted
 
-Given: worker nhận job approved=true nhưng thiếu ủy nhiệm
-When:  worker xử lý
-Then:  không sử dụng service quyền rộng để bỏ qua PDP/SoD
+Given: worker receives approved=true job lacking delegation
+When:  worker processes
+Then:  does not use broad service privileges to bypass PDP/SoD
 ```
 
-## 26. Kiểm thử concurrency, API phụ và policy rollout
+## 26. Testing concurrency, secondary APIs, and policy rollouts
 
 ### 26.1. Concurrency/TOCTOU
 
-Dùng test barrier để tái hiện thứ tự:
+Use test barriers to reproduce this interleaving:
 
 ```text
 Request A: PDP Permit -> [barrier] -> transaction apply
 Request B:                  revoke approval
-Expected:                             A không commit trái policy
+Expected:                             A does not commit against policy
 ```
 
-Không dựa vào `sleep(100)` để “hy vọng” race. Test nên kiểm tra version của enrollment, trạng thái approval/proposal, outbox và audit. Với approval/role ở service khác, mô phỏng mất kết nối ngay trước commit.
+Do not rely on `sleep(100)` to "hope" for a race. Tests should inspect enrollment version, approval/proposal status, outbox, and audit. When approvals/roles reside in another service, simulate network loss right before commit.
 
-### 26.2. Bypass qua nhiều entry point
+### 26.2. Bypasses across multiple entry points
 
-| Entry point | Điều phải bảo vệ |
+| Entry point | What must be protected |
 | --- | --- |
-| REST approve/apply | Action riêng, PEP riêng |
-| GraphQL `approveCorrection`/`applyCorrection` | Resolver không gọi thẳng repository |
-| WebSocket command | Role và SoD được xét tại từng message |
-| RPC nội bộ | Ủy nhiệm actor và quyền service, đúng action |
-| Worker delayed | Approval, policy, membership còn hiệu lực |
-| Batch execution | Mỗi proposal/resource có approval và scope tương ứng |
-| Admin CLI | Không bỏ qua SoD chỉ vì operator là staff |
-| Legacy update endpoint | Không thể đổi `status=applied` qua PATCH chung |
+| REST approve/apply | Separate action, separate PEP |
+| GraphQL `approveCorrection`/`applyCorrection` | Resolver never calls repository directly |
+| WebSocket command | Role and SoD evaluated on each message |
+| Internal RPC | Actor delegation and service rights, exact action |
+| Delayed worker | Approval, policy, membership remain valid |
+| Batch execution | Each proposal/resource has matching approval and scope |
+| Admin CLI | Do not skip SoD merely because operator is staff |
+| Legacy update endpoint | Cannot change `status=applied` via generic PATCH |
 
-### 26.3. Policy changes và cache
+### 26.3. Policy changes and caches
 
-Khi SoD rule thay đổi, approval từ policy version cũ có được dùng tiếp không? Cần định nghĩa **migration/re-review policy**. Không để một instance dùng rule cũ cho self-approval trong khi instance khác đã chặn. Cache decision phải có binding subject, action, tenant, resource, proposal/version, approval/status và policy version; không tái sử dụng Permit của proposal P-77 cho P-88.
+When an SoD rule changes, can approvals from the old policy version still be used? Define a **migration/re-review policy**. Never let one instance use an old self-approval rule while another instance blocks it. Decision caches must bind subject, action, tenant, resource, proposal/version, approval/status, and policy version; never reuse a Permit for proposal P-77 on P-88.
 
-### 26.4. Kiểm thử no-side-effect
+### 26.4. No-side-effect testing
 
-Một negative test nên so sánh:
+A negative test should compare:
 
-- Enrollment grade/version trước và sau.
-- Proposal/approval status/revision và consumption.
+- Enrollment grade/version before and after.
+- Proposal/approval status/revision and consumption.
 - Outbox `GradeCorrected`.
-- Queue job/file/email phát sinh.
-- Role/membership nếu có thao tác cấp quyền.
-- Response không lộ dữ liệu khác tenant.
-- Audit ghi Deny/Conflict đúng ngữ nghĩa, không ghi Applied giả.
+- Emitted queue jobs/files/emails.
+- Roles/memberships if any permission change was attempted.
+- Response leaking no cross-tenant data.
+- Audit recording semantically accurate Deny/Conflict, never fake Applied.
 
-## 27. Các lỗi triển khai thường gặp
+## 27. Common implementation mistakes
 
-### 27.1. Approver đồng thời là executor do có hai role
+### 27.1. Approver is also executor due to holding two roles
 
-Role hierarchy hoặc hai role độc lập cùng gán một user, backend chỉ xét permission từng action mà bỏ DSD. **Khắc phục:** kiểm tra ID người tham gia **theo proposal** và action cụ thể.
+Role hierarchy or two independent roles are assigned to one user, and the backend only checks per-action permissions without DSD. **Fix:** check participant IDs **per proposal** and specific action.
 
-### 27.2. Maker tự duyệt bằng một endpoint cũ
+### 27.2. Maker self-approves via an old endpoint
 
-API `PATCH /proposals/:id` cho user sửa `status=approved`. **Khắc phục:** state transition riêng, PEP ở domain service, input allowlist.
+A `PATCH /proposals/:id` API lets users set `status=approved`. **Fix:** dedicated state transitions, PEP in domain service, input allowlist.
 
-### 27.3. Dùng approval cho giao dịch khác
+### 27.3. Reusing an approval for another transaction
 
-Approval chỉ chứa `approved=true` hoặc amount mà không có tenant/resource/version. **Khắc phục:** binding hoàn chỉnh proposal/action/payload/target và kiểm tra ở execution.
+Approval stores only `approved=true` or amount without tenant/resource/version. **Fix:** complete binding to proposal/action/payload/target, verified at execution.
 
-### 27.4. Tin người duyệt do client khai
+### 27.4. Trusting client-supplied approver
 
-Request body chứa `approverId=manager`. **Khắc phục:** ID từ verified session lúc approve và approval store có kiểm soát.
+Request body contains `approverId=manager`. **Fix:** ID comes from verified session at approval time and controlled approval store.
 
-### 27.5. Đếm hai session là hai approver
+### 27.5. Counting two sessions as two approvers
 
-Quorum chấp nhận hai approvals của một user. **Khắc phục:** distinct verified identities và SoD.
+Quorum accepts two approvals from one user. **Fix:** distinct verified identities and SoD.
 
-### 27.6. Thực thi sau khi approval bị revoke
+### 27.6. Executing after approval revocation
 
-PDP dùng cache cũ, DB không có guard. **Khắc phục:** phiên bản/revocation và kiểm tra tại commit.
+PDP uses stale cache and DB lacks guard. **Fix:** versioning/revocation and commit-time checks.
 
-### 27.7. Worker xem service account là executor hợp lệ cho mọi giao dịch
+### 27.7. Worker treats service account as valid executor for any transaction
 
-Checker có thể enqueue job chạy ngay dù policy cấm checker execute. **Khắc phục:** bảo vệ enqueue và apply; worker xác minh delegation/business executor.
+Checker can enqueue a job that runs immediately even when policy forbids checker execution. **Fix:** protect enqueue and apply; worker verifies delegation/business executor.
 
-### 27.8. Role tenant A dùng để duyệt resource tenant B
+### 27.8. Tenant A role approves tenant B resource
 
-Backend kiểm tra `isAcademicManager` toàn account. **Khắc phục:** membership/assignment đúng tenant của resource.
+Backend checks account-wide `isAcademicManager`. **Fix:** membership/assignment scoped to resource's tenant.
 
-### 27.9. Approval đã được consume nhưng retry chạy lại
+### 27.9. Consumed approval re-executed on retry
 
-Không có idempotency và atomic state transition. **Khắc phục:** consumed flag/version, unique execution và outbox nhất quán.
+Missing idempotency and atomic state transitions. **Fix:** consumed flag/version, unique execution, and consistent outbox.
 
-### 27.10. Audit ghi thành công khi PDP Permit nhưng DB rollback
+### 27.10. Audit records success when PDP Permits but DB rolls back
 
-Dữ liệu không đổi nhưng log Applied. **Khắc phục:** phân biệt decision/outcome, audit transaction/outbox đáng tin.
+Data did not change, yet log says Applied. **Fix:** distinguish decision from outcome, reliable transaction/outbox audit.
 
-### 27.11. Phê duyệt xong được thay nội dung đề xuất
+### 27.11. Proposal content edited after approval
 
-Maker sửa grade mới sau approval và executor không kiểm tra. **Khắc phục:** immutable payload/revision, re-review khi thay nội dung.
+Maker edits the new grade after approval and executor does not check. **Fix:** immutable payload/revision, re-review on content changes.
 
-### 27.12. Policy change khôi phục quyền tự duyệt
+### 27.12. Policy change restores self-approval permission
 
-PAP cho người đang là maker tự sửa quy tắc SoD và publish. **Khắc phục:** policy governance độc lập, review diff, rollback/revocation an toàn.
+PAP lets an active maker modify SoD rules and publish. **Fix:** independent policy governance, diff review, safe rollback/revocation.
 
-## 28. Bài tập thực hành
+## 28. Practice exercise
 
-Một nền tảng giáo dục đa tenant có ba loại actor: `teacher`, `academic_manager`, `grade_operator`. Các chức năng là:
+A multi-tenant education platform has three actor types: `teacher`, `academic_manager`, `grade_operator`. The actions are:
 
 ```text
 grade:propose_correction
@@ -1335,43 +1335,43 @@ grade:revoke_approval
 grade:read_correction_history
 ```
 
-Dữ liệu thử:
+Test data:
 
 ```text
 Tenant A:
   course-42, enrollment-19, finalized grade 7.5, version 14
-  An: teacher phụ trách course 42
-  Bình: academic_manager phụ trách course 42
-  Chi: grade_operator phụ trách course 42
+  An: teacher assigned to course 42
+  Binh: academic_manager assigned to course 42
+  Chi: grade_operator assigned to course 42
 
 Proposal P-77:
-  An đề nghị sửa 7.5 -> 8.5, version 14
+  An proposes changing 7.5 -> 8.5, version 14
 
 Tenant B:
   course-99, enrollment-90, finalized grade 9.0
 ```
 
-Hãy thực hiện:
+Complete the following:
 
-1. **Vẽ state machine** cho proposal và approval, ghi rõ canonical action ở mỗi cạnh.
-2. **Thiết kế SSD/DSD:** so sánh mô hình hai người với mô hình ba người, nêu những ID nào phải khác nhau và tại bước nào.
-3. **Viết policy** cho approve và execute gồm role/assignment, tenant, trạng thái, expiry, approval binding, version và SoD.
-4. **Thiết kế schema** cho proposal, approval, execution; bảo vệ immutable payload và quan hệ xuyên tenant.
-5. **Viết PEP/PDP** tách quyền approve khỏi execute, không nhận `approverId` hoặc `approved` như bằng chứng client.
-6. **Thiết kế transaction guard** chống approval bị revoke và enrollment đổi version sau Permit.
-7. **Thiết kế worker** khi execute bất đồng bộ; giải thích identity nghiệp vụ của executor và service identity khác nhau.
-8. **Tính quorum** nếu cần hai checker: chống đếm cùng user nhiều lần, policy khác role và điều kiện approver còn hợp lệ.
-9. **Viết ma trận ít nhất 12 test**: self-approval, checker execute, maker execute theo mô hình ba người, approval sai target/tenant/value/version, expiry, replay, PDP timeout, batch và TOCTOU.
-10. **Thiết kế audit** ghi maker/checker/executor, nguồn quyền, approval revision, policy version, authorization decision và execution outcome.
+1. **Draw the state machine** for proposal and approval, labeling the canonical action on each edge.
+2. **Design SSD/DSD:** compare the two-person model with the three-person model, listing which IDs must differ and at which steps.
+3. **Write policies** for approve and execute covering role/assignment, tenant, state, expiry, approval binding, version, and SoD.
+4. **Design schemas** for proposal, approval, and execution; protect immutable payloads and cross-tenant relationships.
+5. **Write PEP/PDP** decoupling approve from execute, never accepting `approverId` or `approved` as client evidence.
+6. **Design transaction guards** against revoked approvals and enrollment version changes after Permit.
+7. **Design the worker** for asynchronous execution; explain how the business executor's identity differs from the service identity.
+8. **Compute quorum** if two checkers are required: prevent counting the same user twice, different-role policies, and still-valid approver conditions.
+9. **Write a matrix of at least 12 tests:** self-approval, checker execute, maker execute under three-person model, wrong target/tenant/value/version approvals, expiry, replay, PDP timeout, batch, and TOCTOU.
+10. **Design auditing** recording maker/checker/executor, permission sources, approval revision, policy version, authorization decision, and execution outcome.
 
-### Câu hỏi tự đánh giá
+### Self-assessment question
 
-**Tình huống:** An tạo đề nghị sửa điểm lên 8.5, Bình duyệt đúng đề nghị, sau đó Bình gọi endpoint `apply` bằng tài khoản có cả role `academic_manager` và `grade_operator`. Backend chỉ kiểm tra “có role operator” và `approval.status="approved"`, nên áp được.
+**Scenario:** An creates a grade correction proposal to 8.5, Binh approves that exact proposal, and then Binh calls the `apply` endpoint using an account holding both `academic_manager` and `grade_operator` roles. The backend only checks "has operator role" and `approval.status="approved"`, so it applies.
 
-**Đáp án:** Theo **mô hình ba người độc lập** đã chọn, hệ thống vi phạm **dynamic SoD giữa approval và execution**. Một người có hai role không có nghĩa được dùng cả hai quyền trong cùng giao dịch. PEP/PDP phải so `executorId != approverId` bằng identity đã xác minh, kiểm tra approval binding và giữ điều kiện đến commit. Nếu sản phẩm chủ đích dùng mô hình hai người khác, quy tắc đó phải được định nghĩa công khai thay vì suy từ role.
+**Answer:** Under the chosen **three-independent-person model**, the system violated **dynamic SoD between approval and execution**. One person holding two roles does not permit using both capabilities on the same transaction. The PEP/PDP must compare `executorId != approverId` using verified identities, verify approval binding, and preserve conditions through commit. If the product intentionally uses a different two-person model, that rule must be explicitly defined rather than inferred from roles.
 
-## Ghi nhớ
+## Key takeaways
 
-**Approval và execution là hai hành động phân quyền độc lập.** Approval cho biết **một thay đổi cụ thể đã được người có thẩm quyền chấp thuận**; execution quyết định **ai được áp thay đổi đó trong trạng thái hiện tại**. SoD có thể cấm người đề xuất tự duyệt, cấm người duyệt tự thực thi hoặc yêu cầu nhiều approver tùy policy. Không nên mặc định ba người luôn bắt buộc; quan trọng là **quy tắc nhân sự và hành động được định nghĩa, kiểm chứng**.
+**Approval and execution are two independent authorization actions.** Approval certifies that **a specific change was accepted by an authorized person**; execution decides **who may apply that change in the current state**. SoD may forbid proposers from self-approving, forbid approvers from self-executing, or require multiple approvers depending on policy. Never assume three people are always mandatory; what matters is that **personnel and action rules are explicitly defined and verifiable**.
 
-Một thiết kế an toàn phải có **canonical action riêng, identity đã xác minh, quyền theo tenant và object, approval binding với payload/version/expiry, PEP–PDP–PIP–PAP, transaction guard chống TOCTOU, idempotency, fail closed và audit decision/outcome**. Bộ kiểm thử phải chứng minh **không có cập nhật, event hoặc job trái quyền** kể cả qua REST, GraphQL, worker và các đường nội bộ khi thiếu một `Permit` hợp lệ.
+A secure design must have **separate canonical actions, verified identities, tenant- and object-scoped permissions, approval bindings with payload/version/expiry, PEP–PDP–PIP–PAP, transaction guards against TOCTOU, idempotency, fail-closed handling, and decision/outcome auditing**. Tests must prove **zero unauthorized updates, events, or jobs**—including via REST, GraphQL, workers, and internal paths—whenever a valid `Permit` is absent.

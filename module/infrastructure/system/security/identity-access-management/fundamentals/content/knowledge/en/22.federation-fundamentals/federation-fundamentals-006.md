@@ -1,213 +1,213 @@
-# Federation protocol
+# Federation Protocol
 
-## 1. Giao thức giúp hai miền danh tính hiểu nhau
+## 1. Protocols Enable Two Identity Domains to Understand Each Other
 
-Một ứng dụng của đối tác muốn cho phép nhân viên công ty A đăng nhập bằng danh tính do công ty A quản lý. Ứng dụng không muốn lưu mật khẩu của nhân viên, còn công ty A cần kiểm soát cách xác thực và thông tin nào được chia sẻ.
+A partner's application wants to allow company A's employees to sign in using identities managed by company A. The application does not want to store employees' passwords, while company A needs to control how authentication occurs and what information is shared.
 
-Hai bên không thể chỉ thỏa thuận rằng “hãy gửi tên người dùng sang đây”. Bên nhận cần biết ai phát hành thông tin, thông tin dành cho ứng dụng nào, có bị sửa không, còn hiệu lực không và có thuộc đúng lượt đăng nhập đang diễn ra không.
+The two parties cannot simply agree to "just send the username over here." The receiving party needs to know who issued the information, which application the information is intended for, whether it was tampered with, whether it is still valid, and whether it belongs to the exact sign-in attempt currently underway.
 
-**Federation protocol**, hay giao thức liên kết danh tính, là bộ quy tắc để các bên trao đổi và xử lý thông tin danh tính qua ranh giới tin cậy. Giao thức quy định vai trò, thông điệp, trình tự tương tác và điều kiện chấp nhận kết quả. Quan hệ tin cậy và chính sách của các bên quyết định nguồn nào được tin, tin trong phạm vi nào và kết quả đó được dùng vào việc gì.
+A **federation protocol** (identity federation protocol) is a set of rules enabling parties to exchange and process identity information across trust boundaries. The protocol specifies roles, messages, interaction sequences, and conditions for accepting results. The parties' trust relationships and policies determine which sources are trusted, within what scope they are trusted, and what the result may be used for.
 
-Giao thức tạo ra cách giao tiếp thống nhất, nhưng không tự tạo ra một quan hệ tin cậy đúng. Hai hệ thống có thể cùng hỗ trợ một giao thức mà vẫn không tương tác được hoặc tương tác không an toàn nếu cấu hình endpoint, khóa, định danh, luồng hoặc chính sách không phù hợp.
+A protocol establishes a uniform way to communicate, but does not automatically create a valid trust relationship. Two systems can both support the same protocol yet fail to interoperate or interoperate insecurely if endpoints, keys, identifiers, flows, or policies are misconfigured.
 
-## 2. Các vai trò trong một quan hệ federation
+## 2. Roles in a Federation Relationship
 
-Một mô hình đăng nhập liên kết thường có những vai trò sau:
+A federated sign-in model typically involves the following roles:
 
-| Vai trò | Trách nhiệm trong mô hình |
+| Role | Responsibility in the Model |
 |---|---|
-| Chủ thể | Người dùng hoặc đối tượng được hệ thống nhận diện |
-| Bên cung cấp danh tính | Xác thực chủ thể và phát hành thông tin theo quan hệ tin cậy |
-| Bên dựa vào kết quả | Kiểm tra thông tin nhận được rồi quyết định có tạo ngữ cảnh đăng nhập tại ứng dụng hay không |
-| Trình duyệt hoặc ứng dụng khách | Tham gia chuyển hướng hoặc truyền thông điệp trong luồng được sử dụng |
-| Hệ thống tài nguyên | Thực thi yêu cầu truy cập vào dữ liệu hoặc chức năng, nếu kiến trúc có tách vai trò này |
+| Subject | The user or object being identified by the system |
+| Identity provider | Authenticates the subject and issues information per the trust relationship |
+| Relying party | Verifies received information and decides whether to establish a sign-in context at the application |
+| Browser or client application | Participates in redirects or message transport within the flow used |
+| Resource system | Enforces access requests to data or functions, if the architecture separates this role |
 
-Tên gọi cụ thể thay đổi theo giao thức. Trong SAML, người học thường gặp **Identity Provider**, viết tắt **IdP**, và **Service Provider**, viết tắt **SP**. Trong OpenID Connect, các tên tương ứng thường dùng là **OpenID Provider**, viết tắt **OP**, và **Relying Party**, viết tắt **RP**. Các vai trò có thể do cùng một sản phẩm đảm nhiệm nhưng không vì vậy mà có cùng trách nhiệm.
+Specific names change by protocol. In SAML, learners commonly encounter **Identity Provider**, abbreviated **IdP**, and **Service Provider**, abbreviated **SP**. In OpenID Connect, the corresponding terms commonly used are **OpenID Provider**, abbreviated **OP**, and **Relying Party**, abbreviated **RP**. These roles may be performed by the same product, but do not share the same responsibilities as a result.
 
-Ví dụ, một cổng danh tính có thể vừa phục vụ đăng nhập người dùng vừa phát hành token cho API. Việc cùng xuất phát từ một hệ thống không làm bằng chứng đăng nhập và credential gọi API trở thành một loại thông điệp.
+For example, an identity gateway may both serve user sign-in and issue tokens for APIs. Originating from the same system does not make sign-in evidence and API-calling credentials the same message type.
 
-Trình duyệt là thành phần tham gia vận chuyển, không phải cơ quan có thẩm quyền xác nhận một thông điệp đáng tin. Một giá trị xuất hiện ở callback vẫn cần được kiểm tra theo giao thức và cấu hình của bên nhận.
+The browser is a participant in transport, not an authoritative body confirming that a message is trustworthy. A value appearing at a callback still must be verified according to the protocol and the receiving party's configuration.
 
-## 3. Một giao thức federation cần thống nhất những gì?
+## 3. What Must a Federation Protocol Agree Upon?
 
-### 3.1. Định dạng và ý nghĩa thông tin
+### 3.1. Format and Meaning of Information
 
-Các bên cần thống nhất cách biểu diễn thông tin như bên phát hành, chủ thể, bên nhận dự kiến, thời gian hiệu lực và các thuộc tính được chia sẻ. Một *claim* là thông tin được một bên phát biểu về chủ thể hoặc một sự kiện; một *assertion* là một dạng thông điệp khẳng định có cấu trúc theo giao thức.
+Parties must agree on how to represent information such as issuer, subject, intended recipient, validity period, and shared attributes. A *claim* is information asserted by a party about a subject or an event; an *assertion* is a structured statement message defined by the protocol.
 
-Biết cách đọc JSON hoặc XML chỉ giúp xử lý cú pháp. Bên nhận còn phải hiểu thông tin đang nói về điều gì và điều kiện nào cho phép dựa vào thông tin đó.
+Knowing how to read JSON or XML only handles syntax. The receiving party still must understand what the information is stating and under what conditions it is permitted to rely on that information.
 
-### 3.2. Trình tự yêu cầu và phản hồi
+### 3.2. Request and Response Sequence
 
-Giao thức xác định bên nào khởi tạo, yêu cầu đi tới đâu, phản hồi trở về đâu và thông điệp nào được trao đổi trực tiếp giữa các máy chủ. Các luồng khác nhau có thể có yêu cầu bảo vệ khác nhau.
+The protocol defines which party initiates, where requests go, where responses return, and which messages are exchanged directly between servers. Different flows can carry different protection requirements.
 
-Không nên ghép bước của luồng này với quy tắc kiểm tra của luồng khác chỉ vì các thông điệp có tên gần giống nhau. Một ứng dụng cần xác định rõ giao thức, phiên bản, luồng và các phần mở rộng đang áp dụng.
+Steps from one flow should not be combined with verification rules from another flow merely because messages share similar names. An application must clearly specify the protocol, version, flow, and extensions being applied.
 
-### 3.3. Vận chuyển và profile
+### 3.3. Transport and Profiles
 
-Một bộ tiêu chuẩn có thể tách định dạng thông điệp, cách vận chuyển và cách sử dụng chúng cho một mục tiêu. Trong cách tổ chức đó, **binding** mô tả cách ánh xạ thông điệp lên cơ chế truyền; **profile** kết hợp các thành phần và ràng buộc cho một trường hợp sử dụng cụ thể.
+A standards suite may separate message format, transport method, and how they are used for a goal. In that organization, a **binding** describes how messages map onto a transport mechanism; a **profile** combines components and constraints for a specific use case.
 
-Vì vậy, tuyên bố “hỗ trợ SAML” chưa đủ mô tả khả năng đăng nhập tương thích. Hai bên còn cần thống nhất profile, binding và các yêu cầu cấu hình liên quan. Cũng không nên suy ra rằng mọi giao thức đều có cùng cách tổ chức profile và binding.
+Therefore, claiming "supports SAML" does not sufficiently describe compatible sign-in capability. Both sides still must agree on profiles, bindings, and related configuration requirements. Nor should one infer that all protocols organize profiles and bindings in the same way.
 
-### 3.4. Điều kiện chấp nhận và xử lý lỗi
+### 3.4. Acceptance Conditions and Error Handling
 
-Một phản hồi có thể đúng cấu trúc nhưng không đáng tin, hết hạn, gửi nhầm bên nhận hoặc không thuộc một giao dịch được cho phép. Giao thức cần được triển khai cùng các quy tắc kiểm tra phù hợp; ứng dụng không được coi việc parse thành công là đăng nhập thành công.
+A response may be syntactically well-formed yet untrusted, expired, sent to the wrong recipient, or not part of a permitted transaction. The protocol must be implemented together with appropriate verification rules; the application must not treat successful parsing as successful sign-in.
 
-Khi không đạt điều kiện, bên nhận phải dừng đường xử lý tạo danh tính đăng nhập tương ứng. Thông tin lỗi cho người dùng và nhật ký vận hành cần đủ để xử lý sự cố mà không làm lộ bí mật hay toàn bộ credential.
+When conditions fail, the receiving party must halt the corresponding sign-in identity creation path. Error messages for users and operational logs must suffice for troubleshooting without exposing secrets or full credentials.
 
-## 4. SAML, OpenID Connect và OAuth 2.0
+## 4. SAML, OpenID Connect, and OAuth 2.0
 
 ### 4.1. SAML 2.0
 
-SAML định nghĩa assertion mã hóa bằng XML về xác thực, thuộc tính và quyết định phân quyền, cùng các giao thức trao đổi thông tin đó. Trong đăng nhập liên kết, các bên áp dụng profile phù hợp để SP dựa vào kết quả từ IdP. Assertion không phải mật khẩu của người dùng. [Đặc tả SAML 2.0 Core của OASIS](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+SAML defines XML-encoded assertions about authentication, attributes, and authorization decisions, along with protocols for exchanging that information. In federated sign-in, parties apply an appropriate profile so the SP relies on results from the IdP. An assertion is not the user's password. [OASIS SAML 2.0 Core Specification](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-Khi học một luồng SAML, cần phân biệt yêu cầu xác thực, phản hồi chứa kết quả và assertion mà ứng dụng thực sự sử dụng. Kiểm tra một phần của phản hồi nhưng sử dụng một phần khác không được kiểm tra có thể phá vỡ ý nghĩa bảo vệ của toàn bộ luồng.
+When studying a SAML flow, one must distinguish the authentication request, the response carrying the result, and the assertion that the application actually consumes. Verifying one part of a response while consuming a different unverified part can break the protection semantics of the entire flow.
 
 ### 4.2. OpenID Connect
 
-OpenID Connect, viết tắt OIDC, bổ sung lớp danh tính trên OAuth 2.0. **ID Token** truyền thông tin về việc xác thực người dùng cho RP. Nó có mục đích khác với access token dùng để truy cập tài nguyên. Các quy tắc kiểm tra phụ thuộc luồng OIDC được sử dụng. [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html).
+OpenID Connect, abbreviated OIDC, adds an identity layer on top of OAuth 2.0. An **ID Token** conveys information about user authentication to the RP. It serves a different purpose from an access token used to access resources. Verification rules depend on the OIDC flow used. [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html).
 
-Trong một kiến trúc ứng dụng, việc nhận diện người dùng và việc gọi API có thể diễn ra trong cùng hành trình, nhưng vẫn phải tách mục đích xử lý của từng loại thông điệp. Không nên đưa bất kỳ chuỗi có dạng token nào vào một hàm chung rồi mặc định coi nó là bằng chứng đăng nhập.
+In an application architecture, identifying the user and calling an API may happen in the same journey, yet the processing purpose of each message type must remain separated. One should not pass any token-like string into a generic function and assume it is sign-in evidence.
 
-### 4.3. OAuth 2.0 không tự trở thành giao thức đăng nhập
+### 4.3. OAuth 2.0 Does Not Automatically Become a Sign-In Protocol
 
-OAuth 2.0 là framework cho phép ứng dụng nhận quyền truy cập giới hạn tới dịch vụ HTTP, có thể thay mặt chủ tài nguyên hoặc cho chính ứng dụng. Chỉ riêng việc nhận access token không định nghĩa đầy đủ cách một ứng dụng xác thực danh tính người dùng để đăng nhập. [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749).
+OAuth 2.0 is a framework enabling applications to obtain limited access to an HTTP service, either on behalf of a resource owner or for the application itself. Receiving an access token alone does not fully define how an application authenticates a user's identity for sign-in. [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749).
 
-Từ đó, khi một yêu cầu tích hợp nói “dùng OAuth để đăng nhập”, cần xác định lớp danh tính hoặc profile cụ thể, vai trò các bên và quy tắc chấp nhận kết quả. Không tự suy ra người sở hữu tài nguyên từ bất kỳ nội dung token nào mà ứng dụng đọc được.
+Consequently, when an integration requirement says "use OAuth to sign in," the specific identity layer or profile, party roles, and result-acceptance rules must be identified. Do not infer the resource owner from any token content the application manages to read.
 
-| Khái niệm | Vai trò cần nhớ |
+| Concept | Role to Remember |
 |---|---|
-| SAML trong một profile đăng nhập phù hợp | Trao đổi thông tin để SP dựa vào kết quả của IdP |
-| OpenID Connect | Lớp danh tính với ID Token và quy tắc xác thực tương ứng |
-| OAuth 2.0 | Ủy quyền truy cập tài nguyên theo framework và profile áp dụng |
-| JWT | Định dạng biểu diễn thông tin; bản thân tên định dạng không xác định một luồng đăng nhập |
-| SSO | Trải nghiệm sử dụng một lần xác thực cho nhiều ứng dụng; không phải tên của một giao thức duy nhất |
+| SAML in an appropriate sign-in profile | Exchanges information so the SP relies on the IdP's result |
+| OpenID Connect | Identity layer with ID Token and corresponding validation rules |
+| OAuth 2.0 | Resource access authorization per applicable framework and profiles |
+| JWT | Format for representing information; the format name alone does not define a sign-in flow |
+| SSO | Experience of using one authentication across multiple applications; not the name of a single protocol |
 
-## 5. Hình dung một luồng đăng nhập liên kết
+## 5. Visualizing a Federated Sign-In Flow
 
-Sơ đồ sau là mô hình khái niệm của một luồng qua trình duyệt. Nó không thay thế các bước và yêu cầu cụ thể của SAML hoặc OIDC:
+The following diagram is a conceptual model of a browser-based flow. It does not replace the specific steps and requirements of SAML or OIDC:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng và trình duyệt
-    participant A as Ứng dụng dựa vào kết quả
-    participant I as Bên cung cấp danh tính
-    U->>A: Yêu cầu đăng nhập
-    A->>A: Tạo ngữ cảnh giao dịch
-    A-->>U: Chuyển sang bên danh tính đã cấu hình
-    U->>I: Tiếp tục luồng xác thực
-    I->>I: Xác thực hoặc đánh giá phiên hiện có
-    I-->>U: Trả kết quả qua luồng đã thỏa thuận
-    U->>A: Chuyển kết quả về endpoint của ứng dụng
-    A->>A: Hoàn tất trao đổi và kiểm tra theo giao thức
-    A->>A: Ánh xạ danh tính, kiểm tra điều kiện cục bộ
-    A-->>U: Tạo phiên ứng dụng nếu được phép
+    participant U as User and Browser
+    participant A as Relying Application
+    participant I as Identity Provider
+    U->>A: Request sign-in
+    A->>A: Create transaction context
+    A-->>U: Redirect to configured identity provider
+    U->>I: Continue authentication flow
+    I->>I: Authenticate or evaluate existing session
+    I-->>U: Return result via agreed flow
+    U->>A: Deliver result to application endpoint
+    A->>A: Complete exchange and verify per protocol
+    A->>A: Map identity, check local conditions
+    A-->>U: Create application session if permitted
 ```
 
-Trong một luồng có mã trung gian, ứng dụng còn có thể cần trao đổi mã với máy chủ của bên phát hành trước khi có thông tin danh tính để kiểm tra. Không phải mọi nội dung đều được chuyển trực tiếp qua trình duyệt, và callback không phải lúc nào cũng mang ngay bằng chứng cuối cùng.
+In a flow with an intermediate code, the application may also need to exchange the code with the issuer's server before obtaining identity information to verify. Not all content passes directly through the browser, and a callback does not always immediately carry the final evidence.
 
-Nếu người dùng đã có phiên phù hợp tại bên cung cấp danh tính, bên đó có thể không yêu cầu nhập lại credential trong mọi lần chuyển hướng. Tuy nhiên, điều kiện xác thực của ứng dụng có thể yêu cầu một kết quả khác hoặc mới hơn. SSO không có nghĩa là ứng dụng phải chấp nhận mọi phiên hiện có.
+If the user already has a suitable session at the identity provider, that party may not require re-entering credentials on every redirect. However, the application's authentication conditions may require a different or fresher result. SSO does not mean the application must accept every existing session.
 
-## 6. Quan hệ tin cậy phải có trước quyết định chấp nhận
+## 6. Trust Relationships Must Precede Acceptance Decisions
 
-Ứng dụng cần cấu hình hoặc thiết lập quan hệ tin cậy qua cơ chế được kiểm soát. Những thông tin liên quan có thể gồm định danh bên phát hành, định danh ứng dụng, endpoint, khóa hoặc chứng thư, thuật toán được phép, địa chỉ callback và các quy tắc thuộc tính.
+The application must configure or establish trust relationships through a controlled mechanism. Relevant information may include issuer identifiers, application identifiers, endpoints, keys or certificates, permitted algorithms, callback addresses, and attribute rules.
 
-Không nên lấy toàn bộ cấu hình tin cậy từ một thông điệp chưa được xác minh. Ví dụ, nếu kẻ gửi tự chọn nơi tải khóa rồi ứng dụng dùng khóa đó để xác nhận chính thông điệp của kẻ gửi, kết quả “chữ ký hợp lệ” không tạo được sự tin cậy cần thiết.
+One must not take the entire trust configuration from an unverified message. For example, if a sender picks where to fetch a key and the application uses that key to verify the sender's own message, a "valid signature" outcome fails to establish the required trust.
 
-Trong hệ thống nhiều tenant, việc chọn quan hệ tin cậy phải gắn với đúng tenant và ngữ cảnh giao dịch. Không được để một trường tự khai trong thông điệp mở quyền chọn bất kỳ nguồn danh tính nào rồi đăng nhập vào tenant khác.
+In multi-tenant systems, selecting the trust relationship must bind to the right tenant and transaction context. A self-declared field in a message must not grant permission to pick an arbitrary identity source and sign into another tenant.
 
-Metadata hoặc cơ chế khám phá cấu hình giúp giảm việc nhập tay, nhưng dữ liệu nhận được vẫn cần gắn với nguồn đã được chấp nhận và quy trình cập nhật phù hợp. Tự động hóa tải cấu hình không đồng nghĩa tự động tin mọi endpoint trên Internet.
+Metadata or configuration discovery mechanisms help reduce manual entry, yet received data still must bind to an accepted source and an appropriate update workflow. Automating configuration downloads does not equate to automatically trusting every endpoint on the Internet.
 
-## 7. Kiểm tra kết quả: chữ ký chỉ là một phần
+## 7. Verifying Results: Signatures Are Only One Part
 
-Các nhóm kiểm tra dưới đây là khung tư duy tổng quát. Tên trường, điều kiện bắt buộc và cách thực hiện phải lấy từ giao thức, profile và luồng cụ thể, không dùng bảng này như đặc tả triển khai hoàn chỉnh.
+The check groups below are a general mental framework. Exact field names, mandatory conditions, and implementation methods must come from the specific protocol, profile, and flow; do not use this table as a complete implementation specification.
 
-| Nhóm kiểm tra | Câu hỏi cần trả lời | Rủi ro nếu bỏ qua |
+| Check Group | Question to Answer | Risk If Skipped |
 |---|---|---|
-| Loại thông điệp và ngữ cảnh | Đây có phải loại kết quả mà endpoint đang chờ không? | Dùng nhầm credential hoặc phản hồi của luồng khác |
-| Bên phát hành | Có đúng nguồn danh tính được chấp nhận cho giao dịch này không? | Tin thông tin từ một nguồn không có thẩm quyền |
-| Bảo vệ thông điệp | Tính toàn vẹn và nguồn gốc có được xác minh bằng cơ chế phù hợp không? | Chấp nhận thông tin bị sửa hoặc bị giả mạo |
-| Bên nhận và điểm tiếp nhận | Kết quả có được phát hành cho ứng dụng và đường tiếp nhận tương ứng không? | Dùng lại kết quả dành cho nơi khác |
-| Thời gian và điều kiện | Kết quả còn hiệu lực và thỏa điều kiện sử dụng không? | Chấp nhận thông tin quá cũ hoặc ngoài phạm vi |
-| Liên kết giao dịch | Kết quả có gắn đúng lượt tương tác cần được bảo vệ không? | Nhầm ngữ cảnh đăng nhập hoặc chấp nhận dữ liệu bị phát lại |
-| Trạng thái xử lý | Kết quả thành công hay báo lỗi; có phần nào không được phép sử dụng không? | Tạo phiên từ một phản hồi không đạt yêu cầu |
+| Message type and context | Is this the type of result the endpoint is expecting? | Misusing credentials or responses from another flow |
+| Issuer | Is this the right identity source accepted for this transaction? | Trusting information from an unauthorized source |
+| Message protection | Are integrity and origin verified using the right mechanism? | Accepting tampered or forged information |
+| Recipient and receiving point | Was the result issued for this application and corresponding endpoint? | Reusing a result intended elsewhere |
+| Time and conditions | Is the result still valid and meeting usage conditions? | Accepting stale or out-of-scope information |
+| Transaction binding | Is the result bound to the exact interaction requiring protection? | Confusing sign-in context or accepting replayed data |
+| Processing status | Did the result succeed or report an error; is any part disallowed? | Creating a session from an unsatisfactory response |
 
-Trong OIDC, `iss` xác định bên phát hành và `aud` phải phù hợp với client theo quy tắc kiểm tra ID Token. Với SAML, assertion có thể chứa điều kiện giới hạn audience cùng điều kiện thời gian. Không thể chỉ kiểm tra chữ ký rồi bỏ qua ngữ nghĩa của bên nhận và điều kiện sử dụng. [OIDC ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation), [SAML Core — Conditions](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
+In OIDC, `iss` identifies the issuer and `aud` must match the client per ID Token validation rules. With SAML, assertions may contain audience-restriction conditions alongside time conditions. One cannot check only the signature while ignoring recipient semantics and usage conditions. [OIDC ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation), [SAML Core — Conditions](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf).
 
-Trong luồng OAuth/OIDC có authorization code, bảo vệ chuyển hướng và trao đổi mã cũng là một phần của thiết kế. Cần áp dụng yêu cầu bảo mật phù hợp với loại client, gồm cơ chế như PKCE và kiểm tra redirect URI; không dùng một ví dụ luồng cũ làm tiêu chuẩn bảo mật đầy đủ. [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html).
+In OAuth/OIDC flows with authorization codes, protecting redirects and code exchange is also part of the design. Security requirements appropriate to the client type must be applied, including mechanisms such as PKCE and redirect URI checks; do not treat an outdated flow example as a complete security standard. [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html).
 
-Khi triển khai, nên dùng thư viện giao thức được duy trì và cấu hình cơ chế kiểm tra của nó đúng ngữ cảnh. Tự giải mã token rồi đọc trường người dùng, hoặc tự parse XML rồi chọn một nút có tên giống assertion, không thay thế được bộ xử lý giao thức an toàn.
+When implementing, use a maintained protocol library and configure its validation mechanisms for the proper context. Manually decoding tokens to read user fields, or manually parsing XML to pick a node named like an assertion, cannot replace a secure protocol handler.
 
-## 8. Từ danh tính liên kết sang tài khoản và quyền cục bộ
+## 8. From Federated Identity to Local Accounts and Permissions
 
-### 8.1. Ánh xạ danh tính
+### 8.1. Identity Mapping
 
-Bên nhận cần ánh xạ danh tính bên ngoài tới một chủ thể cục bộ mà không nhập nhầm hai người. Trong OIDC, cặp `iss` và `sub` là căn cứ định danh ổn định theo đặc tả; không dùng riêng email như một bảo đảm tương đương. [OIDC — Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+The receiving party must map an external identity to a local subject without confusing two people. In OIDC, the `iss` and `sub` pair is the stable identification basis per the specification; do not use email alone as an equivalent guarantee. [OIDC — Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Một mô hình ứng dụng minh họa là:
+An illustrative application model:
 
 ```text
-Quan hệ tin cậy đã chọn
-    + định danh chủ thể từ nguồn được chấp nhận
-    + ngữ cảnh tenant của ứng dụng
-    → chủ thể cục bộ
-    → tài khoản, trạng thái và quyền cục bộ
+Selected trust relationship
+    + subject identifier from accepted source
+    + application tenant context
+    → local subject
+    → local account, status, and permissions
 ```
 
-Đây là mô hình ánh xạ, không phải công thức định danh dùng chung cho mọi giao thức. Với mỗi loại định danh, cần hiểu phạm vi duy nhất, khả năng thay đổi và điều kiện được phép liên kết với tài khoản đã tồn tại.
+This is a mapping model, not a universal identification formula for every protocol. For each identifier type, uniqueness scope, mutability, and conditions permitted for linking to existing accounts must be understood.
 
-Liên kết tài khoản là thao tác có tác động an toàn. Không nên tự gộp hai tài khoản chỉ vì tên hiển thị giống nhau hoặc một địa chỉ email xuất hiện từ nguồn chưa đủ thẩm quyền.
+Account linking is a security-impacting operation. Two accounts should not be automatically merged merely because display names match or an email address appears from a source lacking sufficient authority.
 
-### 8.2. Phân quyền sau đăng nhập
+### 8.2. Post-Login Authorization
 
-Federation cung cấp thông tin để nhận diện và xây dựng ngữ cảnh. Ứng dụng vẫn cần quyết định quyền trên tài nguyên của mình theo chính sách.
+Federation supplies information to identify and build context. The application still must decide permissions on its resources according to policy.
 
-Ví dụ, một IdP đối tác được tin để nhận diện nhân viên của đối tác. Điều đó không có nghĩa đối tác được quyền tự cấp vai trò quản trị cho ứng dụng của bên nhận. Nếu thông điệp có thuộc tính `role=admin`, ứng dụng phải biết nguồn đó có được ủy quyền phát biểu thuộc tính ấy trong phạm vi tương ứng hay không và có chính sách ánh xạ nào được phép.
+For example, a partner IdP is trusted to identify the partner's employees. That does not mean the partner is permitted to grant administrative roles for the receiving party's application. If a message includes `role=admin`, the application must know whether that source is authorized to assert that attribute in the corresponding scope and which mapping policies are permitted.
 
-Tương tự, một tín hiệu về cách người dùng đã xác thực chỉ có ý nghĩa khi hai bên thống nhất cách hiểu và mức tin cậy. Không nên suy ra mọi giá trị mang tên “MFA” từ mọi nguồn đều đáp ứng yêu cầu cho hành động nhạy cảm của ứng dụng.
+Similarly, a signal about how the user authenticated is meaningful only when both parties agree on its interpretation and trust level. One should not infer that every value named "MFA" from any source satisfies requirements for the application's sensitive actions.
 
-## 9. Những việc federation protocol không tự hoàn tất
+## 9. Things a Federation Protocol Does Not Complete on Its Own
 
-### 9.1. Tạo và thu hồi tài khoản
+### 9.1. Creating and Revoking Accounts
 
-Một hệ thống có thể tạo tài khoản cục bộ khi lần đầu nhận một đăng nhập hợp lệ. Đó là chính sách provisioning kết hợp với federation, không phải kết quả bắt buộc của mọi giao thức.
+A system may create a local account upon first receiving a valid sign-in. That is a provisioning policy combined with federation, not a mandatory outcome of every protocol.
 
-Ngược lại, khi tài khoản phía nguồn bị khóa, ứng dụng đích có thể vẫn còn tài khoản và phiên riêng. Cần quy trình vòng đời, thu hồi phiên, credential và quyền theo khả năng tích hợp thực tế. Không nên chờ người dùng đăng nhập lại mới phát hiện rằng quan hệ truy cập đã chấm dứt.
+Conversely, when an upstream account is locked, the target application may still hold its own account and session. Lifecycle workflows, session revocation, credential revocation, and permission revocation are required according to actual integration capabilities. One should not wait for the user to sign in again to discover that the access relationship has ended.
 
-### 9.2. Đồng nhất mọi phiên đăng nhập
+### 9.2. Unifying All Sign-In Sessions
 
-Phiên ở bên cung cấp danh tính và phiên ở ứng dụng là những trạng thái khác nhau. Hết hạn hoặc logout ở một nơi không mặc nhiên kết thúc mọi phiên ở nơi còn lại.
+Sessions at the identity provider and sessions at the application are different states. Expiration or logout in one place does not automatically end all sessions in the other places.
 
-Nếu muốn phối hợp logout hoặc phản ứng với sự kiện bảo mật, các bên cần thống nhất và triển khai cơ chế tương ứng. Đăng nhập liên kết hoạt động thành công chưa chứng minh luồng logout và thu hồi đã được bao phủ.
+To coordinate logout or react to security events, parties must agree upon and implement corresponding mechanisms. Successful federated sign-in does not prove logout and revocation flows are covered.
 
-### 9.3. Bảo mật toàn bộ dữ liệu đã chia sẻ
+### 9.3. Securing All Shared Data
 
-Bảo vệ tính toàn vẹn không đồng nghĩa mã hóa để giữ bí mật nội dung. Kết nối truyền, thông điệp, nhật ký và dữ liệu lưu trữ có những yêu cầu bảo vệ riêng.
+Protecting integrity is not encryption for content confidentiality. Transport connections, messages, logs, and stored data each have distinct protection requirements.
 
-Chỉ nên trao đổi các thuộc tính cần cho mục đích đã xác định. Việc ứng dụng có khả năng nhận nhiều thuộc tính không tạo ra nhu cầu nghiệp vụ để thu thập tất cả. Credential, token hoặc assertion đầy đủ không nên bị ghi tùy tiện vào log để xử lý lỗi.
+Only attributes necessary for the defined purpose should be exchanged. An application's capability to receive many attributes does not create a business need to collect them all. Credentials, tokens, or full assertions should not be logged arbitrarily for debugging errors.
 
-## 10. Vận hành quan hệ federation
+## 10. Operating a Federation Relationship
 
-Các bên cần quản lý thay đổi của endpoint, khóa, chứng thư và chính sách. Một quan hệ đang hoạt động có thể bị gián đoạn khi khóa đổi mà bên nhận chưa cập nhật hoặc khi callback không còn khớp cấu hình.
+Parties must manage changes to endpoints, keys, certificates, and policies. An active relationship can break when keys rotate before the receiving party updates or when callbacks no longer match configuration.
 
-Quy trình thay đổi cần kiểm tra khả năng tiếp nhận cấu hình mới, khoảng chuyển tiếp được cho phép, cách phát hiện lỗi và cách loại bỏ cấu hình cũ. Không nên sửa lỗi xác thực bằng cách tắt kiểm tra chữ ký, audience hoặc nguồn phát hành.
+Change procedures need to verify acceptance of the new configuration, permitted transition windows, error detection, and retirement of old configurations. Authentication errors should not be fixed by disabling signature, audience, or issuer checks.
 
-Một số tình huống để hiểu chất lượng tích hợp:
+Several scenarios illustrating integration quality:
 
-| Tình huống | Hành vi cần quan sát |
+| Scenario | Observable Behavior Required |
 |---|---|
-| Nguồn phát hành không thuộc quan hệ tin cậy | Kết quả bị từ chối trước khi tạo phiên |
-| Kết quả dành cho ứng dụng khác | Không được dùng để đăng nhập vào ứng dụng hiện tại |
-| Thông điệp hết hiệu lực | Bị xử lý theo điều kiện thời gian của luồng áp dụng |
-| Callback bị dùng sai ngữ cảnh | Không bị gắn vào một lượt đăng nhập không tương ứng |
-| Hai tenant có người dùng cùng email | Không tự gộp tài khoản hoặc cấp quyền chéo tenant |
-| Khóa được thay theo quy trình | Hệ thống tiếp tục xác minh đúng nguồn qua cấu hình được kiểm soát |
-| Tài khoản cục bộ bị đình chỉ | Đăng nhập từ nguồn hợp lệ không tự bỏ qua đình chỉ |
-| Đối tác gửi một vai trò có tác động cao | Chỉ được sử dụng nếu chính sách tin cậy và ánh xạ cho phép |
+| Issuing source outside trust relationship | Result rejected before session creation |
+| Result intended for another application | Not used to sign in to the current application |
+| Expired message | Handled per time conditions of the applicable flow |
+| Callback used out of context | Not bound to a mismatched sign-in attempt |
+| Two tenants have users with the same email | Accounts not automatically merged and permissions not granted cross-tenant |
+| Key rotated per procedure | System continues verifying the right source via controlled configuration |
+| Local account is suspended | Sign-in from a valid source does not automatically bypass suspension |
+| Partner sends a high-impact role | Used only if trust policy and mapping permit it |
 
-Nhật ký nên ghi mã tương quan, quan hệ tin cậy, loại lỗi và kết quả xử lý phù hợp. Cần đủ thông tin để phân biệt lỗi vận chuyển, lỗi kiểm tra giao thức, lỗi ánh xạ và lỗi chính sách cục bộ mà không làm lộ toàn bộ thông điệp nhạy cảm.
+Logs should record correlation IDs, trust relationship, error category, and appropriate handling outcome. Enough information is needed to distinguish transport errors, protocol validation errors, mapping errors, and local policy errors without exposing full sensitive messages.
 
-## 11. Những điểm cần ghi nhớ
+## 11. Points to Remember
 
-Federation protocol là cách các bên trao đổi và xử lý thông tin danh tính qua ranh giới tin cậy. Để hiểu một tích hợp, cần biết vai trò, loại thông điệp, luồng, cơ chế bảo vệ và điều kiện chấp nhận, thay vì chỉ nhận biết tên SAML, OIDC hay định dạng token.
+A federation protocol is how parties exchange and process identity information across trust boundaries. To understand an integration, one must know the roles, message types, flows, protection mechanisms, and acceptance conditions, rather than merely recognizing names like SAML, OIDC, or token formats.
 
-Một kết quả được phát hành hợp lệ vẫn phải đúng nguồn, đúng bên nhận, đúng ngữ cảnh và thỏa điều kiện sử dụng. Sau đó, ứng dụng còn phải ánh xạ danh tính, kiểm tra trạng thái cục bộ và áp dụng chính sách quyền. Federation hỗ trợ đăng nhập liên kết; provisioning, quản lý phiên, thu hồi và identity governance tiếp tục quyết định vòng đời truy cập thực tế.
+A validly issued result still must have the right source, right recipient, right context, and satisfy usage conditions. Afterward, the application still must map the identity, check local status, and apply permission policies. Federation supports federated sign-in; provisioning, session management, revocation, and identity governance continue to determine the actual access lifecycle.

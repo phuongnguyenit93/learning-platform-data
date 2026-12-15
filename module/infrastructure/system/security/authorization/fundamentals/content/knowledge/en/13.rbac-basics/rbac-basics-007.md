@@ -1,106 +1,106 @@
-# Role activation
+# Role Activation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **role activation** (kích hoạt vai trò) trong RBAC và phân biệt nó với **role assignment** (gán vai trò), **authentication** (xác thực) và **permission check** (kiểm tra quyền).
-2. Mô tả cách một phiên làm việc chỉ sử dụng **tập con các role được gán hợp lệ**, áp dụng phạm vi tenant, thời hạn, ngữ cảnh và nguyên tắc **least privilege**.
-3. Phân biệt **Static Separation of Duty (SSD)** với **Dynamic Separation of Duty (DSD)**; giải thích tác dụng và giới hạn của việc không cho kích hoạt đồng thời hai role xung đột.
-4. Thiết kế điểm kích hoạt/hủy kích hoạt role có xác thực, kiểm tra membership, yêu cầu MFA khi phù hợp, lưu trạng thái phía server và xử lý thu hồi role.
-5. Thực thi phân quyền ở server theo **subject – action – resource – context**, kết hợp RBAC với ABAC, quyền cấp đối tượng và tenant; kiểm thử chống nâng quyền và lỗ hổng truy cập.
+1. Explain **role activation** in RBAC and distinguish it from **role assignment**, **authentication**, and **permission checks**.
+2. Describe how a working session uses only **a subset of validly assigned roles**, applying tenant scope, expiration, context, and **least privilege**.
+3. Distinguish **Static Separation of Duty (SSD)** from **Dynamic Separation of Duty (DSD)**; explain the benefits and limits of preventing simultaneous activation of conflicting roles.
+4. Design role activation/deactivation endpoints with authentication, membership verification, MFA checks where appropriate, server-side state persistence, and role revocation handling.
+5. Enforce server-side authorization across **subject – action – resource – context**, combining RBAC with ABAC, object-level permissions, and tenancy; test against privilege escalation and access vulnerabilities.
 
-## 1. Role activation là gì?
+## 1. What Is Role Activation?
 
-Trong **Role-Based Access Control (RBAC)**, một **role** là tập các quyền nghiệp vụ như `invoice:read`, `invoice:prepare` hoặc `invoice:approve`. Người dùng có thể được **gán** nhiều role; tuy nhiên, không nhất thiết tất cả role ấy được **sử dụng đồng thời** trong một phiên làm việc.
+In **Role-Based Access Control (RBAC)**, a **role** is a set of business permissions such as `invoice:read`, `invoice:prepare`, or `invoice:approve`. Users may be **assigned** multiple roles; however, not all assigned roles are necessarily **used simultaneously** within one working session.
 
-**Role activation** là bước chọn và đưa một hoặc nhiều role **đã được cấp hợp lệ** vào tập role đang hoạt động (**active roles**) của một **session/ngữ cảnh thực thi**. Các quyền dựa trên RBAC của phiên đó được xét theo role đang hoạt động, thay vì mặc định dùng mọi role được gán cho tài khoản.
+**Role activation** is the step of selecting and placing one or more **validly granted roles** into the active role set (**active roles**) of a **session or execution context**. RBAC-derived permissions for that session are evaluated from active roles rather than defaulting to every role assigned to the account.
 
-Ví dụ: An được giao hai nhiệm vụ trong tenant North: `invoice_preparer` (lập hóa đơn) và `invoice_approver` (phê duyệt). Khi đang làm công việc lập hóa đơn, An kích hoạt role `invoice_preparer`. Muốn chuyển sang phê duyệt, hệ thống có thể yêu cầu hủy role cũ rồi kích hoạt `invoice_approver`, đồng thời kiểm tra MFA và chính sách phân tách nhiệm vụ.
+Example: An is assigned two responsibilities in tenant North: `invoice_preparer` and `invoice_approver`. While preparing invoices, An activates `invoice_preparer`. To switch to approving, the system may require deactivating the prior role before activating `invoice_approver`, while verifying MFA and separation-of-duty policy.
 
-**Lưu ý:** “session” trong mô hình RBAC là ngữ cảnh tập hợp những role đang được dùng; nó **không nhất thiết trùng một-một** với cookie đăng nhập hay phiên TCP/HTTP. Một ứng dụng có thể lưu active roles trong phiên phía server, một ngữ cảnh công việc ngắn hạn hoặc credential đã được cấp lại có phạm vi hẹp. Cách biểu diễn khác nhau, nhưng nguyên tắc kiểm tra role vẫn phải được server cưỡng chế.
+**Note:** "Session" in the RBAC model is a context tracking which roles are currently in use; it **does not necessarily map one-to-one** to a login cookie or TCP/HTTP session. An application may store active roles in a server-side session, a short-lived task context, or a freshly minted narrowed credential. Representations vary, yet role checks must still be enforced by the server.
 
-### Ba khái niệm không nên lẫn
+### Concepts That Must Not Be Confused
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Ai đang yêu cầu? | Token/session đã xác minh là của An |
-| **Role assignment** | An được tổ chức cấp role nào, ở phạm vi nào? | An được gán `invoice_preparer` và `invoice_approver` tại North |
-| **Role activation** | Trong ngữ cảnh làm việc này, An đang dùng role nào? | Session hiện chỉ kích hoạt `invoice_preparer` |
-| **Authorization decision** | Có được thực hiện action cụ thể trên resource cụ thể không? | An có được duyệt hóa đơn I17 của North không? |
+| **Authentication** | Who is requesting? | Token/session verified as belonging to An |
+| **Role assignment** | Which roles has the organization granted An, and in what scope? | An is assigned `invoice_preparer` and `invoice_approver` in North |
+| **Role activation** | Which roles is An using in this working context? | Current session activates only `invoice_preparer` |
+| **Authorization decision** | Is the specific action allowed on the specific resource? | May An approve invoice I17 in North? |
 
-**Được gán role không có nghĩa role đang active; role đang active cũng không tự đảm bảo mọi thao tác đều được phép.** PDP còn phải kiểm tra action, resource, tenant, trạng thái, owner/ACL và các điều kiện ngữ cảnh liên quan.
+**Being assigned a role does not mean the role is active; an active role does not by itself guarantee every operation is allowed.** The PDP must still evaluate action, resource, tenant, state, owner/ACL, and relevant contextual conditions.
 
-## 2. Mô hình RBAC: users, roles, permissions và sessions
+## 2. The RBAC Model: Users, Roles, Permissions, and Sessions
 
-Ta có thể biểu diễn mô hình đơn giản bằng các tập:
+A simple model can be expressed with sets:
 
-- `U`: tập người dùng/chủ thể.
-- `R`: tập role được định nghĩa trong hệ thống.
-- `P`: tập permission, chẳng hạn cặp `(action, resourceType)`.
-- `UA ⊆ U × R`: quan hệ **user–role assignment**, trong hệ thống đa tenant còn gắn tenant/phạm vi và thời hạn.
-- `PA ⊆ R × P`: quan hệ **role–permission assignment**.
-- `S`: tập session/ngữ cảnh hoạt động, mỗi session gắn với một principal.
-- `activeRoles(s)`: tập role đang active trong session `s`.
+- `U`: set of users/subjects.
+- `R`: set of roles defined in the system.
+- `P`: set of permissions, e.g., `(action, resourceType)` pairs.
+- `UA ⊆ U × R`: **user–role assignment** relation, also bound to tenant/scope and expiry in multi-tenant systems.
+- `PA ⊆ R × P`: **role–permission assignment** relation.
+- `S`: set of sessions/working contexts, each tied to a principal.
+- `activeRoles(s)`: set of roles currently active in session `s`.
 
-Với RBAC cơ bản, bất biến quan trọng là:
+In basic RBAC, the key invariant is:
 
 ```text
 activeRoles(session) ⊆ rolesAssignedTo(user, scope)
 
-permissionInSession(action, resourceType) chỉ có thể được xét từ
-những role đang active và có grant hợp lệ.
+permissionInSession(action, resourceType) may only be drawn from
+roles that are active and hold a valid grant.
 ```
 
-Nếu có **role hierarchy**, có thể có quyền kế thừa từ role cấp dưới/cấp trên theo cấu trúc tổ chức. Phải định nghĩa rõ liệu quan hệ kế thừa được mở rộng lúc kiểm tra permission hay lúc chọn role, và **không** tự cho phép kích hoạt một role cấp cao chỉ vì người dùng có role thấp. Quy tắc phân tách nhiệm vụ phải xét cả các quyền được kế thừa có liên quan.
+If a **role hierarchy** is used, permissions may be inherited across junior/senior roles per organizational structure. Clearly define whether inheritance expands at permission-check time or role-selection time, and **never** allow activating a senior role solely because the user holds a junior role. Separation-of-duty rules must also inspect relevant inherited permissions.
 
-Trong ứng dụng thực, `permissionInSession` **không phải quyết định cuối cùng**. Ví dụ dù role active có `invoice:approve`, hóa đơn thuộc tenant khác hoặc do chính An tạo vẫn phải bị từ chối theo policy bổ sung.
+In real applications, `permissionInSession` **is not the final decision**. For example, even when the active role carries `invoice:approve`, an invoice belonging to another tenant or created by An themselves must still be denied by supplemental policy.
 
-### Sơ đồ quan hệ
+### Relationship Diagram
 
 ```mermaid
 flowchart TD
-    U[User / An] --> UA[Role assignments theo tenant]
+    U[User / An] --> UA[Tenant-scoped role assignments]
     UA --> R1[invoice_preparer]
     UA --> R2[invoice_approver]
-    U --> S[Session / ngữ cảnh công việc]
+    U --> S[Session / working context]
     S --> A[Active roles: invoice_preparer]
     A --> PA[Permission mapping]
     PA --> P[invoice:prepare]
-    R2 -. Chưa active .-> S
-    P --> PDP[PDP kiểm tra thêm tenant, resource, ABAC]
-    PDP --> PEP[PEP cưỡng chế quyết định]
+    R2 -. Not yet active .-> S
+    P --> PDP[PDP checks tenant, resource, ABAC]
+    PDP --> PEP[PEP enforces decision]
 ```
 
-**Tại sao cần role activation?** Người dùng có nhiều nhiệm vụ không cần mang toàn bộ quyền cùng lúc. Giảm số quyền đang có hiệu lực trong một ngữ cảnh giúp tránh thao tác nhầm và hỗ trợ kiểm soát phân tách nhiệm vụ, đặc biệt với quyền tài chính hoặc quản trị.
+**Why use role activation?** Users with multiple duties do not need every privilege active at once. Limiting the privileges active in a context helps prevent accidental mistakes and supports separation-of-duty controls, especially for financial or administrative operations.
 
-## 3. Assignment, activation, enabled role và revoke khác nhau
+## 3. Assignment, Activation, Enabled Role, and Revocation Differ
 
-Một role có thể có các trạng thái và điều kiện khác nhau:
+A role can exist under different states and conditions:
 
-| Tình trạng | Diễn giải | Có thể dùng quyền của role? |
+| Condition | Interpretation | Can Role Permissions Be Used? |
 | --- | --- | --- |
-| Role có trong catalog nhưng không gán cho An | Chỉ là cấu hình hệ thống | **Không** |
-| Role được gán cho An ở North, chưa active | Assignment hợp lệ nhưng session không sử dụng | **Không**, theo chính sách yêu cầu activation tường minh |
-| Role được gán ở North, active trong session North | Có thể dùng permissions của role, còn tùy policy | **Có thể**, nếu action/resource/context hợp lệ |
-| Role bị vô hiệu hóa ở cấp hệ thống/tenant | Grant hoặc role không còn được phép sử dụng | **Không**, dù session còn tên role |
-| Role được gán ở South, session đang ở North | Phạm vi role không khớp | **Không** cho tài nguyên North |
-| Role bị thu hồi, cache session còn role cũ | Trạng thái session đã lỗi thời | **Không** sau khi việc thu hồi có hiệu lực theo hợp đồng |
-| Role active nhưng thời hạn kích hoạt đã hết | Context đã hết hiệu lực | **Không**; cần kích hoạt lại |
+| Role exists in catalog, not assigned to An | System configuration only | **No** |
+| Role assigned to An in North, not active | Valid assignment, unused by session | **No**, under policies requiring explicit activation |
+| Role assigned in North, active in North session | Permissions may be evaluated, subject to policy | **Possibly**, if action/resource/context are valid |
+| Role disabled at system/tenant level | Grant or role no longer permitted for use | **No**, even if session retains role name |
+| Role assigned in South, session is in North | Role scope mismatch | **No** for North resources |
+| Role revoked while session cache retains old role | Stale session state | **No** once revocation takes effect per contract |
+| Role active yet activation window expired | Context no longer valid | **No**; re-activation required |
 
-Một số ứng dụng **tự động kích hoạt role mặc định** khi tạo session. Điều đó vẫn là **một chính sách activation**, không có nghĩa assignment và activation là một. Các role nhạy cảm thường được khuyến nghị **chỉ kích hoạt khi có nhu cầu**, có thời hạn và điều kiện tăng cường.
+Some applications **auto-activate default roles** upon session creation. That is still an **activation policy**, not proof that assignment and activation are identical. Sensitive roles are generally recommended to be **activated only on demand**, with time limits and strengthened conditions.
 
-## 4. Quy trình kích hoạt role
+## 4. The Role Activation Workflow
 
-Ví dụ An muốn kích hoạt `invoice_approver` ở tenant North:
+Suppose An wants to activate `invoice_approver` in tenant North:
 
-1. **Authentication:** PEP biết actor thực là An từ session/token đã xác minh.
-2. **Tenant selection:** North là tenant đích; server kiểm tra membership đang hoạt động tại North.
-3. **Assignment check:** Đọc role assignment của An từ kho quản lý quyền, xác minh role chưa bị revoke/disable/hết hạn.
-4. **Activation constraints:** Kiểm tra role có được phép active trong session hiện tại không, bao gồm xung đột DSD, yêu cầu MFA gần đây, thời hạn phiên và phê duyệt bổ sung nếu policy quy định.
-5. **Atomic session update:** Thêm role vào active roles của **đúng phiên, đúng actor, đúng tenant**, theo giao thức ghi chống cạnh tranh.
-6. **Audit:** Ghi actor, session ID, tenant, role, kết quả, lý do, policy version và thời hạn.
-7. **Authorization khi dùng:** Tại endpoint phê duyệt, PDP **vẫn** kiểm tra active role, permission, resource và context. Activation không thay thế lần kiểm tra này.
+1. **Authentication:** PEP knows the true actor is An from a verified session/token.
+2. **Tenant selection:** North is the target tenant; server verifies active membership in North.
+3. **Assignment check:** Reads An's role assignments from the entitlement store, confirming the role is not revoked/disabled/expired.
+4. **Activation constraints:** Checks whether the role is permitted to activate in the current session, including DSD conflicts, recent MFA requirements, session limits, and extra approvals if required by policy.
+5. **Atomic session update:** Adds the role to active roles of **the exact session, actor, and tenant** using concurrency-safe writes.
+6. **Audit:** Records actor, session ID, tenant, role, decision, reason, policy version, and expiration.
+7. **Authorization at use time:** At the approval endpoint, the PDP **still** evaluates active role, permission, resource, and context. Activation does not replace this check.
 
 ```mermaid
 sequenceDiagram
@@ -109,104 +109,104 @@ sequenceDiagram
     participant PIP as Membership + Session Store
     participant PDP as Activation Policy / PDP
     An->>PEP: POST /me/role-activations (tenant=North, role=approver)
-    PEP->>PEP: Xác thực actor và session
-    PEP->>PIP: Lấy assignment, phiên bản quyền, active roles
-    PIP-->>PEP: Dữ kiện tin cậy
-    PEP->>PDP: Xét assignment, tenant, MFA, DSD
-    PDP-->>PEP: PERMIT hoặc DENY + reason
+    PEP->>PEP: Authenticate actor and session
+    PEP->>PIP: Load assignments, entitlement version, active roles
+    PIP-->>PEP: Trusted facts
+    PEP->>PDP: Evaluate assignment, tenant, MFA, DSD
+    PDP-->>PEP: PERMIT or DENY + reason
     alt PERMIT
         PEP->>PIP: Atomic update active roles + expiresAt
-        PIP-->>PEP: Thành công hoặc conflict
-        PEP-->>An: Kết quả kích hoạt
-    else Không có PERMIT / lỗi
-        PEP-->>An: Từ chối, không đổi active roles
+        PIP-->>PEP: Success or conflict
+        PEP-->>An: Activation result
+    else Not PERMIT / error
+        PEP-->>An: Deny, active roles unchanged
     end
 ```
 
-Một request `role=invoice_approver` là **ý định chọn role**, không phải bằng chứng quyền. Server không được chỉ viết `session.activeRoles.push(req.body.role)`.
+A `role=invoice_approver` request is an **intent to select a role**, not proof of entitlement. The server must never write `session.activeRoles.push(req.body.role)`.
 
-## 5. Tách biệt nhiệm vụ: SSD và DSD
+## 5. Separation of Duties: SSD and DSD
 
-RBAC thường dùng **Separation of Duty (SoD)** để ngăn một principal có quá nhiều quyền nguy hiểm kết hợp với nhau.
+RBAC commonly uses **Separation of Duty (SoD)** to prevent a single principal from accumulating or exercising dangerous combinations of privileges.
 
 ### Static Separation of Duty (SSD)
 
-**SSD** ràng buộc **việc gán role**. Ví dụ chính sách cấm cùng một user được gán đồng thời `payment_requester` và `payment_auditor` trong một tổ chức. Dù user không kích hoạt hai role cùng lúc, việc gán cả hai đã vi phạm ràng buộc.
+**SSD** constrains **role assignments**. For example, policy forbids assigning both `payment_requester` and `payment_auditor` to the same user within an organization. Even without activating both simultaneously, holding both assignments violates the constraint.
 
 ### Dynamic Separation of Duty (DSD)
 
-**DSD** ràng buộc **các role đang active trong một session/ngữ cảnh**. Ví dụ user được gán cả `invoice_preparer` và `invoice_approver` vì thay ca/đảm nhiệm hai chức năng khác nhau, nhưng **không được kích hoạt đồng thời** trong cùng session.
+**DSD** constrains **roles active together in a session/context**. For example, a user is assigned both `invoice_preparer` and `invoice_approver` to cover shifts or dual functions, yet **cannot activate both simultaneously** in the same session.
 
-| Cơ chế | Kiểm soát ở đâu? | Ví dụ |
+| Mechanism | Where Is It Enforced? | Example |
 | --- | --- | --- |
-| SSD | Lúc cấp/gỡ role và khi kiểm tra tập assignment | Không gán cả `security_admin` và `security_auditor` cho một người |
-| DSD | Lúc active role, sau thay đổi role và khi xét active set | Không active đồng thời `invoice_preparer` và `invoice_approver` |
-| Kiểm soát nghiệp vụ cấp đối tượng | Lúc thao tác trên bản ghi cụ thể | Không cho người tạo hóa đơn I17 tự phê duyệt chính I17 |
+| SSD | When granting/revoking roles and checking assignment sets | Do not assign both `security_admin` and `security_auditor` to one person |
+| DSD | When activating roles, after role changes, and inspecting active sets | Do not activate `invoice_preparer` and `invoice_approver` together |
+| Object-level business control | When operating on specific records | Do not allow the creator of invoice I17 to approve I17 |
 
-**Giới hạn quan trọng:** DSD theo từng session **không tự bảo đảm quy tắc “hai người khác nhau”**. Một user có thể lập hóa đơn trong phiên S1, hủy role, mở phiên S2 và tự phê duyệt; nếu chỉ áp DSD theo session thì vẫn có thể lọt. Muốn ngăn tự phê duyệt, phải thêm điều kiện bất biến `invoice.createdBy !== actor.id` (hoặc dấu vết người tham gia quy trình) **trong PDP và lúc commit**.
+**Important limitation:** Per-session DSD **does not by itself guarantee a "two distinct people" rule**. One user could prepare an invoice in session S1, deactivate the role, open session S2, and self-approve; session-only DSD would let that slip through. To prevent self-approval, add an invariant `invoice.createdBy !== actor.id` (or workflow participant tracking) **in the PDP and at commit time**.
 
-Role hierarchy, group membership và nhiều session đồng thời có thể làm SoD phức tạp hơn. Nếu một role kế thừa cả hai tập permission xung đột, hoặc có nhiều phiên cùng actor, cần kiểm tra ràng buộc ở mức quyền/nhóm/session/đối tượng tùy ý nghĩa SoD, không chỉ so sánh tên role trực tiếp.
+Role hierarchies, group memberships, and multiple concurrent sessions complicate SoD further. If one role inherits two conflicting permission sets, or an actor opens multiple sessions, evaluate constraints across permissions, groups, sessions, or objects according to SoD intent rather than comparing direct role names alone.
 
-## 6. Phạm vi tenant và đối tượng khi active role
+## 6. Tenant and Object Scope During Role Activation
 
-Trong ứng dụng nhiều tenant:
+In multi-tenant applications:
 
-- An có `invoice_approver` tại **North** không có nghĩa có role đó tại **South**.
-- Role `tenant_admin` tại South không tự mở quyền trên hóa đơn ở North.
-- Khi chuyển tenant, session cần context tenant mới và danh sách active roles phải được **ràng buộc lại hoặc loại bỏ** theo chính sách; không được giữ role của tenant cũ để dùng trên tenant mới.
-- Kiểm tra membership và assignment cần ràng buộc `actorId + tenantId + role`, không chỉ `role`.
+- An holding `invoice_approver` in **North** does not imply holding that role in **South**.
+- `tenant_admin` in South does not open access to invoices in North.
+- When switching tenants, the session needs a new tenant context and active roles must be **re-bound or cleared** per policy; never carry old-tenant roles onto a new tenant.
+- Membership and assignment checks must bind `actorId + tenantId + role`, not `role` alone.
 
-Ví dụ:
+Example:
 
-| Actor | Role được gán | Active roles | Request | Kết quả |
+| Actor | Assigned Role | Active Roles | Request | Outcome |
 | --- | --- | --- | --- | --- |
-| An | `invoice_approver@North` | `invoice_approver@North` | Approve I17 của North | Có thể `PERMIT` nếu điều kiện nghiệp vụ khác đúng |
-| An | `invoice_approver@North` | Không active role approver | Approve I17 của North | `DENY` |
-| An | `invoice_approver@North` | `invoice_approver@North` | Approve I99 của South | `DENY` |
-| Bình | `invoice_viewer@North` | `invoice_viewer@North` | Approve I17 của North | `DENY` |
-| Quản trị viên South | `tenant_admin@South` | `tenant_admin@South` | Approve I17 của North | `DENY` |
+| An | `invoice_approver@North` | `invoice_approver@North` | Approve North's I17 | May `PERMIT` if other business checks pass |
+| An | `invoice_approver@North` | Approver role not active | Approve North's I17 | `DENY` |
+| An | `invoice_approver@North` | `invoice_approver@North` | Approve South's I99 | `DENY` |
+| Bình | `invoice_viewer@North` | `invoice_viewer@North` | Approve North's I17 | `DENY` |
+| South admin | `tenant_admin@South` | `tenant_admin@South` | Approve North's I17 | `DENY` |
 
-**RBAC không thay thế quyền cấp đối tượng.** Dù role active có `document:read`, vẫn phải kiểm tra ACL, chủ sở hữu, nhãn chia sẻ hoặc quyền trên container, tùy policy. Đổi `resourceId` trong URL để truy cập bản ghi khác là một lỗ hổng **BOLA/IDOR** nếu hệ thống chỉ dựa vào role.
+**RBAC does not replace object-level permissions.** Even when an active role includes `document:read`, still evaluate ACLs, ownership, share labels, or container rights per policy. Swapping `resourceId` in the URL to access another record is a **BOLA/IDOR** vulnerability when the system checks roles alone.
 
-## 7. Active role và ngữ cảnh ABAC
+## 7. Active Roles and ABAC Context
 
-Role activation có thể có **điều kiện ngữ cảnh**:
+Role activation can enforce **contextual conditions**:
 
-| Điều kiện | Cách dùng |
+| Condition | Usage |
 | --- | --- |
-| **MFA gần đây** | Trước khi kích hoạt role có quyền duyệt/chi trả, xác minh bằng chứng MFA từ IdP/session đáng tin |
-| **Hạn dùng** | Role nhạy cảm chỉ active trong một khoảng thời gian được phê duyệt |
-| **Tenant đang thao tác** | Không đưa active role của North sang phiên South |
-| **Thiết bị hoặc môi trường** | Chỉ dùng tín hiệu attestation/environment được xác minh nếu policy yêu cầu |
-| **Phê duyệt nâng quyền/JIT** | Role chỉ có hiệu lực khi có grant tạm thời và workflow phê duyệt hợp lệ |
-| **Trạng thái người dùng** | User/tenant membership bị khóa thì role không được sử dụng |
-| **Thời điểm thực thi** | Kiểm tra lại độ mới nếu thao tác xảy ra lâu sau activation |
+| **Recent MFA** | Before activating roles with approval/payout privileges, verify MFA evidence from a trusted IdP/session |
+| **Expiration** | Sensitive roles remain active only for an approved duration |
+| **Active tenant** | Never carry North active roles into a South session |
+| **Device or environment** | Use only verified attestation/environment signals when policy requires |
+| **Privilege elevation / JIT** | Role works only with a temporary grant and valid approval workflow |
+| **User standing** | Suspended users or tenant memberships forfeit role usage |
+| **Execution timestamp** | Re-check freshness if the action occurs long after activation |
 
-**ABAC không được bị rút gọn thành một role “MFA_OK”.** MFA là thuộc tính ngữ cảnh có độ mới và nguồn tin cậy; role là khái niệm phân quyền được quản lý. Nếu policy duyệt hóa đơn yêu cầu MFA gần đây **tại thời điểm approve**, không đủ để chỉ kiểm tra MFA lúc kích hoạt role một giờ trước.
+**ABAC must not be collapsed into a fake "MFA_OK" role.** MFA is a contextual attribute with freshness and trust provenance; a role is a governed authorization concept. If invoice approval policy requires recent MFA **at approval time**, checking MFA only when activating the role an hour earlier is insufficient.
 
-Activation không nhất thiết tạo hoặc thay đổi **role assignment**. Nếu muốn quyền tạm thời cho một người **chưa được gán**, cần quy trình quản trị grant (PAP/workflow phê duyệt) **riêng**, rồi mới kích hoạt theo chính sách.
+Activation does not create or alter **role assignments**. If temporary access is needed for an **unassigned** user, run a separate governed grant workflow (PAP/approval) first, then activate per policy.
 
-## 8. Tích hợp PEP/PDP/PIP/PAP
+## 8. Integrating PEP/PDP/PIP/PAP
 
-| Thành phần | Trách nhiệm đối với role activation |
+| Component | Responsibility for Role Activation |
 | --- | --- |
-| **PAP** | Quản trị catalog role, permission, SSD/DSD, quy tắc cấp role và thời hạn; audit thay đổi policy |
-| **PIP** | Cung cấp assignment, membership, role status, phiên bản quyền, context phiên/MFA từ nguồn đáng tin |
-| **PDP** | Quyết định activation có được phép không; khi thao tác, quyết định permission từ **active roles** và điều kiện tài nguyên/ngữ cảnh |
-| **PEP** | Xác thực actor; không cho client sửa active state tùy ý; lưu/thu hồi activation và chặn mọi thao tác không có `PERMIT` cuối cùng |
+| **PAP** | Governs role catalog, permissions, SSD/DSD, assignment rules, and durations; audits policy changes |
+| **PIP** | Supplies assignments, memberships, role status, entitlement versions, session/MFA context from trusted sources |
+| **PDP** | Decides whether activation is allowed; at action time, evaluates permissions from **active roles** and resource/context conditions |
+| **PEP** | Authenticates actor; blocks client tampering with active state; persists/revokes activations and blocks requests lacking a final `PERMIT` |
 
-Các điểm cưỡng chế quan trọng:
+Critical enforcement points:
 
-1. **PEP tại endpoint activation:** Không cho kích hoạt role chưa được cấp; áp DSD, tenant, MFA, hạn dùng.
-2. **PEP tại endpoint nghiệp vụ:** Không cho sử dụng role chưa active; kiểm tra permission trên **action/resource thực**.
-3. **PEP tại backend/worker:** Các đường gọi gRPC, GraphQL, job nền không được bỏ qua chính sách chỉ vì không đi qua giao diện kích hoạt role.
-4. **Nguồn trạng thái quyền:** Cache active roles cần có hợp đồng thu hồi, TTL/epoch và kiểm tra phiên bản khi cần; trạng thái cũ không có nghĩa quyền vẫn hợp lệ.
+1. **PEP at activation endpoint:** Blocks activating unassigned roles; enforces DSD, tenant, MFA, and expiry.
+2. **PEP at business endpoints:** Rejects inactive roles; checks permissions on **real action/resource**.
+3. **PEP on backend/workers:** gRPC, GraphQL, and background jobs must never bypass policy just because they skip the role-activation UI.
+4. **Entitlement state source:** Active-role caches require revocation contracts, TTL/epoch, and version checks as needed; stale state never keeps expired access alive.
 
-PDP cho phép kích hoạt role **không phải** PDP cho phép duyệt mọi hóa đơn. Hai quyết định đó có mục tiêu và dữ kiện khác nhau, cần audit riêng.
+A PDP permitting role activation **is not** a PDP permitting approval of every invoice. Those two decisions have different targets and inputs and require separate audit trails.
 
-## 9. Thiết kế session và trạng thái activation an toàn
+## 9. Designing Secure Sessions and Activation State
 
-Có thể lưu `role_activations` tại server với:
+`role_activations` can be stored server-side with:
 
 ```text
 sessionId
@@ -217,25 +217,25 @@ activatedAt
 expiresAt
 membershipVersion / authorizationEpoch
 activationPolicyVersion
-activationReason / approvalId (nếu là JIT)
+activationReason / approvalId (if JIT)
 ```
 
-**Bất biến cần bảo đảm:**
+**Invariants to uphold:**
 
-- Chỉ actor đã xác thực đang sở hữu session mới được yêu cầu thay đổi active roles của session đó; client không tự đặt `subjectId`/`sessionId` tùy ý.
-- Mọi active role phải thuộc tập assignment hợp lệ ở **đúng tenant** và còn thời hạn.
-- Active roles không được chứa tổ hợp vi phạm DSD. Dữ liệu đã lưu cũng phải được kiểm tra khi xử lý request, không chỉ khi khởi tạo.
-- Activation ở tenant khác không được sử dụng cho request của tenant hiện tại.
-- Role bị revoke hoặc disable không được phép tiếp tục chỉ vì activation record vẫn còn.
-- Phải có giới hạn thời gian/session và quy trình deactivate hoặc switch role.
+- Only the authenticated actor owning the session may request modifying that session's active roles; the client cannot specify arbitrary `subjectId`/`sessionId`.
+- Every active role must belong to valid assignments in **the right tenant** and remain within its time window.
+- Active roles must never contain combinations violating DSD. Stored session state must also be re-validated on request handling, not only at creation.
+- An activation in one tenant must never be used for requests in another tenant.
+- Revoked or disabled roles must not stay usable merely because an activation record persists.
+- Enforce session/time bounds and support deactivation or role switching.
 
-**Concurrency:** Hai request đồng thời có thể cùng thấy active set rỗng rồi kích hoạt hai role xung đột. Nếu kiểm tra DSD và ghi active set là hai thao tác không nguyên tử, cả hai request có thể thành công. Hãy dùng transaction/khóa session, optimistic version/CAS hoặc cơ chế tương đương để ràng buộc **kiểm tra + cập nhật**. Nếu membership thay đổi ngoài nơi lưu session, phải có giao thức version/revalidation theo yêu cầu thu hồi.
+**Concurrency:** Two concurrent requests may both observe an empty active set and activate conflicting roles. If DSD validation and saving the active set are not atomic, both requests can succeed. Use transactions/session locks, optimistic version/CAS, or equivalent mechanisms to bind **validation + update**. If membership changes outside the session store, establish versioning/revalidation aligned with revocation requirements.
 
-## 10. Ví dụ TypeScript: đánh giá yêu cầu kích hoạt role
+## 10. TypeScript Example: Evaluating a Role Activation Request
 
-Ví dụ sau minh họa tenant North có ba role: `invoice_viewer`, `invoice_preparer` và `invoice_approver`. Người dùng có thể được gán cả preparer và approver, nhưng **DSD không cho active đồng thời**. Role approver đòi MFA đã xác minh trong vòng 5 phút.
+The following example models tenant North with three roles: `invoice_viewer`, `invoice_preparer`, and `invoice_approver`. Users can be assigned both preparer and approver, yet **DSD prohibits activating both at once**. The approver role requires MFA verified within the last 5 minutes.
 
-**Giả định:** PEP đã xác thực user/session, nạp assignment và session từ nguồn server có thẩm quyền, đồng thời xác minh nguồn bằng chứng MFA. Các cấu trúc này là **trusted facts nội bộ**, không được điền bằng JSON nguyên vẹn do client tự khai.
+**Assumption:** The PEP has authenticated the user/session, loaded assignments and session from authoritative server stores, and verified MFA provenance. These structures represent **internal trusted facts**, never raw client-submitted JSON.
 
 ```ts
 type Role =
@@ -320,8 +320,8 @@ function evaluateActivation(facts: ActivationFacts): Decision {
     return decide("DENY", "INVALID_IDENTITY_OR_SESSION");
   }
 
-  // Bảo đảm TẤT CẢ các role đã active vẫn là grant hợp lệ.
-  // Tránh dùng active set cũ để vượt qua quyền bị thu hồi.
+  // Ensure ALL already-active roles still hold valid grants.
+  // Prevent a stale active set from bypassing revoked privileges.
   const hasValidGrant = (role: Role) => grants.some(grant =>
     grant.subjectId === verifiedSubjectId &&
     grant.role === role &&
@@ -362,20 +362,20 @@ function evaluateActivation(facts: ActivationFacts): Decision {
     }
   }
 
-  // Nếu role đã active và các điều kiện còn đúng, có thể trả kết quả
-  // idempotent mà không tạo bản ghi kích hoạt mới.
+  // If already active and conditions hold, can return idempotently
+  // without creating a new activation record.
   return decide("PERMIT", "ACTIVATION_ALLOWED");
 }
 ```
 
-**Giới hạn của code:** Kiểm tra kiểu runtime ở ví dụ chỉ minh họa một phần. Hệ thống thật phải validate `RoleGrant`, `SessionState`, tenant ID, phiên bản, MFA và nguồn gốc dữ liệu tại biên tin cậy. `verifiedMfaAtMs` không được lấy từ `req.body.mfaAt`. `activeRoleExpiryByRole` phải do session store quản lý, không lấy từ client; role hết hạn phải bị vô hiệu hóa và không được dùng khi gọi API nghiệp vụ. Việc check active role **chưa tự cập nhật session**; PEP phải commit thay đổi bằng cơ chế đồng thời an toàn.
+**Code limitations:** Runtime type checks here are only illustrative. Real systems must validate `RoleGrant`, `SessionState`, tenant IDs, versions, MFA, and data provenance at trust boundaries. `verifiedMfaAtMs` must never come from `req.body.mfaAt`. `activeRoleExpiryByRole` must be managed by the session store, never from the client; expired roles must be deactivated and rejected on business API calls. Checking active roles **does not automatically update the session**; the PEP must commit changes via concurrency-safe mechanisms.
 
-## 11. PEP tại activation endpoint và thao tác nghiệp vụ
+## 11. PEP at the Activation Endpoint and Business Operations
 
-### 11.1. Kích hoạt role tại server
+### 11.1. Activating a Role on the Server
 
 ```ts
-// PSEUDOCODE: transaction, session store và IdP cần triển khai thực tế.
+// PSEUDOCODE: transaction, session store, and IdP require real implementations.
 async function activateRoleHandler(request) {
   const identity = await verifySession(request);
   if (!identity) return http(401);
@@ -386,7 +386,7 @@ async function activateRoleHandler(request) {
 
   try {
     return await db.transaction(async tx => {
-      // Session ID do auth middleware xác nhận, không lấy từ body.
+      // Session ID is verified by auth middleware, never read from body.
       const session = await tx.lockSession(identity.sessionId);
       if (!session || session.subjectId !== identity.subjectId ||
           session.tenantId !== tenantId) {
@@ -411,20 +411,20 @@ async function activateRoleHandler(request) {
       if (decision.effect !== "PERMIT") return http(403);
 
       if (session.activeRoles.includes(requestedRole)) {
-        // Kiểm tra quyền vừa PASS: không cần cấp lại activation.
+        // Permission check just passed: no need to re-issue activation.
         return http(200, { activeRoles: session.activeRoles });
       }
 
       const expiresAtMs = determineActivationExpiry(
         requestedRole, grants, session
-      ); // min(session expiry, grant expiry, hạn JIT theo policy)
+      ); // min(session expiry, grant expiry, policy JIT limit)
       if (!Number.isSafeInteger(expiresAtMs) ||
           expiresAtMs <= nowMs) return http(403);
       const activeRoles = Array.from(
         new Set([...session.activeRoles, requestedRole])
       );
-      // Atomic compare-and-set hoặc khóa session; kiểm tra quyền
-      // và ràng buộc DSD cùng điểm commit trong triển khai thật.
+      // Atomic compare-and-set or session lock; re-verify privilege
+      // and DSD constraints at commit point in real implementations.
       const changed = await tx.updateSessionActiveRoles({
         sessionId: session.id,
         expectedVersion: session.version,
@@ -446,16 +446,16 @@ async function activateRoleHandler(request) {
     });
   } catch (error) {
     auditActivationFailureSafely(identity.subjectId, error);
-    return http(503); // Fail closed khi PIP/PDP/DB lỗi.
+    return http(503); // Fail closed when PIP/PDP/DB fails.
   }
 }
 ```
 
-**Quan trọng về transaction:** Pseudocode trên giả định `tx.lockSession` và việc thay đổi assignment/revocation có cơ chế đồng bộ thích hợp. Nếu `loadVerifiedMfaTime` hay membership nằm ngoài database giao dịch, cần định nghĩa **độ mới và điểm hiệu lực của quyền**; chỉ khóa bảng session không đủ bảo đảm thu hồi tức thời. Một endpoint thực cần tách response sau commit khỏi giao dịch, bảo đảm log thất bại và audit có semantics đúng; các helper `http` là ký hiệu minh họa.
+**Important note on transactions:** The pseudocode assumes `tx.lockSession` and assignment/revocation updates share appropriate synchronization. If `loadVerifiedMfaTime` or membership lives outside the transaction database, define **freshness and privilege effective points**; locking only the session table does not guarantee instant revocation. Real endpoints must send responses only after commit, handle failure logging and audit semantics cleanly, and replace illustrative `http` helpers.
 
-### 11.2. Dùng active role khi thao tác trên tài nguyên
+### 11.2. Using Active Roles When Operating on Resources
 
-Ngay cả sau activation, endpoint phê duyệt cần check riêng:
+Even after activation, the approval endpoint needs its own checks:
 
 ```ts
 function authorizeApprove(
@@ -485,122 +485,122 @@ function authorizeApprove(
 }
 ```
 
-**Hàm này chỉ minh họa điều kiện phân quyền bổ sung.** Một endpoint thực phải **nạp và xác minh lại** active roles (gắn đúng session, tenant, thời hạn, grant/authorization epoch), membership, hạn mức, trạng thái hóa đơn, context/MFA nếu policy yêu cầu; đồng thời bảo vệ trạng thái lúc commit. Đừng cho client gửi mảng `activeRoles` để tự khai role active. `PERMIT` từ hàm kiểm tra này cũng không đồng nghĩa giao dịch đã thành công.
+**This function illustrates only supplemental authorization conditions.** Real endpoints must **reload and re-verify** active roles (bound to the right session, tenant, expiry, and grant/authorization epoch), memberships, limits, invoice state, and context/MFA if policy requires, while guarding state at commit time. Never let clients send an `activeRoles` array to self-assert active roles. Nor does `PERMIT` from this helper imply the business transaction has succeeded.
 
-## 12. Quản lý vòng đời: activate, deactivate, switch, expire, revoke
+## 12. Lifecycle Management: Activate, Deactivate, Switch, Expire, Revoke
 
-| Sự kiện | Hành động nên thực hiện | Rủi ro nếu bỏ qua |
+| Event | Recommended Action | Risk If Skipped |
 | --- | --- | --- |
-| **Tạo session** | Chỉ active tập role mặc định theo policy, thường ưu tiên ít quyền | Role nhạy cảm tự bật ngay sau đăng nhập |
-| **Activate** | Xác minh assignment, tenant, DSD, MFA/JIT và thời hạn | Client tự nâng quyền |
-| **Deactivate** | Xóa role khỏi active set; cập nhật phiên bản và log | Quyền không cần thiết vẫn đang có hiệu lực |
-| **Switch tenant** | Xác thực membership tenant mới, làm mới active set đúng scope | Giữ quyền North khi sang South |
-| **Session timeout/logout** | Hủy/đánh dấu không hợp lệ trạng thái activation | Quyền tồn tại sau phiên kết thúc |
-| **Role expiration** | Không chấp nhận permission từ role hết hạn | Quyền tạm thời thành quyền vô thời hạn |
-| **Assignment revoke/disable** | Ngăn kích hoạt mới, làm mất hiệu lực active role cũ theo hợp đồng thu hồi | Sử dụng quyền đã bị thu hồi |
-| **Policy thay đổi** | Làm mới policy/caches và xét lại session khi cần | Role cũ có quyền mà policy mới đã bỏ |
+| **Session creation** | Activate only default roles per policy, typically minimal privilege | Sensitive roles stay active immediately upon login |
+| **Activate** | Verify assignment, tenant, DSD, MFA/JIT, and duration | Client self-escalates |
+| **Deactivate** | Remove role from active set; bump version and log | Unneeded privileges stay active |
+| **Switch tenant** | Verify new tenant membership, refresh active set for target scope | Carrying North roles into South |
+| **Session timeout/logout** | Clear/invalidate activation state | Privileges outlive the session |
+| **Role expiration** | Reject permissions from expired roles | Temporary privileges become indefinite |
+| **Assignment revoke/disable** | Block new activations, invalidate stale active roles per revocation contract | Exercising revoked privileges |
+| **Policy change** | Refresh policy/caches and re-evaluate sessions as needed | Old role retains permissions removed in new policy |
 
-Đối với role nhạy cảm, nên cân nhắc **just-in-time (JIT) activation**: user chỉ bật quyền khi có một nhiệm vụ cụ thể và có thể phải cung cấp lý do, MFA hoặc phê duyệt bổ sung; quyền tự hết hạn. JIT activation khác với JIT assignment/grant: nếu chưa được gán role, phải có quyền cấp **assignment tạm thời** riêng theo quy trình có thẩm quyền.
+For sensitive roles, consider **just-in-time (JIT) activation**: users activate privileges only for a specific task and may provide justification, MFA, or extra approval, with automatic expiration. JIT activation differs from JIT assignment/grant: if a user lacks the underlying role assignment, a separate governed workflow must grant a **temporary assignment** first.
 
-Một token chứa active roles có thể được ký và có thời hạn ngắn, nhưng nếu server cần thu hồi ngay thì cần cơ chế kiểm tra token/epoch hoặc denylist phù hợp; chữ ký hợp lệ không chứng minh role chưa bị thu hồi.
+A token carrying active roles may be signed and short-lived, yet if the server needs immediate revocation, pair it with token/epoch checks or a denylist; a valid signature never proves a role has not been revoked.
 
-## 13. Các lỗi bảo mật thường gặp
+## 13. Common Security Mistakes
 
-| Anti-pattern | Hậu quả | Cách phòng ngừa |
+| Anti-pattern | Consequence | Prevention |
 | --- | --- | --- |
-| Kích hoạt role chỉ bằng `req.body.role` | Một viewer tự bật approver/admin | Đối chiếu role grant từ DB/PIP |
-| Dùng tất cả assigned roles thay vì active roles | Mất lợi ích DSD và least privilege | PDP dựa trên active set có nguồn tin cậy |
-| Chỉ kiểm tra DSD ở giao diện | Gửi API trực tiếp để bật role xung đột | Enforce trong PEP và transaction |
-| Kiểm tra DSD rồi ghi state sau, không khóa | Hai request concurrent cùng bật role xung đột | CAS/lock trong cùng vùng nhất quán |
-| Bỏ tenant khi đọc assignment/active roles | Role North có hiệu lực tại South | Ràng buộc actor, session, tenant, role |
-| Cache `PERMIT` theo userId duy nhất | Dùng quyền role ở action/đối tượng khác | Cache key theo action, resource, tenant, phiên bản quyền |
-| Không làm mới session sau revoke | Role hết quyền vẫn active trong session | Revalidation/invalidation/epoch phù hợp |
-| Tin `mfaVerified=true` trong body | Vượt điều kiện step-up | Chỉ tin IdP/session đã kiểm chứng |
-| Chỉ kiểm tra role mà không xét owner/status | BOLA/IDOR hoặc tự phê duyệt | Bổ sung object-level và ABAC ở PDP |
-| “Admin” được mặc định bỏ mọi điều kiện | Vượt tenant/SoD và quy trình nghiệp vụ | Ràng buộc admin theo tenant/action/policy cụ thể |
-| Chỉ bảo vệ REST, không bảo vệ worker/gRPC | Bypass bằng đường gọi khác | PEP ở service/command dùng chung |
+| Activating roles via `req.body.role` alone | A viewer turns on approver/admin | Verify role grants against DB/PIP |
+| Using all assigned roles instead of active roles | Loses DSD and least-privilege benefits | PDP relies on trusted active set |
+| Checking DSD only in the UI | Direct API calls activate conflicting roles | Enforce in PEP and transactions |
+| Checking DSD then writing state without locking | Two concurrent requests activate conflicting roles | CAS/locking in the same consistency boundary |
+| Omitting tenant when reading assignments/active roles | North role works in South | Bind actor, session, tenant, and role |
+| Caching `PERMIT` by userId alone | Role privilege reused across actions/objects | Key cache by action, resource, tenant, entitlement version |
+| Not refreshing session after revocation | Revoked role stays active in session | Revalidation/invalidation/epoch checks |
+| Trusting `mfaVerified=true` in body | Bypasses step-up controls | Trust only verified IdP/session assertions |
+| Checking role without owner/status checks | BOLA/IDOR or self-approval | Add object-level and ABAC checks in PDP |
+| Treating "Admin" as exempt from all checks | Violates tenant/SoD and business workflows | Scope admin by tenant/action/policy |
+| Protecting REST only, not workers/gRPC | Bypassed via alternate call paths | Shared PEP at service/command layer |
 
-**Dấu hiệu thiết kế có vấn đề:** Một nút “Bật vai trò quản trị” ở giao diện chỉ thay biến trong browser, nhưng backend lập tức tin tên role do browser gửi. Role activation là một **chuyển trạng thái bảo mật** và phải có nguồn sự thật phía server.
+**Sign of flawed design:** A "Switch to Admin Mode" toggle in the UI merely flips a variable in the browser, and the backend trusts the role name sent by the browser. Role activation is a **security state transition** and must have a server-side source of truth.
 
-## 14. Audit và giám sát role activation
+## 14. Auditing and Monitoring Role Activation
 
-Ghi nhật ký đủ để trả lời **ai kích hoạt role nào, tại tenant nào, trong session nào, khi nào, vì sao và có thực sự thành công không**.
+Log enough to answer **who activated which role, in which tenant, in which session, when, why, and whether it actually succeeded**.
 
-| Trường audit | Ví dụ | Mục đích |
+| Audit Field | Example | Purpose |
 | --- | --- | --- |
-| `timestamp`, `requestId` | ID tương quan | Liên kết activation với request |
-| `subjectId`, `sessionId` | `user:an`, phiên S1 | Xác định actor và context được cấp quyền |
-| `tenantId`, `role` | `North`, `invoice_approver` | Phạm vi role được bật |
-| `assignedRoleVersion`, `policyVersion` | Epoch/grant version, `v1` | Điều tra trường hợp revoke/policy đổi |
-| `decision`, `reason` | `DENY`, `DYNAMIC_SOD_CONFLICT` | Giải thích vì sao bị từ chối |
-| `expiresAt`, `activationReason` | Hạn dùng, lý do JIT | Đối chiếu mục đích và vòng đời quyền |
-| `executionOutcome` | `committed`, `rejected`, `conflict` | Phân biệt PDP cho phép với việc kích hoạt thực tế |
+| `timestamp`, `requestId` | Correlation ID | Link activation to request |
+| `subjectId`, `sessionId` | `user:an`, session S1 | Identify actor and granted context |
+| `tenantId`, `role` | `North`, `invoice_approver` | Scope of activated role |
+| `assignedRoleVersion`, `policyVersion` | Epoch/grant version, `v1` | Investigate revocations or policy changes |
+| `decision`, `reason` | `DENY`, `DYNAMIC_SOD_CONFLICT` | Explain why it was denied |
+| `expiresAt`, `activationReason` | Expiry, JIT justification | Reconcile purpose and privilege lifetime |
+| `executionOutcome` | `committed`, `rejected`, `conflict` | Distinguish PDP permit from actual activation |
 
-Nếu policy yêu cầu MFA, ghi **kết quả xác minh hoặc thời điểm phù hợp**, không lưu OTP, secret hoặc toàn bộ token. Role names, membership và thông tin tenant có thể nhạy cảm; cần bảo vệ log và giới hạn thông tin trả ra client.
+If policy requires MFA, log **verification status or relevant timestamp**, never OTPs, secrets, or full tokens. Role names, memberships, and tenant info can be sensitive; protect logs and restrict details returned to clients.
 
-Các tín hiệu nên theo dõi: nhiều activation `DENY` liên tiếp; nỗ lực bật role không được gán; xung đột DSD; kích hoạt role đặc quyền ngoài giờ nghiệp vụ theo policy; thay đổi active tenant bất thường; tỷ lệ role hết hạn hoặc revoke nhưng session không được vô hiệu hóa đúng hạn.
+Signals to monitor: repeated `DENY` activations; attempts to activate unassigned roles; DSD conflicts; privileged activations outside business hours per policy; unusual active-tenant switches; expired or revoked roles not invalidated within SLA.
 
-## 15. Ma trận kiểm thử role activation
+## 15. Role Activation Testing Matrix
 
-**Fixture:** An đã xác thực, thuộc tenant North, được gán `invoice_viewer`, `invoice_preparer` và `invoice_approver` tại North; session S1 đang active `invoice_preparer`. Bình chỉ có `invoice_viewer` tại North. Tài liệu/hóa đơn I17 thuộc North, do An lập, đang `pending`. Policy DSD cấm preparer và approver active đồng thời; activation approver cần MFA được xác minh trong vòng 5 phút.
+**Fixture:** An is authenticated in tenant North and assigned `invoice_viewer`, `invoice_preparer`, and `invoice_approver` in North; session S1 currently has `invoice_preparer` active. Bình holds only `invoice_viewer` in North. Invoice I17 belongs to North, was created by An, and is `pending`. DSD policy forbids preparer and approver from being active simultaneously; approver activation requires MFA verified within 5 minutes.
 
-| Ca | Thao tác / điều kiện | Kết quả mong đợi |
+| Case | Action / Condition | Expected Outcome |
 | --- | --- | --- |
-| 1 | An kích hoạt `invoice_viewer` tại North | `PERMIT`; active set thêm viewer nếu không có xung đột |
-| 2 | An kích hoạt `invoice_approver` khi `invoice_preparer` vẫn active | `DENY` do DSD; không đổi session |
-| 3 | An deactivate preparer, MFA còn mới, rồi activate approver | Có thể `PERMIT` nếu các điều kiện khác còn đúng |
-| 4 | Bình xin active approver dù chưa được gán | `DENY`; không tạo grant mới |
-| 5 | An dùng assignment North để activate role trong tenant South | `DENY` do sai tenant |
-| 6 | Client gửi `subjectId=Binh` vào body khi token là An | Chỉ session của An được xem xét; không đổi session Bình |
-| 7 | Client gửi `role="tenant_admin"` không thuộc allowlist | Từ chối input, không tự tạo role |
-| 8 | Client gửi `mfaVerified=true` nhưng IdP không xác minh được MFA | `DENY`; không active approver |
-| 9 | MFA hợp lệ nhưng cách 20 phút | `DENY`; yêu cầu step-up mới |
-| 10 | Session S1 hết hạn | Không kích hoạt, không dùng role |
-| 11 | Assignment approver bị revoke trước activation | `DENY` |
-| 12 | Approver đã active, sau đó grant bị revoke | Không được tiếp tục dùng quyền sau mốc hiệu lực thu hồi |
-| 13 | Hai request đồng thời bật preparer và approver khi active set rỗng | Không thể commit active set vi phạm DSD |
-| 14 | An active approver ở S2 và preparer ở S1 | DSD theo session có thể không chặn; nghiệp vụ vẫn phải cấm tự duyệt I17 |
-| 15 | An active approver và xin duyệt chính I17 do An tạo | `DENY` ở policy nghiệp vụ bất kể active role |
-| 16 | An active approver North, request duyệt hóa đơn tenant South | `DENY`, không ghi |
-| 17 | Admin tenant South tự yêu cầu duyệt I17 North | `DENY` nếu không có grant North |
-| 18 | PIP/DB lỗi khi lấy grants hoặc session | Không `PERMIT`; fail closed |
-| 19 | Role active hết hạn trong khi client giữ token cũ | Không sử dụng role sau expiry có hiệu lực |
-| 20 | Session role activation nhận `PERMIT` nhưng CAS cập nhật version thất bại | Không báo thành công; re-evaluate nếu retry |
-| 21 | Action mới `invoice:refund` chưa có permission | Không tự suy quyền từ approver; deny by default |
-| 22 | Worker dùng service account để chạy job duyệt thay An | Phải kiểm tra delegation, quyền service và actor/tenant/resource theo policy |
+| 1 | An activates `invoice_viewer` in North | `PERMIT`; active set adds viewer if no conflict |
+| 2 | An activates `invoice_approver` while `invoice_preparer` is active | `DENY` due to DSD; session unchanged |
+| 3 | An deactivates preparer, MFA is fresh, then activates approver | May `PERMIT` if remaining conditions hold |
+| 4 | Bình requests activating approver without assignment | `DENY`; no new grant created |
+| 5 | An uses North assignment to activate role in tenant South | `DENY` due to wrong tenant |
+| 6 | Client sends `subjectId=Binh` in body with An's token | Only An's session evaluated; Bình's session untouched |
+| 7 | Client sends `role="tenant_admin"` outside allowlist | Reject input, never fabricate roles |
+| 8 | Client sends `mfaVerified=true` without IdP MFA proof | `DENY`; approver not activated |
+| 9 | Valid MFA from 20 minutes ago | `DENY`; require fresh step-up |
+| 10 | Session S1 expired | Cannot activate or use roles |
+| 11 | Approver assignment revoked before activation | `DENY` |
+| 12 | Approver active, then underlying grant is revoked | Cannot continue using privilege past revocation SLA |
+| 13 | Two concurrent requests activate preparer and approver on empty active set | Cannot commit an active set violating DSD |
+| 14 | An activates approver in S2 and preparer in S1 | Per-session DSD may not block; business rule must still forbid self-approving I17 |
+| 15 | An activates approver and tries to approve I17 created by An | `DENY` in business policy regardless of active role |
+| 16 | An has North approver active, requests approving South invoice | `DENY`, no write |
+| 17 | South tenant admin tries to approve North I17 | `DENY` without North grant |
+| 18 | PIP/DB fails while loading grants or session | No `PERMIT`; fail closed |
+| 19 | Active role expires while client holds old token | Role unusable past effective expiry |
+| 20 | Session role activation gets `PERMIT` yet CAS version update fails | Do not report success; re-evaluate on retry |
+| 21 | New action `invoice:refund` has no permission | Not inferred from approver; deny by default |
+| 22 | Worker uses service account to run approval job for An | Must verify delegation, service rights, and actor/tenant/resource per policy |
 
-**Các lớp kiểm thử cần có:**
+**Required test layers:**
 
-1. **Unit test policy:** role đã gán/chưa gán, tenant, DSD, hạn dùng, MFA, input sai và kết quả mặc định `DENY`.
-2. **Integration test với session/grant store:** activation, deactivate, revoke, CAS conflict, các tình huống request đồng thời; kiểm tra **active set lưu thật** chứ không chỉ status code.
-3. **Authorization test nghiệp vụ:** dùng active roles trên hóa đơn/tài liệu cụ thể, không cho dùng role inactive hoặc khác tenant, cấm tự phê duyệt và BOLA/IDOR.
-4. **Kiểm thử thu hồi/cache:** role disable, policy đổi, session timeout, token cũ và các quy tắc hiệu lực ngay/trễ được công bố.
-5. **End-to-end test:** giao diện có thể ẩn nút, nhưng API REST, GraphQL, gRPC và worker vẫn chặn request trái quyền.
+1. **Policy unit tests:** assigned/unassigned roles, tenant, DSD, expiration, MFA, invalid inputs, and default `DENY`.
+2. **Integration tests with session/grant stores:** activation, deactivation, revocation, CAS conflicts, concurrent requests; verify **persisted active set**, not just status codes.
+3. **Business authorization tests:** exercising active roles on specific invoices/documents, rejecting inactive or cross-tenant roles, preventing self-approval and BOLA/IDOR.
+4. **Revocation/cache tests:** disabled roles, policy updates, session timeouts, stale tokens, and documented immediate/delayed enforcement rules.
+5. **End-to-end tests:** UI may hide buttons, yet REST, GraphQL, gRPC, and workers still block unauthorized requests.
 
-## 16. Bài tập tình huống
+## 16. Scenario Exercise
 
-Tại một doanh nghiệp có hai tenant North và South, Lan được gán `report_editor` và `report_publisher` ở North. Một chính sách DSD cấm hai role active cùng lúc. Báo cáo R5 thuộc North, do Lan tạo, trạng thái `draft`; quy trình cũng cấm **người tạo tự xuất bản chính báo cáo**.
+In an enterprise with two tenants North and South, Lan is assigned `report_editor` and `report_publisher` in North. A DSD policy forbids both roles from being active simultaneously. Report R5 belongs to North, was created by Lan, and is in `draft` state; workflow policy also prohibits **the creator from publishing their own report**.
 
-Hãy phân tích:
+Analyze:
 
-1. Lan đang active `report_editor`, gửi yêu cầu activate `report_publisher` mà không deactivate editor.
-2. Lan deactivate editor, activate publisher với MFA hợp lệ, sau đó muốn xuất bản R5 do mình tạo.
-3. Lan chuyển sang tenant South và gửi role `report_publisher` từ North trong request body.
-4. Bình chưa được gán publisher nhưng gửi `role=report_publisher` kèm token đăng nhập hợp lệ.
-5. Hai phiên độc lập của Lan lần lượt active editor và publisher; liệu DSD theo session có bảo đảm “người khác xuất bản”?
-6. Người quản trị thu hồi publisher sau khi Lan đã activate, nhưng session cache chưa làm mới.
+1. Lan currently has `report_editor` active and requests activating `report_publisher` without deactivating editor.
+2. Lan deactivates editor, activates publisher with valid MFA, and then tries to publish R5, which Lan created.
+3. Lan switches to tenant South and sends `report_publisher` from North in the request body.
+4. Bình has not been assigned publisher yet sends `role=report_publisher` with a valid login token.
+5. Two independent sessions of Lan activate editor and publisher respectively; does per-session DSD guarantee "another person publishes"?
+6. An administrator revokes publisher after Lan activated it, while the session cache has not refreshed.
 
-**Đáp án tham khảo:**
+**Reference Answers:**
 
-| Câu | Kết quả | Lý do |
+| Question | Outcome | Reason |
 | --- | --- | --- |
-| 1 | `DENY` activation | Xung đột DSD trong cùng session |
-| 2 | Role có thể được active, **nhưng xuất bản R5 phải `DENY`** | Policy cấp đối tượng cấm tự xuất bản; activation không thay thế authorization |
-| 3 | `DENY` | Active role bị giới hạn tenant và phải dựa vào session/grant đáng tin |
-| 4 | `DENY` | Đăng nhập hợp lệ không đồng nghĩa có assignment/permission |
-| 5 | **Không** | DSD per-session không ngăn một actor dùng hai session; cần kiểm tra người tạo khác người xuất bản ở nghiệp vụ |
-| 6 | Không cho dùng role khi revoke có hiệu lực; làm mới/kiểm tra epoch hoặc session | Cache và token cũ không được vượt hợp đồng thu hồi |
+| 1 | `DENY` activation | DSD conflict in the same session |
+| 2 | Role may activate, **yet publishing R5 must `DENY`** | Object-level policy forbids self-publishing; activation does not replace authorization |
+| 3 | `DENY` | Active roles are tenant-scoped and must rely on trusted sessions/grants |
+| 4 | `DENY` | Valid login does not imply role assignment or permission |
+| 5 | **No** | Per-session DSD does not stop one actor using two sessions; enforce `creator != publisher` in business logic |
+| 6 | Reject role usage once revocation takes effect; refresh/check epoch or session | Caches and stale tokens must not exceed the revocation contract |
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Role assignment là “được cấp role”; role activation là “đang sử dụng role trong session/ngữ cảnh này”.** Tập active roles phải là tập con của các role còn hiệu lực **tại đúng tenant**, không vi phạm SSD/DSD và các điều kiện như MFA, JIT hoặc thời hạn. Không được cho client tự khai hay tự cập nhật active roles; PEP phải cưỡng chế activation tại server và PDP đánh giá cả activation lẫn hành động nghiệp vụ. Khi sử dụng role, vẫn phải xét **subject, action, resource, context**, RBAC kết hợp ABAC, quyền đối tượng, tenant và các điều kiện tách biệt nhiệm vụ ở cấp bản ghi. Thiết kế hoàn chỉnh cần **least privilege, deny by default, thu hồi quyền, audit và kiểm thử concurrency** để tránh việc một role đã gán hoặc đã active bị hiểu nhầm thành quyền không giới hạn.
+**Role assignment means "granted a role"; role activation means "currently using the role in this session/context."** The active role set must be a subset of valid roles **in the right tenant**, free of SSD/DSD conflicts, and compliant with conditions such as MFA, JIT, or expiration. Never let clients self-assert or self-update active roles; the PEP must enforce activation server-side and the PDP evaluates both activation and business actions. When exercising roles, still evaluate **subject, action, resource, context**, RBAC plus ABAC, object permissions, tenancy, and record-level separation of duties. A complete design requires **least privilege, deny by default, revocation, auditing, and concurrency testing** so an assigned or active role is never mistaken for unrestricted access.

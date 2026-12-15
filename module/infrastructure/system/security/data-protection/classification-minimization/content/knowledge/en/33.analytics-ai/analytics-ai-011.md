@@ -1,15 +1,15 @@
-# Xóa dataset không cần — Dọn dữ liệu phân tích và AI theo mục đích, phụ thuộc và vòng đời
+# Deleting Unneeded Datasets — Cleaning Up Analytics and AI Data by Purpose, Dependencies, and Lifecycle
 
-## 1. Dataset không cần là gì và vì sao phải xóa?
+## 1. What Is an Unneeded Dataset and Why Must It Be Deleted?
 
-**Dataset không cần** là một tập dữ liệu không còn lý do được phê duyệt để tiếp tục **thu thập, xử lý hoặc lưu giữ** trong phạm vi đang xét. Trong analytics và AI, dataset có thể là bảng raw trong warehouse, data mart, CSV export, notebook snapshot, tập dữ liệu huấn luyện, feature snapshot, tài liệu RAG, vector index hoặc một bản sao của chúng. “Không cần” là một **quyết định về mục đích và vòng đời**, không chỉ là kết quả nhìn thấy một bảng không có truy vấn trong vài ngày.
+An **unneeded dataset** is a dataset lacking an approved justification to continue **collecting, processing, or retaining** it within the considered scope. In analytics and AI, datasets span raw warehouse tables, data marts, CSV exports, notebook snapshots, training sets, feature snapshots, RAG documents, vector indexes, and their copies. "Unneeded" is a **decision about purpose and lifecycle**, not merely seeing zero queries against a table for several days.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, việc xóa dataset không cần gắn với: **kiểm kê, phân loại, gắn nhãn, xác định mục đích, hạn chế thu thập, masking, retention, hard delete, bảo vệ log, backup, dữ liệu thử nghiệm và bản sao phái sinh**. Mục tiêu là giảm rủi ro từ những dữ liệu đang tồn tại mà không còn phục vụ nhiệm vụ hợp lệ, đồng thời không phá những dữ liệu thực sự phải giữ.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, deleting unneeded datasets connects to **inventory, classification, labeling, purpose definition, collection limits, masking, retention, hard deletion, and protection of logs, backups, test data, and derived copies**. The objective is shrinking risk from persisting data no longer serving legitimate tasks without destroying data genuinely required to be kept.
 
-Một tình huống phổ biến:
+A common scenario:
 
 ~~~text
-Orders DB (nguồn giao dịch)
+Orders DB (transactional source)
    -> CDC / object staging
    -> warehouse.raw_orders_copy
    -> analytics.orders_enriched
@@ -19,128 +19,128 @@ Orders DB (nguồn giao dịch)
    -> object storage backup
 ~~~
 
-Một dashboard đã ngừng hoạt động không có nghĩa chỉ cần `DROP TABLE analytics.orders_enriched`. Có thể còn cron tái tạo bảng, notebook exports, training snapshots, object versions và các bên nhận khác. Ngược lại, bảng không có lượt truy vấn gần đây có thể vẫn là nguồn phục hồi/báo cáo định kỳ hợp lệ.
+A retired dashboard does not make `DROP TABLE analytics.orders_enriched` sufficient. Cron jobs may regenerate tables, while notebook exports, training snapshots, object versions, and external recipients persist. Conversely, a rarely queried table may still support valid recovery or annual reporting obligations.
 
-**Nguyên tắc cốt lõi:** xác định **mục đích hiện hành → tập dữ liệu cần giữ → phụ thuộc → phần đủ điều kiện xóa → thao tác có kiểm soát → bằng chứng theo từng nơi**.
+**Core principle:** establish **active purpose -> data requiring retention -> dependencies -> eligible subset for deletion -> controlled execution -> per-destination evidence**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt dataset không còn mục đích với dataset ít dùng, tạm ngừng dùng hoặc phải lưu giữ.
-2. Xác định **owner, purpose, data classification, recipient, lineage, retention và legal hold** của một dataset.
-3. Phát hiện các bản sao không cần trong data lake, warehouse, BI, notebooks, feature store, RAG và model training.
-4. Thiết kế quyết định **delete / retain with reason / restrict / archive / rebuild / review** theo phạm vi.
-5. Xây deletion manifest và DAG phụ thuộc trước khi thực hiện lệnh không thể đảo ngược.
-6. Triển khai xóa có guard cho bảng, partitions, object versions và các datasets phái sinh.
-7. Ngăn jobs, CDC, restore và cache tái tạo tập dữ liệu đã xóa.
-8. Phân biệt xóa dataset nguồn với xóa tác động của dữ liệu khỏi mô hình AI đã huấn luyện.
-9. Viết policy YAML, SQL, giả mã điều phối và bộ test bảo đảm xóa đúng.
-10. Báo cáo kết quả trung thực, không tạo thêm bản sao nhạy cảm khi audit.
+1. Distinguish datasets whose purpose ended from seldom-queried, paused, or legitimately retained datasets.
+2. Identify a dataset's **owner, purpose, data classification, recipients, lineage, retention, and legal holds**.
+3. Locate redundant copies across data lakes, warehouses, BI tools, notebooks, feature stores, RAG stores, and training pipelines.
+4. Design scoped decisions across **delete / retain with reason / restrict / archive / rebuild / review**.
+5. Construct deletion manifests and dependency DAGs before issuing irreversible actions.
+6. Implement guarded deletions for tables, partitions, object versions, and derived datasets.
+7. Block jobs, CDC, restores, and caches from resurrecting deleted datasets.
+8. Separate deleting source datasets from addressing data influence inside trained AI models.
+9. Author YAML policies, SQL checks, orchestrator pseudocode, and test suites validating proper deletion.
+10. Report outcomes honestly without creating new sensitive copies inside audit trails.
 
-### 1.2. Phạm vi bài học
+### 1.2. Lesson Scope
 
-Bài này tập trung **quản trị và xóa các datasets phục vụ analytics/AI**. Lệnh hard delete là một phần kỹ thuật, nhưng quyết định khó hơn thường là: dataset có thực sự không còn cần, gồm những bản copy nào, liên quan những mục đích nào, có thể xóa mà không gây thiệt hại nào và kết luận đã xóa được chứng minh đến đâu.
+This lesson governs **management and deletion of analytics/AI datasets**. Running hard deletes is only one technical piece; harder questions govern whether datasets truly lack necessity, which copies exist, which purposes overlap, how to delete safely without collateral harm, and how far deletion claims extend cleanly.
 
-## 2. Phân biệt những loại dataset trong analytics và AI
+## 2. Types of Datasets in Analytics and AI
 
-Một hệ thống phân tích hiện đại có nhiều representation của cùng thông tin; không nên áp một thao tác xóa chung cho tất cả.
+Modern analytical stacks store multiple representations of identical information; never apply one uniform delete script across all of them.
 
-| Loại | Ví dụ | Đặc điểm và vấn đề cần kiểm tra |
-|---|---|---|
-| **Raw ingestion** | `lake.raw.checkout_events` | Chứa nhiều field gốc/identifiers, cần TTL và purpose |
-| **Staging/temporary** | `staging.shipments_ingest_2026_11` | Sinh trong job, thường cần cleanup nhanh |
-| **Normalized/curated** | `warehouse.silver_orders` | Có thể là dependency cho nhiều use cases |
-| **Data mart** | `analytics.delivery_sla_weekly` | Kết quả theo purpose cụ thể, thường aggregate |
-| **Materialized view** | `reporting.mv_finance_monthly` | Có storage/caches riêng tùy nền tảng |
-| **BI extract** | File/cache được công cụ BI tạo | Có thể nằm ngoài warehouse chính |
-| **Notebook output** | CSV/Parquet trong folder cá nhân | Owner, quyền, retention không rõ |
-| **Feature dataset** | `feature_store.customer_behaviors_v2` | Linkable IDs, phục vụ inference/training |
-| **Training snapshot** | `trainset_recommendations_2026_08` | Có thể xuất hiện trong registry/artifacts |
-| **Validation/test set** | `eval_support_tickets_v3` | Dễ chứa raw chat/annotations |
-| **RAG document corpus** | Chunks/text/metadata/index | Xóa document chưa chắc xóa vectors/caches |
-| **Embeddings** | Vector kèm `document_ref` | Có thể liên kết ngược và có copies |
-| **Model artifact** | Checkpoint/adapter/weights | Không phải dataset thô, cần lifecycle riêng |
-| **Export/share artifact** | CSV/XLSX gửi vendor | Bản sao được chuyển tới recipient khác |
-| **CDC/message history** | Event stream/replay/DLQ | Có thể đưa dataset cũ trở lại |
-| **Backup/archive** | Snapshot warehouse/object versions | Phục vụ mục đích, retention và restore khác |
+| Type | Example | Traits and verification checks |
+| --- | --- | --- |
+| **Raw ingestion** | `lake.raw.checkout_events` | Retains source fields/identifiers; needs tight TTL and purpose |
+| **Staging/temporary** | `staging.shipments_ingest_2026_11` | Job intermediates needing rapid cleanup |
+| **Normalized/curated** | `warehouse.silver_orders` | Often shared upstream across many use cases |
+| **Data mart** | `analytics.delivery_sla_weekly` | Purpose-specific outcomes, frequently aggregated |
+| **Materialized view** | `reporting.mv_finance_monthly` | Maintains separate storage/caches per platform |
+| **BI extract** | Files/caches generated by BI tools | Often sit outside main warehouse controls |
+| **Notebook output** | CSVs/Parquets in personal directories | Frequently lack clear owners, ACLs, or retention |
+| **Feature dataset** | `feature_store.customer_behaviors_v2` | Linkable IDs serving inference/training |
+| **Training snapshot** | `trainset_recommendations_2026_08` | Referenced across registries and artifacts |
+| **Validation/test set** | `eval_support_tickets_v3` | Often embeds raw chats and annotations |
+| **RAG document corpus** | Chunks, text, metadata, indexes | Deleting docs rarely purges vectors/caches automatically |
+| **Embeddings** | Vectors plus `document_ref` | Remain linkable and spawn copies |
+| **Model artifact** | Checkpoints, adapters, weights | Not raw datasets; demand dedicated lifecycle governance |
+| **Export/share artifact** | CSV/XLSX shipped to vendors | Copies held across external recipients |
+| **CDC/message history** | Event streams, replays, DLQs | Can replay stale datasets back into existence |
+| **Backups/archives** | Warehouse snapshots, object versions | Distinct purpose, retention, and restore rules |
 
-### 2.1. “Dataset” là đơn vị quản trị, không nhất thiết là một bảng
+### 2.1. "Dataset" Is a Governance Unit, Not Necessarily One Table
 
-Một model-training dataset có thể gồm nhiều Parquet shards, metadata JSON, tokenized examples, split labels và index manifest. Xóa một file `dataset.csv` không đồng nghĩa mọi shard/labels/copies đã biến mất. Phải xác định **dataset ID, versions, partition, physical locations và phụ thuộc**.
+A model-training dataset spans Parquet shards, JSON metadata, tokenized records, split labels, and index manifests. Removing one `dataset.csv` never eliminates all shards, labels, or copies. Resolve **dataset IDs, versions, partitions, physical paths, and dependencies**.
 
-### 2.2. Dataset có thể chứa dữ liệu nhiều chủ thể, nhiều tenant
+### 2.2. Datasets Mix Subjects and Tenants
 
-Nếu một dataset chung chứa nhiều tenants, không được xóa toàn bảng vì một tenant hoặc một chủ thể không còn mục đích. Cần xóa ở **granularity phù hợp** (row/partition/object/tenant/dataset version) và bảo vệ dữ liệu của các chủ thể khác.
+Shared multi-tenant tables cannot be dropped wholesale just because one tenant or individual lost purpose. Delete at **matching granularity** (row, partition, object, tenant, or version) while protecting unrelated subjects.
 
-### 2.3. Derived không mặc định ít nhạy cảm hơn source
+### 2.3. Derived Data Is Not Automatically Less Sensitive
 
-Một bảng aggregate theo nhóm lớn có thể ít nhạy cảm hơn raw source, nhưng một feature score ở cấp user hoặc nhóm có một cá nhân có thể vẫn nhạy cảm. Bỏ email không tự biến dataset thành anonymous. Khi xác định có thể xóa hoặc giữ, đánh giá **khả năng liên kết, nguy cơ suy luận, quyền của bên nhận và purpose**.
+Broad macro-aggregates reduce exposure relative to raw logs, whereas user-level feature scores or single-person cohorts stay highly sensitive. Stripping email alone never makes data anonymous. Weigh **linkability, inference risk, recipient clearance, and purpose** when choosing retention vs. disposal.
 
-## 3. Khi nào dữ liệu trở thành “không cần”?
+## 3. When Does Data Become "Unneeded"?
 
-Một dữ liệu có thể được xác định đủ điều kiện xóa khi **không còn mục đích xử lý/retention được phê duyệt**, hoặc khi một bản sao vượt phạm vi cần thiết và không còn nghĩa vụ giữ. Những tín hiệu thường gặp:
+Data becomes eligible for disposal once **no approved processing purpose or retention obligation remains**, or when redundant copies exceed necessity without valid hold/retention duties. Common indicators:
 
-- Một dự án, dashboard, experiment hoặc pipeline đã kết thúc và owner xác nhận không dùng lại theo mục đích hiện hành.
-- Raw staging đã chuyển thành output đúng contract; raw payload không cần giữ để phục hồi job.
-- Dataset chứa các fields vượt ma trận necessity, như contact info trong báo cáo tổng doanh thu.
-- Tập duplicate snapshot không bổ sung khả năng phục hồi hay lineage cần thiết.
-- Export tạo cho cuộc họp một lần đã hết thời hạn retention đã duyệt.
-- Feature/training dataset thuộc model đã retired và không còn nghĩa vụ audit/reproducibility.
-- SDK/event producer đã ngừng purpose nhưng warehouse còn landing data.
-- Dữ liệu test được sao từ production khi việc dùng dữ liệu thật không còn mục đích.
-- Các chunks/embeddings thuộc corpus RAG đã bị rút quyền hoặc ngừng sử dụng.
-- Dataset hết retention và không còn hold/exception hợp lệ.
+- Projects, dashboards, experiments, or pipelines retired and owners confirm no remaining active use.
+- Raw staging converted into contract-verified outputs with recovery windows elapsed.
+- Datasets hold out-of-necessity fields (e.g., contact details inside macro revenue marts).
+- Duplicate snapshots add zero resilience or needed lineage.
+- One-off meeting exports passed their approved TTL.
+- Feature/training datasets belong to retired models lacking audit/reproducibility duties.
+- Producers stopped purpose while warehouses kept landing legacy events.
+- Production-cloned test datasets once real-data testing authorization ends.
+- RAG chunks/embeddings linked to revoked or retired document corpora.
+- Datasets hit retention expiration with zero valid holds or exceptions.
 
-**Không suy “không cần” chỉ từ:** 0 lượt truy vấn trong 30 ngày, tên có chữ `old`, dung lượng lớn, owner chuyển nhóm, chi phí lưu trữ cao, một dashboard không dùng, hoặc việc dữ liệu đã được mã hóa.
+**Never infer "unneeded" solely from:** 0 queries in 30 days, `"old"` in table names, high storage size, team turnover, high bills, an unused chart, or encryption at rest.
 
-### 3.1. Bốn câu hỏi cần trả lời
+### 3.1. Four Essential Questions
 
-1. **Purpose còn hiệu lực?** Có mục đích cụ thể, owner, quyền, metric/workflow đang cần?
-2. **Nhu cầu thực sự?** Có thể tái tạo dataset khi cần từ nguồn được bảo vệ không? Output aggregate có đủ không?
-3. **Nghĩa vụ giữ?** Retention, legal hold, chứng cứ, đánh giá mô hình, nghĩa vụ vận hành hoặc backup còn áp dụng không?
-4. **Hệ quả xóa?** Có job, product feature, report, model, API hoặc recipient đang phụ thuộc không?
+1. **Valid purpose?** Does an active owner, basis, permission, and workflow genuinely need it?
+2. **Genuine necessity?** Can required figures be recomputed cleanly from guarded sources or served as aggregates?
+3. **Retention duties?** Do retention schedules, legal holds, audit evidence, model evaluations, operational needs, or DR still apply?
+4. **Deletion impact?** Do active jobs, product features, reports, models, APIs, or external recipients depend on it?
 
-### 3.2. Ít được truy cập không bằng không còn cần
+### 3.2. Infrequent Queries Do Not Mean Unneeded
 
-Bảng đối soát cuối năm có thể chỉ truy vấn mỗi năm. Một model dataset có thể cần tái hiện kết quả trong một khoảng retention được duyệt. Query usage chỉ là **một tín hiệu**, nên kết hợp lineage, owner confirmation, scheduled jobs, approval, regulatory/contract requirements và business calendar.
+Year-end financial reconciliation tables run once annually; model datasets may need reproducibility coverage across approved windows. Query telemetry is just **one signal**—combine with lineage, owner sign-off, cron inventories, approvals, legal/contract duties, and business calendars.
 
-### 3.3. “Cần để đề phòng” phải được cụ thể hóa
+### 3.3. "Keep Just in Case" Requires Concrete Scope
 
-Một lý do `maybe useful for AI later` không phải purpose có phạm vi xác định. Nếu dữ liệu thực sự cần cho một mục đích thứ cấp, phải có review/authorization riêng; không kéo dài raw retention vô hạn vì khả năng nghiên cứu trong tương lai không được xác định.
+`"Maybe useful for AI later"` is not a scoped purpose. Secondary uses demand explicit review and approval rather than letting raw tables live forever on speculative research pretexts.
 
-## 4. Purpose và retention quyết định eligibility, không phải nhãn dữ liệu đơn lẻ
+## 4. Purpose and Retention—Not Classification Labels Alone—Determine Eligibility
 
-| Thuộc tính | Câu hỏi | Ý nghĩa khi xóa |
-|---|---|---|
-| **Purpose** | Tập này hỗ trợ quyết định hoặc hệ thống nào? | Khi purpose retired, phải review disposition |
-| **Classification** | Dữ liệu cần mức bảo vệ nào? | Chi phối bảo vệ cả khi chờ xóa |
-| **Data owner** | Ai có trách nhiệm xác nhận sự cần thiết? | Không để tự động đoán theo tên bảng |
-| **Retention** | Còn thời hạn/căn cứ lưu nào? | Xóa đúng mốc, không sớm/giữ quá lâu |
-| **Legal hold** | Phần nào đang phải giữ? | Không phá evidence được bảo vệ |
-| **Access/recipient** | Ai đang đọc hoặc đã nhận bản copy? | Cần thu hồi quyền, đối soát copies |
-| **Lineage** | Tập này nhận nguồn và sinh output nào? | Xác định dependencies và deletion propagation |
-| **Recoverability** | Có cần cho DR hoặc tái hiện hợp lệ? | Không xóa backup chain đang cần |
-| **Data subject rights** | Có yêu cầu xóa/hạn chế theo scope? | Targeted deletion và restore gate |
-| **Cost** | Dữ liệu chiếm dung lượng/chi phí gì? | Ưu tiên xử lý, không tự thay authorization |
+| Attribute | Question | Implication for deletion |
+| --- | --- | --- |
+| **Purpose** | Which decision or system uses this set? | Retired purpose triggers disposition review |
+| **Classification** | Which protection tier applies? | Governs security even while queued for deletion |
+| **Data owner** | Who verifies business necessity? | Never guess automatically from table names |
+| **Retention** | Which durations/triggers remain active? | Enforce timely disposal—neither premature nor late |
+| **Legal hold** | Which slices require preservation? | Prevent spoliation of protected evidence |
+| **Access/recipients** | Who queries or holds downloaded copies? | Coordinate permission revocation and copy cleanup |
+| **Lineage** | What feeds it and what consumes it? | Maps downstream dependencies and propagation |
+| **Recoverability** | Needed for DR or legitimate restores? | Protect active backup chains |
+| **Data subject rights** | Scoped erase/restrict requests pending? | Targeted deletion plus restore gates |
+| **Cost** | Storage/compute footprint? | Prioritizes cleanup queues, never overrides permissions |
 
-### 4.1. Giữ có lý do không có nghĩa giữ mọi field
+### 4.1. Justified Retention Never Means Retaining Every Column Forever
 
-Một model evaluation có thể cần giữ chỉ số hiệu năng, version, mã dataset và cấu hình chạy; không nhất thiết giữ mãi raw customer messages. Một báo cáo tài chính có thể cần giữ chứng từ theo nghĩa vụ, trong khi bản copy email/phone trong data mart không còn cần. Cần xác định **retention unit** nhỏ hơn khi khả thi và đúng nghiệp vụ.
+Model evaluations may need accuracy metrics, version refs, dataset IDs, and configs without keeping raw customer messages indefinitely. Financial archives may require receipts while data-mart copies of phones/emails expire. Shrink to the smallest valid **retention unit**.
 
-### 4.2. Hold phải có thẩm quyền, scope và điều kiện review
+### 4.2. Holds Demand Authority, Scope, and Review Triggers
 
-Một hold ở bảng giao dịch không tự bảo vệ vô hạn mọi notebook, feature store hoặc raw event không liên quan. Nếu có hold cho một số records, không được xóa phần đó trái policy, nhưng cũng không vì vậy cho phép kéo dài dữ liệu ngoài phạm vi hold.
+A transaction-table hold does not lock every unrelated notebook, feature table, or raw stream forever. Preserve held subsets faithfully while barring holds from legitimizing indefinite out-of-scope hoarding.
 
-### 4.3. Purposes có thể chồng lên nhau
+### 4.3. Overlapping Purposes
 
-Dataset `warehouse.orders_curated` có thể phục vụ cả finance reconciliation và operational analytics. Purpose A retired không cho phép xóa nguyên bảng nếu purpose B còn hiệu lực. Phải xem **active purpose references**, theo field/row/time/recipient và các versions, trước khi quyết định drop hay tách dataset.
+`warehouse.orders_curated` can power both finance reconciliation and marketing analytics. Retiring marketing never justifies dropping the whole table while finance remains active. Resolve **active purpose references** across fields, rows, windows, recipients, and versions prior to dropping or splitting.
 
-## 5. Data inventory và dataset registry hỗ trợ xóa
+## 5. Data Inventories and Registries Power Safe Cleanup
 
-Để quyết định có thể xóa, cần biết **tập dữ liệu thực sự tồn tại ở đâu**, ai có quyền, mục đích nào dùng và khi nào phải review.
+Safe deletion begins by knowing **where datasets actually sit**, who reads them, why they exist, and when reviews fall due.
 
-### 5.1. Metadata tối thiểu
+### 5.1. Minimum Governance Metadata
 
 ~~~yaml
 analytics_dataset:
@@ -181,25 +181,25 @@ analytics_dataset:
     next_review_trigger: purpose_retired_or_contract_changed
 ~~~
 
-Đây là schema quản trị **minh họa**, không phải cấu hình của một data catalog cụ thể. References phải đủ để resolve assets/copies đúng, nhưng registry không cần lưu raw rows/PII để biết dataset tồn tại.
+Illustrative catalog structure, not a vendor-specific schema. Track sufficient refs to resolve assets and copies cleanly while keeping raw rows/PII out of registries.
 
-### 5.2. Phân biệt các metadata khác nhau
+### 5.2. Distinguish Metadata Fields Cleanly
 
-- **Last query:** lần truy vấn cuối được telemetry quan sát.
-- **Last job update:** lần pipeline ghi dữ liệu, không chứng minh downstream cần dùng.
-- **Last owner review:** xác nhận tính cần thiết, có scope/time.
-- **Active purpose:** mục đích còn hiệu lực theo registry.
-- **Approved retention date:** thời hạn disposition theo policy, có exceptions.
-- **Known copies:** đích đã đăng ký, không bảo đảm inventory hoàn hảo.
-- **Verified dependencies:** dependency được owner/test xác nhận, không chỉ suy từ tên file.
+- **Last query:** latest read seen by telemetry.
+- **Last job update:** latest pipeline write—does not prove anyone consumes outputs.
+- **Last owner review:** scoped, dated necessity confirmation.
+- **Active purpose:** live authorized basis in registries.
+- **Approved retention date:** scheduled disposition milestone minus exceptions.
+- **Known copies:** registered copies—never a guarantee of exhaustive discovery.
+- **Verified dependencies:** owner/test-confirmed links rather than filename guesses.
 
-### 5.3. Rà metadata có thể làm lộ thông tin
+### 5.3. Scrub Sensitive Metadata
 
-Object keys, table names, query text, SQL literals, feature IDs và filenames đôi khi chứa email, tenant/customer IDs. Công cụ inventory và deletion audit phải hạn quyền, tránh xuất raw paths hoặc record previews ra ticket/CSV một cách bừa bãi.
+Object keys, tables, query texts, SQL literals, feature names, and filenames occasionally embed emails or tenant/customer IDs. Gate inventory and deletion logs rather than pasting raw paths or row samples into public tickets.
 
-## 6. Data lineage và dependency graph trước xóa
+## 6. Pre-Deletion Data Lineage and Dependency Graphs
 
-Một dataset có thể có những consumers không hiện ra từ một dashboard duy nhất:
+Consumers routinely hide outside single BI dashboards:
 
 ~~~mermaid
 flowchart TD
@@ -217,68 +217,68 @@ flowchart TD
   C --> M["External vendor export"]
 ~~~
 
-### 6.1. Cần hai hướng lineage
+### 6.1. Inspect Both Directions
 
-- **Upstream:** tập dữ liệu lấy từ đâu, có thể rebuild không, nếu xóa có cần giữ manifest/mapping?
-- **Downstream:** job, view, cache, export, notebook, model, vendor và backup nào phụ thuộc vào nó?
+- **Upstream:** where data originated, whether it is rebuildable, and whether manifests/mappings must survive deletion.
+- **Downstream:** which jobs, views, caches, exports, notebooks, models, vendors, and backups rely on it.
 
-Một graph chỉ chứa SQL tables nhưng không có BI extracts, filesystem notebooks hoặc external vendors dễ tạo **false sense of completion**.
+Graphs covering SQL tables while ignoring BI extracts, personal notebooks, and external vendors create a **false sense of completion**.
 
-### 6.2. Phụ thuộc kỹ thuật và phụ thuộc nghiệp vụ khác nhau
+### 6.2. Technical vs. Business Dependencies
 
-Một SQL view có thể tham chiếu bảng trong source code nhưng đã ngừng dùng. Một bản báo cáo định kỳ có thể đọc CSV được export thủ công mà không có query dependency. Cần kết hợp **query/job telemetry, scheduler inventory, source control/dependency metadata, owner confirmation và runtime tests**.
+Dead SQL views may still reference dropped tables in Git, while active executive reports pull manually exported CSVs missing from query logs. Blend **query/job telemetry, scheduler inventories, source dependencies, owner sign-offs, and runtime tests**.
 
-### 6.3. Phân biệt hard dependency và optional consumer
+### 6.3. Critical Consumers vs. Optional Consumers
 
-Một dataset được dùng bởi API real-time hoặc reconciliation bắt buộc không thể xóa tùy ý. Một dashboard thử nghiệm đã retired có thể được gỡ trước. Việc phân loại consumer cần có owner và tiêu chí tác động, không chỉ một heuristic “last accessed”.
+Live inference APIs and mandatory financial reconciliations cannot simply fail overnight; retired experimental charts can vanish sooner. Classify dependencies via owners and impact metrics rather than `"last accessed"` heuristics alone.
 
-## 7. Quyết định disposition: delete, retain, restrict hay rebuild?
+## 7. Disposition Decisions: Delete, Retain, Restrict, or Rebuild?
 
-| Tình huống | Quyết định nên cân nhắc | Vì sao |
-|---|---|---|
-| Raw staging đã hoàn thành job, không còn recovery need | **Delete** theo TTL | Giảm bản copy thô |
-| Duplicate export file không còn recipient/purpose | **Delete** sau review | Không có giá trị riêng |
-| Aggregate đang dùng cho SLA | **Retain within policy** | Purpose còn hiệu lực |
-| Dataset chưa rõ owner hoặc lineage | **Restrict + investigate** | Không đủ căn cứ xóa an toàn |
-| Dataset chứa records đang hold | **Retain held scope** | Tránh phá evidence |
-| Materialized view rebuildable không dùng | **Retire/delete** sau dependency check | Có thể tiết kiệm storage |
-| Notebook chứa production PII không được phê duyệt | **Contain + remediate** | Có thể là incident, không chỉ cleanup |
-| Training snapshot cần reproduce đã duyệt | **Retain minimized/isolated** tới hạn | Reproducibility/assurance |
-| Training snapshot hết purpose và retention | **Delete** theo lineage | Không còn căn cứ giữ |
-| Backup còn trong DR window | **Controlled backup retention + restore gate** | Không có nghĩa source tiếp tục được dùng |
-| Provider copy chưa xác nhận xử lý | **Pending recipient verification** | Không báo hoàn tất giả |
-| Dataset bị label tăng do phát hiện PII | **Restrict + review** ngay | Có thể cần xử lý trước xóa |
+| Scenario | Recommended decision | Rationale |
+| --- | --- | --- |
+| Job staging past recovery window | **Delete** per TTL | Prunes transient raw copies |
+| Redundant export lacking recipient/purpose | **Delete** post-review | Zero justified value |
+| Aggregate powering live SLA | **Retain within policy** | Active approved purpose |
+| Ownerless/ungraphed dataset | **Restrict + investigate** | Insufficient clearance for blind deletion |
+| Records under legal hold | **Retain held scope** | Prevents evidence spoliation |
+| Unused rebuildable materialized view | **Retire/delete** post-check | Saves storage safely |
+| Unapproved notebook holding production PII | **Contain + remediate** | Security incident beyond routine cleanup |
+| Cleared model reproducibility snapshot | **Retain minimized/isolated** until expiry | Supports justified auditability |
+| Expired retired training snapshot | **Delete** per lineage | Retention basis exhausted |
+| Backup within DR window | **Controlled retention + restore gate** | Never licenses live analytics reuse |
+| Vendor copy awaiting confirmation | **Pending recipient verification** | Avoids false completion reports |
+| Newly detected PII raises classification | **Restrict + review** promptly | Inspect leaks prior to disposal |
 
-### 7.1. Archive không là xóa
+### 7.1. Archiving Is Not Deletion
 
-Chuyển CSV từ warehouse sang bucket archive vẫn là bản sao tồn tại, cần purpose/retention, access, encryption và xử lý bản sao. Đừng coi `archive_to_cold_storage` là hoàn tất deletion để giảm báo cáo chi phí.
+Shifting CSVs from warehouses to Glacier/cold buckets merely moves copies—still demanding purpose, retention, ACLs, encryption, and disposal tracking. Never count `archive_to_cold_storage` as deletion.
 
-### 7.2. Anonymization cũng cần chứng minh
+### 7.2. Anonymization Claims Need Proof Too
 
-Một dataset chỉ xóa email nhưng giữ stable user IDs, sparse timestamps, device identifiers hoặc rare behavior có thể còn liên kết chủ thể. Nếu muốn giữ aggregate/de-identified output khi raw data hết purpose, phải có review về khả năng tái nhận diện, nguồn kết hợp và các mức độ bảo vệ khác.
+Deleting `email` while retaining stable `userId`, sparse timestamps, device IDs, or unique habits leaves individuals identifiable. Retaining supposedly de-identified outputs past raw expiry demands rigorous re-identification and auxiliary-data assessments.
 
-### 7.3. Xóa sớm cũng có thể gây hại
+### 7.3. Premature Deletion Also Causes Harm
 
-Một dataset dùng để giải quyết tranh chấp/chứng từ, kiểm tra sai lệch kết quả mô hình hoặc phục hồi hệ thống có thể phải được giữ có kiểm soát. “Giảm dữ liệu” là **giữ đúng thứ cần thiết trong thời hạn đúng**, không phải xóa mọi dữ liệu càng nhanh càng tốt bất kể nghĩa vụ.
+Deleting records required for dispute resolution, model bias audits, or disaster recovery breaches operational/legal duties. Minimization means **keeping strictly what is needed for the right duration**—not blindly erasing everything indiscriminately.
 
-## 8. Quá trình xác định dataset candidates
+## 8. Candidate Discovery Workflow
 
-Nên tách **candidate discovery** với **approval to delete**. Mỗi candidate cần chứng cứ chứ không chỉ một truy vấn tìm bảng cũ.
+Separate **candidate detection** from **deletion authorization**; candidates supply signals rather than unilateral drop orders.
 
-### 8.1. Nguồn tín hiệu
+### 8.1. Candidate Signal Sources
 
-- Purpose registry: mục đích retired/suspended hoặc contract hết hiệu lực.
-- Scheduled jobs: job không còn owner, bị disable hoặc không còn downstream.
-- BI usage: dashboard hoặc underlying extract đã sunset.
-- Query logs: số lượt đọc, provenance người đọc, khoảng thời gian quan sát.
-- Data catalog: orphan datasets, missing owner, expiring retention.
-- Object storage: staging prefixes, duplicate snapshots, old versions.
-- Feature registry/model registry: feature groups và training runs không còn phục vụ model active.
-- RAG catalog: corpus bị thu hồi, document versions và chunks không còn hợp lệ.
-- Export register: files hết hạn, link đã revoke nhưng objects còn.
-- Cost/size reports: ưu tiên candidate chiếm storage/compute cao.
+- Purpose registries showing retired/suspended purposes or expired contracts.
+- Orchestrators spotting ownerless, disabled, or zero-consumer jobs.
+- BI platforms tracking sunsetted dashboards/extracts.
+- Query logs noting read frequency, actors, and windows.
+- Data catalogs flagging orphans, missing owners, or expiring TTLs.
+- Object storage scans surfacing staging dumps, duplicate snapshots, and stale versions.
+- Feature/model registries spotting orphaned groups and inactive model snapshots.
+- RAG catalogs spotting revoked corpora and expired doc versions.
+- Export ledgers flagging expired shares where underlying files survive.
+- Cost/storage telemetry prioritizing heavy targets.
 
-### 8.2. Candidate score không phải deletion decision
+### 8.2. Candidate Scores Are Not Deletion Verdicts
 
 ~~~text
 candidate_signal = {
@@ -289,52 +289,52 @@ candidate_signal = {
   "retention_deadline": "candidate",
   "backup_dependencies": "unknown"
 }
-decision = "REVIEW_REQUIRED"   # không phải DELETE
+decision = "REVIEW_REQUIRED"   # NOT DELETE
 ~~~
 
-Khi thông tin không đủ, **đừng tự động xóa**. Có thể khóa quyền ngoài mục đích, ngừng thu thập mới hoặc yêu cầu review tùy rủi ro, nhưng không được biến unknown thành eligible.
+Whenever critical context reads unknown, **never auto-delete**. Restrict unnecessary reads, halt new ingestion, and trigger owner review instead of equating `unknown` with `eligible`.
 
-### 8.3. Tập kết quả cần có nguồn và hạn kiểm tra
+### 8.3. Time-Bound Preflight Checks
 
-Telemetry có thể chỉ giữ 30 ngày; không có access trong 30 ngày không chứng minh không có báo cáo quý/năm. Một owner confirmation cũng có thể lỗi thời sau khi job mới được tạo. Nên có preflight gần thời điểm xóa, policy/ownership version và thời hạn chấp thuận phù hợp.
+Query logs kept only 30 days miss quarterly/annual jobs; owner sign-offs go stale if new pipelines wire in later. Run fresh preflight verification against current versions right before disposal.
 
-## 9. Deletion eligibility theo scope, retention và hold
+## 9. Scoped Eligibility: Purpose, Retention, and Holds
 
-Quyết định xóa dataset là một **sự kiện quản trị có thể làm mất dữ liệu không thể khôi phục**. Cần kiểm tra theo đúng đối tượng và granularity.
+Dataset deletion is an **irreversible governance action** requiring strict object and granularity matching.
 
-### 9.1. Những điều kiện tối thiểu
+### 9.1. Minimum Eligibility Checks
 
-1. Dataset identity, tenant/environment và các physical copies đã được resolve.
-2. Purpose(s) hiện hành và legal/contract/records retention đã được đánh giá.
-3. Owner của dữ liệu và của những downstream dependencies đã được thông báo/review khi cần.
-4. Có hold registry và ngoại lệ đủ scope, không chỉ một cờ chung.
-5. Có approved disposition action: xóa toàn dataset, một version, partition, field hay row cohort.
-6. Dữ liệu cần cho DR, financial evidence, model evaluation hoặc incident response đã được xử lý theo policy.
-7. Vị trí và thứ tự các thao tác không làm mất mapping cần dọn các bản copy còn lại.
-8. Hành động có audit/evidence tối thiểu và khả năng đối soát.
+1. Resolve exact dataset identity, tenant, environment, and physical copies.
+2. Check active purposes plus statutory/contractual retention rules.
+3. Notify and gather sign-offs from source and downstream owners.
+4. Consult scoped hold registries rather than blunt global flags.
+5. Specify exact action: full dataset, specific version, partition, columns, or row slice.
+6. Carve out data required for DR, finance audits, model evals, or incidents per policy.
+7. Order cleanup steps so deletion never destroys discovery keys needed for remaining copies.
+8. Ensure minimal audits and post-action verification.
 
-### 9.2. Bảng quyết định minh họa
+### 9.2. Illustrative Eligibility Matrix
 
-| Active purpose | Retention/hold | Downstream | Quyết định |
-|---|---|---|---|
-| Không | Hết hạn, không hold | Không | Eligible after review |
-| Không | Hold có hiệu lực | Không | Retain held scope |
-| Không | Hết hạn | Có job active | Stop/migrate job, recheck |
-| Có | Hết hạn raw stage nhưng aggregate cần | Có | Xóa raw stage, giữ aggregate hợp lệ |
-| Có | Retention chưa hết | Có | Retain within authorized scope |
-| Unknown | Unknown | Unknown | Quarantine/review, không xóa bừa |
-| Không | No hold | Backup trong DR window | Xóa active/copies eligible; backup restore gate |
-| Có ở tenant B, không ở A | Scope khác nhau | Mixed | Targeted tenant A deletion, không drop B |
+| Active purpose | Retention / Hold | Downstream | Decision |
+| --- | --- | --- | --- |
+| None | Expired, no hold | None | Eligible post-review |
+| None | Hold active | None | Retain held scope |
+| None | Expired | Active jobs | Stop/migrate jobs, re-check |
+| Yes (aggregate) | Raw expired, aggregate active | Yes | Delete raw stage; keep valid aggregate |
+| Yes | Retention unexpired | Yes | Retain within authorized scope |
+| Unknown | Unknown | Unknown | Quarantine and review; never auto-drop |
+| None | No hold | DR backup live | Delete active/eligible copies; gate backup restores |
+| Tenant B active, A expired | Mixed tenant scope | Mixed | Delete Tenant A rows/scope only; never drop B |
 
-### 9.3. Legal hold không được suy từ tên dataset
+### 9.3. Never Infer Holds From Dataset Names
 
-Bản chứa dữ liệu vụ việc có thể chịu hold riêng; hold không phải một thuộc tính tự động của mọi table thuộc cùng source. Cần `hold_ref`, phạm vi, approver, review/release trigger và access restriction; không giữ toàn data lake vô hạn vì một record được giữ hợp lệ.
+Litigation holds attach selectively to specific cases or slices—never freeze an entire multi-tenant data lake indefinitely merely because one source row sits under hold. Bind holds cleanly with `hold_ref`, scope, approver, release trigger, and restricted ACLs.
 
-## 10. Kế hoạch xóa dataset phải có manifest và trạng thái
+## 10. Deletion Plans Require Approved Manifests and States
 
-Không nên chạy ngay `DROP TABLE` từ một báo cáo “tables not used”. Một deletion case nên có **manifest được duyệt, phạm vi cụ thể, thứ tự xử lý, owners và sự kiện kiểm chứng từng target**.
+Never pipe an `"unused tables"` query straight into `DROP TABLE`. Every case requires an **approved manifest detailing scope, execution order, owners, and target verification**.
 
-### 10.1. Manifest YAML minh họa
+### 10.1. Illustrative Disposition Manifest YAML
 
 ~~~yaml
 dataset_disposition_case:
@@ -396,17 +396,17 @@ dataset_disposition_case:
     copy_disposition_evidence: required
 ~~~
 
-Các references, trạng thái và tên action ở đây là **mô hình minh họa**, không phải DSL của một sản phẩm cụ thể. Không đưa nội dung từng row vào manifest chỉ để chứng minh đã xóa; file metadata cũng phải có quyền/retention.
+All refs, states, and actions illustrate design structure rather than vendor DSLs. Keep raw row dumps out of manifests while gating metadata files themselves.
 
-### 10.2. Nên xác định dry-run kết quả gì?
+### 10.2. What Should Dry Runs Output?
 
-Một bản dry run an toàn có thể trình bày tên asset đã được kiểm duyệt, kiểu dữ liệu, số partitions, dung lượng ước tính, số consumers và bản copies đã đăng ký. Không xuất danh sách email, phone, nội dung ticket hoặc SQL literals vào phiếu duyệt. **Dry-run count khớp không chứng minh đúng quyền**; vẫn cần owner/tenant/policy checks.
+Safe dry-run summaries display vetted asset names, data types, partition counts, estimated GBs, active consumers, and registered copies—omitting raw emails, phones, ticket prose, and SQL literals. Matching dry-run counts **never bypass authorization**; still verify owners, tenants, and policies.
 
-### 10.3. Lưu bản kế hoạch không có nghĩa được quyền xóa
+### 10.3. Saving a Plan Does Not Authorize Execution
 
-Manifest phải trỏ tới approval/case có thẩm quyền. Nếu metadata thay đổi trước execution, cần kiểm tra lại. Không dùng một YAML có `approved_action=delete` do notebook tự sinh làm đủ điều kiện drop bảng.
+Manifests must resolve valid, current approvals from competent authorities rather than letting a notebook script pass `approved_action=delete`. Revalidate whenever metadata drifts prior to execution.
 
-## 11. Lifecycle và state machine của một dataset
+## 11. Dataset Lifecycle State Machine
 
 ~~~mermaid
 flowchart TD
@@ -428,7 +428,7 @@ flowchart TD
   M --> K
 ~~~
 
-### 11.1. Gợi ý các trạng thái
+### 11.1. Suggested Lifecycle States
 
 ~~~text
 ACTIVE
@@ -446,34 +446,34 @@ DISPOSITION_VERIFIED_FOR_SCOPE
 FAILED_NEEDS_RECONCILIATION
 ~~~
 
-Một case có thể kết thúc theo hai hướng khác nhau: **xóa có xác minh trong scope**, hoặc **giữ một phần với lý do hợp lệ**. Không gọi `RETAINED_WITH_REASON` là `DELETED`.
+Cases conclude honestly as either **scoped verified deletion** or **justified partial retention**—never report `RETAINED_WITH_REASON` as `DELETED`.
 
-### 11.2. Chặn việc tạo mới phải đi trước cleanup
+### 11.2. Stop Producers Before Cleanup
 
-Nếu ingestion job vẫn chạy, bảng vừa drop có thể được tạo lại trong lần ETL kế tiếp. Phải xử lý **producer, scheduled tasks, CDC sinks, dashboards, feature jobs, notebook refreshes, API integrations và restore jobs** thích hợp trước hoặc cùng với việc xóa.
+If ingestion crons still run, dropped tables reappear overnight. Disable or reconfigure **producers, scheduled jobs, CDC sinks, BI refreshes, feature syncs, notebook runners, APIs, and restore triggers** upfront or atomically with cleanup.
 
-### 11.3. Kiểm soát concurrent writers và readers
+### 11.3. Coordinate Concurrent Writers and Readers
 
-Nếu dataset được cập nhật hoặc có consumer đang đọc dài, cần giải pháp transition: thông báo owners, đổi mapping, dừng job hoặc dùng lifecycle lock thích hợp. Không giả định một lệnh drop tự giải quyết mọi transaction đã mở, cache và external reads.
+Long-running jobs or active queries colliding with retirement need owner notices, view cutovers, job halts, and lifecycle locks—dropping a catalog entry alone leaves open transactions, caches, and external sessions inconsistent.
 
-## 12. Xóa có kiểm soát trên SQL warehouse và relational DB
+## 12. Guarded Deletion in SQL Warehouses and Relational DBs
 
-### 12.1. Đừng dùng `DROP TABLE` như một bộ lọc dữ liệu
+### 12.1. Never Treat `DROP TABLE` as a Filtering Tool
 
-- `DELETE FROM table WHERE ...` xóa một phạm vi rows theo SQL semantics của hệ.
-- `TRUNCATE TABLE` thường xóa toàn bộ rows của bảng, không chấp nhận `WHERE`.
-- `DROP TABLE` loại object schema/table khỏi catalog logic, có thể làm hỏng views/jobs.
-- `DROP PARTITION` hoặc thao tác partition delete phụ thuộc backend, có thể xóa nhiều records cùng lúc.
-- Managed warehouse có thể còn **time travel/history/fail-safe/clones/snapshots** theo cấu hình; drop không chứng minh immediate physical erasure.
+- `DELETE FROM table WHERE ...` removes matched rows under DB transaction semantics.
+- `TRUNCATE TABLE` wipes every row without `WHERE` filtering.
+- `DROP TABLE` strips catalog metadata, breaking dependent views/jobs.
+- `DROP PARTITION` drops physical slices depending on backend layout.
+- Managed cloud warehouses preserve **time travel, fail-safe windows, zero-copy clones, and snapshots**—dropping a table never proves instant physical erasure.
 
-DDL transaction support, partition semantics, time travel và version retention khác nhau giữa PostgreSQL, BigQuery, Snowflake, Redshift, Spark/Delta/Iceberg và các nền tảng khác. Phải xem chính xác công nghệ đang dùng trước vận hành.
+Understand exact transaction, partition, time-travel, and history behavior across PostgreSQL, BigQuery, Snowflake, Redshift, Spark/Delta/Iceberg before executing.
 
-### 12.2. Dùng query kiểm tra scope trước
+### 12.2. Pre-Check Scoped Row Counts
 
-Ví dụ một bảng staging PostgreSQL giả định chỉ xóa rows **thuộc tenant/period đã được duyệt**, không xóa toàn dataset:
+Example PostgreSQL staging check verifying **only authorized tenant/window rows** fall in scope:
 
 ~~~sql
--- Chỉ là SQL minh họa, không thực thi trên production.
+-- Illustrative SQL only; verify before production execution.
 SELECT
     COUNT(*) AS rows_in_approved_scope,
     MIN(event_time) AS first_event,
@@ -484,11 +484,11 @@ WHERE tenant_id = :trusted_tenant_id
   AND event_time < :approved_end;
 ~~~
 
-Các tham số phải đến từ approved case/trusted authorization context. Đừng để client tự truyền `tenant_id`/khoảng ngày rồi hệ thống xóa mà không xác minh.
+Parameters must derive from verified cases and trusted authorization contexts—never let callers delete arbitrary `tenant_id`/date inputs unverified.
 
-### 12.3. Xóa rows với explicit case guard
+### 12.3. Case-Guarded Row Deletion
 
-Giả định có bảng `approved_dataset_deletion_targets` được tạo từ quá trình review:
+Assuming `approved_dataset_deletion_targets` holds reviewed approvals:
 
 ~~~sql
 BEGIN;
@@ -506,29 +506,27 @@ WHERE e.tenant_id = :trusted_tenant_id
         AND d.status = 'ELIGIBLE'
   );
 
--- Ghi audit/outbox metadata-only trong cùng transaction nếu schema cho phép.
+-- Record metadata-only audit/outbox inside the transaction if supported.
 COMMIT;
 ~~~
 
-**Giới hạn của ví dụ:** `approved_dataset_deletion_targets` minh họa nhưng một entry ở cấp asset/tenant chưa tự chứng minh **mọi row trong period** đủ điều kiện. Cần eligibility scope chi tiết và hold partition/row checks tương ứng. Với multi-subject records, scope càng cần xét quyền các bên liên quan.
+**Limitation:** An asset/tenant entry in `approved_dataset_deletion_targets` alone never proves every row in that date range is eligible—add record/hold exclusion checks, especially for multi-party transactions.
 
-### 12.4. Kiểm tra các đối tượng phụ thuộc
+### 12.4. Inspect Dependent Objects
 
-Trước khi drop một bảng/mart, xem:
+Ahead of dropping tables or marts, check:
 
-- SQL views/materialized views và stored procedures.
-- BI semantic models, datasets, dashboards và drill-through.
-- Scheduled transformations, incremental pipelines và notebooks.
-- ML feature definitions/training data references.
-- Data quality checks và compliance reports.
-- Backup/DR hoặc recovery dependencies.
-- Shared tables phục vụ active purposes khác.
+- SQL views, materialized views, and stored procedures.
+- BI semantic models, dashboards, and drill-through links.
+- Scheduled transforms, incremental pipelines, and notebooks.
+- ML feature definitions and training dataset references.
+- Data quality suites and compliance reports.
+- Backup, DR, and operational recovery links.
+- Shared tables powering unrelated active purposes.
 
-Không dùng `CASCADE` cho drop/drop schema một cách mù quáng. Nó có thể phá hàng loạt đối tượng không thuộc phạm vi; các câu lệnh admin nên có planned target list/approval và thích hợp với backend.
+Never run blind `DROP ... CASCADE` commands capable of wiping unrelated views—supply explicit reviewed target lists matched to engine semantics.
 
-### 12.5. Xóa bảng/staging có owner hợp lệ
-
-Một chiến lược minh họa:
+### 12.5. Owner-Approved Table/Staging Retirement
 
 ~~~text
 if dataset.version == reviewed_version
@@ -543,45 +541,45 @@ else:
        block_and_request_review()
 ~~~
 
-Không dùng SQL text ở trên để thay việc kiểm tra physical snapshots, table clones, caches hoặc replicas của nền tảng.
+SQL drops never replace verifying underlying snapshots, table clones, caches, and replicas.
 
-## 13. Xóa partitions: nhanh nhưng phải cùng điều kiện lưu giữ
+## 13. Partition Deletion: Fast, Yet Requires Uniform Eligibility
 
-Nhiều data lakes phân vùng theo `event_date` hoặc `tenant_id`. Xóa theo partition có thể giảm chi phí so với millions of row deletes, nhưng phải bảo đảm **tất cả dữ liệu trong partition cùng đủ điều kiện**.
+Partitioning by `event_date` or `tenant_id` speeds bulk purges relative to millions of row deletes—only if **every single record inside the partition shares identical eligibility**.
 
-### 13.1. Partition date và retention khác nhau
+### 13.1. Partition Keys vs. Mixed Retention
 
-Một partition `2026-01-01` có thể chứa nhiều tenants hoặc records bị legal hold. Không được drop toàn partition chỉ vì một tenant hết retention, hoặc vì một use case retired trong khi purpose khác vẫn còn.
+A `2026-01-01` daily partition commonly mixes multiple tenants and held records. Never drop the entire partition solely because one tenant expired or one purpose retired.
 
-### 13.2. Câu hỏi trước khi xóa partition
+### 13.2. Pre-Partition-Drop Checklist
 
-1. Partition key có tương ứng với eligibility scope thật không?
-2. Có late-arriving/backfilled records trong partition không?
-3. Có delete/legal hold requests chỉ áp cho một phần rows không?
-4. Có snapshots/clones/compaction files/metadata cần lifecycle riêng không?
-5. Có checkpoint/transaction log ngăn reader thấy inconsistency không?
-6. Có consumers đang dùng partition hoặc time-travel query không?
-7. Có versioned data files chưa được physically reclaimed không?
+1. Does the partition boundary match real eligibility cleanly?
+2. Could late-arriving or backfilled rows sit inside it?
+3. Do selective deletions or holds target individual rows within the partition?
+4. Do snapshots, clones, compaction files, or manifests carry separate retention?
+5. Do transaction logs prevent dirty mid-drop reads?
+6. Do consumers run time-travel queries referencing prior partitions?
+7. Do noncurrent object versions persist physically awaiting GC?
 
-### 13.3. Partition lifecycle và table formats
+### 13.3. Partition Lifecycles in Open Table Formats
 
-Các table formats hỗ trợ snapshot/time travel có thể tiếp tục tham chiếu data files sau một câu `DELETE` hoặc `DROP PARTITION` cho đến khi expire snapshots/garbage collection theo điều kiện được phê duyệt. Không chạy vacuum/expire snapshots bừa bãi: có thể phá khả năng rollback hoặc dữ liệu đang hold. Phải đối soát **active view, snapshot history, object versions và backup retention** riêng.
+Time-travel table formats (Delta/Iceberg) keep referenced data files alive after `DELETE` or `DROP PARTITION` until snapshot expiration and `VACUUM`/GC run under policy. Never run aggressive vacuuming blindly—it destroys rollback safety and active holds; reconcile active views, snapshot histories, object versions, and backup rules carefully.
 
-## 14. Object storage và file datasets: current vs noncurrent versions
+## 14. Object Storage and File Datasets: Current vs. Noncurrent Versions
 
-CSV, JSON, Parquet và binary artifacts trong object store thường có versioning, replication hoặc object lock.
+Object stores holding CSV, JSON, Parquet, and binaries routinely maintain versioning, replication, and WORM object locks.
 
-### 14.1. Các trường hợp xóa chưa đủ
+### 14.1. Incomplete Object Deletion Scenarios
 
-- Xóa một object key nhưng **noncurrent versions** vẫn còn.
-- Xóa manifest nhưng shards/chunks vẫn còn và có thể được truy cập.
-- Xóa file primary nhưng cross-region replica chưa được xử lý.
-- Gỡ signed URL nhưng ciphertext/plaintext object vẫn còn trong bucket.
-- Xóa thư mục ảo (prefix) trong UI nhưng file thật có version/snapshot retention.
-- Xóa Parquet output nhưng BI/notebook local downloads vẫn tồn tại.
-- Object storage đã cleanup nhưng search/catalog chứa metadata nhạy cảm.
+- Deleting the current object key leaves **noncurrent versions** intact.
+- Deleting manifests leaves Parquet shards individually readable.
+- Primary bucket purge lags behind cross-region replication.
+- Revoking signed URLs leaves underlying files untouched.
+- Deleting virtual UI folders leaves versioned history intact.
+- Deleting lakehouse Parquets leaves analyst downloads untouched.
+- Storage wipes leave sensitive object keys in search/catalog metadata.
 
-### 14.2. Workflow có version awareness
+### 14.2. Version-Aware Deletion Flow
 
 ~~~text
 resolve approved dataset and copy manifest
@@ -594,37 +592,37 @@ resolve approved dataset and copy manifest
   -> record residual copies and pending snapshots
 ~~~
 
-Một response thành công của delete API không tự chứng minh tất cả bytes đã bị xóa khỏi thiết bị hoặc vendor backup. Nếu object bị **immutable hold**, không được bypass trái chính sách; giữ `RETAINED_WITH_REASON` và review trigger.
+A `204 Deleted` API response never certifies zero bytes remain on disk or vendor tapes. Where **immutable retention locks** block removal, record `RETAINED_WITH_REASON` and review triggers instead of circumventing locks.
 
-### 14.3. File naming và metadata
+### 14.3. Safe Filenames and Metadata
 
-Đừng đặt object key là `customer_email@example.com/export-2026.csv`. Filenames, tags, storage inventory và catalog đều có thể tiết lộ danh tính. Deletion evidence nên dùng opaque refs, object version IDs hoặc protected metadata, không đưa signed URLs và raw key paths nhạy cảm vào tickets.
+Never structure object keys like `customer_email@example.com/export-2026.csv`. Key paths, tags, and catalogs disclose identities. Log opaque refs, object version IDs, and protected references—never raw signed URLs or PII keys in tickets.
 
-## 15. Dọn BI extracts, materialized views và exports
+## 15. Cleaning Up BI Extracts, Materialized Views, and Exports
 
-Một data mart bị xóa khỏi warehouse không tự xóa các bản sao mà người dùng hoặc BI tool đã tạo.
+Dropping a warehouse mart leaves BI extracts and downloads untouched:
 
-| Bản sao | Nơi thường tồn tại | Cần kiểm tra |
-|---|---|---|
-| Dashboard cached query | BI backend/cache | TTL, invalidation và data classification |
-| Materialized model | BI engine/warehouse | Storage lifecycle và dependencies |
-| Scheduled email report | Email/ticket/file delivery | Recipients và retention |
-| Downloaded CSV/XLSX | Endpoint hoặc thiết bị người dùng | Quản trị copy trong phạm vi kiểm soát |
-| Embedded analytics | App/client/CDN | Cache và link authorization |
-| External dashboard | SaaS vendor | Contract/recipient confirmation |
-| Presentation artifact | Slides/reporting workflow | Có raw tables hoặc snapshots không |
+| Copy type | Usual location | Verification target |
+| --- | --- | --- |
+| Dashboard query caches | BI backend/cache | TTL, invalidation, classification |
+| Materialized models | BI engine/warehouse | Storage lifecycle and dependencies |
+| Scheduled email reports | Inboxes, tickets, file drops | Recipients and retention |
+| Downloaded CSV/XLSX | User endpoints/laptops | Managed copy tracking within control limits |
+| Embedded analytics | App clients, CDNs | Caches and link ACLs |
+| External dashboards | SaaS vendors | Contractual partner confirmation |
+| Presentation artifacts | Slide decks/docs | Raw snapshot tables attached |
 
-### 15.1. View permission khác export permission
+### 15.1. View Access Differs From Export Access
 
-Một analyst được xem aggregate report không tự được tải raw underlying records. Khi cleanup, quyền `download_underlying`, scheduled export và saved extracts phải được review, không chỉ xóa chart. Thông báo owners về reports dựa trên dataset cần ngừng.
+Dashboard viewers rarely need `download_underlying` exports. During retirement, audit saved extracts, scheduled deliveries, and raw export grants—not just deleting visual charts. Notify dashboard owners cleanly.
 
-### 15.2. Nếu output đã được gửi ra ngoài
+### 15.2. Externally Delivered Copies
 
-Không thể cam kết xóa mọi bản đã đến thiết bị người nhận chỉ bằng thao tác trong warehouse. Cần recipient register và quy trình follow-up theo contract, phân biệt **request sent**, **acknowledged**, **verified within scope** và **not verifiable**. Đừng báo `removed_everywhere` nếu bản sao bên nhận còn pending.
+Warehouse drops cannot wipe external devices or third-party systems. Track **request sent**, **acknowledged**, **verified within scope**, and **not verifiable** in recipient registers rather than falsely reporting `removed_everywhere`.
 
-## 16. Notebooks và local datasets: các bản sao khó tìm
+## 16. Notebooks and Local Datasets: Hard-to-Find Shadow Copies
 
-Dữ liệu dễ bị sao vào notebooks và thư mục cá nhân để thử nghiệm, ví dụ:
+Analysts frequently drop extracts locally or inside notebooks:
 
 ~~~text
 /notebooks/analysis.ipynb
@@ -634,25 +632,25 @@ Dữ liệu dễ bị sao vào notebooks và thư mục cá nhân để thử ng
 /colab-run-results/
 ~~~
 
-Các tên đường dẫn ở trên chỉ là ví dụ, **không phải tệp cần thao tác**. Trong hệ thống thật, bản sao còn có thể nằm ở notebook outputs, attached artifacts, Git LFS, shared drives, CI job artifacts hoặc email.
+Illustrative paths only—never files to act on literally. Real copies hide inside cell outputs, Git LFS, shared drives, CI artifacts, and emails.
 
-### 16.1. Không quét và xóa mọi thư mục cá nhân bừa bãi
+### 16.1. Avoid Sweeping Personal Folders Blindly
 
-Cần inventory, quyền, mục đích, ownership và scope được duyệt. Một notebook có thể chứa mã nguồn/tri thức có giá trị nhưng output cells đính kèm PII đã hết purpose; có thể cần **sanitize outputs và data files**, không nhất thiết xóa toàn bộ mã dự án.
+Operate with approved inventories, scopes, permissions, and owners. Rather than wiping entire project repos, sanitize **embedded cell outputs and expired data files** while preserving legitimate source code where permitted.
 
-### 16.2. Notebook output là dữ liệu, không chỉ biểu diễn tạm
+### 16.2. Notebook Outputs Are Data Copies
 
-Một `df.head()` có thể ghi các dòng có email vào saved notebook JSON. Notebook preview, plotted charts, model logs và cache cũng cần minimization. Không xem “đã xóa CSV” là đủ nếu notebook still embeds rows.
+Calling `df.head()` embeds real customer emails directly inside `.ipynb` JSON. Minimize cell previews, charts, logs, and caches—deleting external CSVs achieves little while notebook cells retain rows.
 
-### 16.3. Dùng môi trường hạn quyền và datasets tổng hợp
+### 16.3. Controlled Workspaces and Synthetic Previews
 
-Khi khả thi, thay exploratory copies bằng synthetic data, approved sample và views có TTL. Nếu một nghiên cứu cần dữ liệu thật, cấp scope/time và storage workspace rõ; khi kết thúc, có owner/cleanup/verification. Không chuyển production snapshot tới máy cá nhân chỉ để tiện phân tích.
+Prefer synthetic sets, masked samples, and TTL-governed managed workspaces over pulling production snapshots onto developer laptops.
 
-## 17. Feature store: xóa features, profiles và materialized serving copies
+## 17. Feature Stores: Cleaning Features, Profiles, and Serving Caches
 
-Feature stores có thể có **offline features** cho training, **online features** cho inference, historical snapshots và hệ thống cache.
+Feature stores replicate values across **offline stores** (training), **online stores** (serving), snapshots, and caches:
 
-### 17.1. Một feature không còn dùng vẫn có thể sống ở nhiều nơi
+### 17.1. Retired Features Persist Across Tiers
 
 ~~~text
 Source events
@@ -665,59 +663,59 @@ Source events
   -> backups
 ~~~
 
-Một feature group bị unregistered không tự xóa physical data files, online keys, training copies hoặc snapshots. Cần docs/API semantics của nền tảng đang dùng.
+Unregistering a feature definition rarely purges offline Parquets, online key-value entries, caches, or training snapshots automatically—verify vendor platform semantics explicitly.
 
-### 17.2. Xác định “không cần” theo consumer và model
+### 17.2. Retire Features Around Consumers and Models
 
-Nếu không model active nào sử dụng feature set và retention/evaluation requirements đã hết, nó có thể eligible. Nhưng một model đang phục vụ có thể vẫn dùng feature đó qua historical snapshot, offline backfills hoặc rollback; cần **model dependency review và cutover plan**.
+Even after disabling fresh pipelines, production models or rollbacks may still consume online keys or snapshots. Execute **model dependency reviews and cutover plans** first.
 
-### 17.3. Chủ thể yêu cầu xóa vs retire toàn feature group
+### 17.3. Subject Deletion vs. Full Feature-Group Retirement
 
-- **Subject-level deletion:** xóa/restrict feature rows theo verified identity và current model policy.
-- **Dataset retirement:** ngừng toàn feature pipeline/materializations sau owner/consumer review.
-- **Schema/version cleanup:** xóa versions cũ không còn phụ thuộc và đủ điều kiện retention.
-- **Key deletion:** phải biết encryption granularity; phá shared key có thể làm mất data khác.
+- **Subject deletion:** prune/restrict subject keys per current identity/model policy.
+- **Dataset retirement:** decommission pipelines and materializations post-owner sign-off.
+- **Schema/version cleanup:** delete deprecated versions clear of retention/holds.
+- **Key destruction:** verify encryption key granularity before deleting shared keys.
 
-### 17.4. Online cache và TTL
+### 17.4. Online Caches and Recomputation Barriers
 
-Feature đã xóa offline có thể tiếp tục phục vụ từ online store hoặc cache. Verify cả endpoint/keys trong scope, không chỉ offline table. Nếu ML service có khả năng recompute features từ CDC logs, cần deletion barrier để dữ liệu không bị tái nhập.
+Purging offline tables leaves online feature stores and Redis caches serving stale profiles—validate live serving keys too, and place CDC/recompute barriers so old streams do not repopulate erased profiles.
 
-## 18. Training, evaluation datasets và model artifacts
+## 18. Training, Evaluation Datasets, and Model Artifacts
 
-Dataset được dùng để huấn luyện hoặc đánh giá AI có vòng đời khác query output thông thường.
+ML/AI datasets carry distinct obligations relative to transactional tables.
 
-### 18.1. Dữ liệu huấn luyện không tự hợp lệ vì là “analytics”
+### 18.1. Analytics Clearance Does Not Grant AI Training Clearance
 
-Một dataset thu cho `checkout_funnel_aggregate` không tự được copy sang fine-tuning hoặc model training. Mục đích mới cần review dữ liệu, quyền, provider, rủi ro profiling, retention, model provenance và nghĩa vụ liên quan.
+Datasets cleared for `checkout_funnel_aggregate` cannot silently move into fine-tuning. New training uses demand data review, authorization, vendor clearance, profiling/inference assessment, and dedicated lifecycles.
 
-### 18.2. Training dataset có nhiều thành phần
+### 18.2. Components of Training Datasets
 
-- Raw/processed examples và splits.
-- Labels/annotations, kể cả free-text từ người gán nhãn.
-- Tokenized/cached representations.
-- Experiment tracking artifacts, data snapshots, checkpoint references.
-- Evaluation/benchmark subsets.
-- Model versions, fine-tuned adapters và serving artifacts.
-- Logs, metrics, prompts/responses trong quá trình đánh giá.
-- Third-party training service copies.
+- Raw/processed corpora and train/val/test splits.
+- Human annotations, labels, and free-text comments.
+- Tokenized/sharded caches.
+- Experiment tracker metadata, snapshots, checkpoints.
+- Evaluation benchmarks.
+- Trained weights, adapters, serving artifacts.
+- Eval logs, metrics, prompts/completions.
+- External training provider copies.
 
-Xóa raw training dataset không tự xóa những bản phái sinh hoặc model artifacts.
+Deleting raw CSVs touches none of the derived artifacts automatically.
 
-### 18.3. Reproducibility và retention có phạm vi
+### 18.3. Scoped Reproducibility and Retention
 
-Có thể có nhu cầu hợp lệ để tái hiện một kết quả model hoặc điều tra sự cố trong thời hạn được duyệt. Điều này không có nghĩa phải giữ vĩnh viễn toàn bộ raw customer messages. Cần xác định **reproducibility requirement**, artifacts thực sự cần, mức độ liên kết cá nhân và retention. Có thể giữ version/config/metrics mà giảm dữ liệu gốc khi policy cho phép.
+Bounded reproducibility/debugging windows justify keeping versions, configs, and aggregate metrics—not hoarding raw customer chats indefinitely. Align artifact retention tightly to genuine reproducibility needs.
 
-### 18.4. Model “quên dữ liệu” không suy từ việc xóa một file
+### 18.4. File Deletion Does Not Equal Model Unlearning
 
-Một mô hình đã huấn luyện có thể chứa tác động của training data; xóa CSV không chứng minh model đã unlearn. Khi deletion/restriction liên quan training data, cần owner đánh giá **model provenance, retraining, machine unlearning nếu phù hợp, rollout/rollback và provider capabilities**, không hứa điều chưa được xác minh.
+Trained models retain statistical/memorized traces of training data. Evaluate **provenance, retraining, validated unlearning where feasible, rollout/rollback, and vendor controls** honestly rather than pretending CSV deletion wiped weights.
 
-### 18.5. Evaluation datasets cũng là data copies
+### 18.5. Evaluation Sets Are Data Copies Too
 
-Tập kiểm thử gồm support tickets, reviewer notes và expected outputs có thể chứa PII của nhiều chủ thể. Đánh giá use case, minimization, synthetic alternatives, access, retention và deletion lineage; không coi evaluation data tự miễn trừ vì “dùng để đo chất lượng AI”.
+Golden benchmark sets holding support transcripts and labels frequently retain multi-subject PII. Minimize inputs, substitute synthetic benchmarks where viable, and bind access/retention.
 
-## 19. RAG, vector database và dữ liệu phái sinh cần dọn
+## 19. RAG Corpora, Vector Databases, and Derived Cleanup
 
-Một ứng dụng Retrieval-Augmented Generation (RAG) thường biến một tài liệu thành nhiều bản sao và representations, thay vì chỉ lưu một file gốc.
+RAG decomposes documents into multiple synced copies:
 
 ~~~mermaid
 flowchart TD
@@ -735,11 +733,11 @@ flowchart TD
   F --> K
 ~~~
 
-### 19.1. Ngừng sử dụng document không đồng nghĩa xóa hết representations
+### 19.1. Unregistering Documents Leaves Artifacts Intact
 
-Một lệnh `delete(document_id)` trong ứng dụng có thể chỉ gỡ một registry record, trong khi các chunk IDs, vector metadata, extracted text, search indexes và cached prompts vẫn còn. Phải biết **thư viện/index/backend cụ thể** đang xóa những thành phần nào, với consistency và snapshot semantics gì.
+Calling `delete(document_id)` may strip a catalog row while orphaned chunk IDs, vectors, metadata, extracted text, keyword indexes, and prompt caches remain retrievable. Verify exact deletion, consistency, and compaction behavior per vector engine.
 
-### 19.2. Manifest để truy nguyên từng document
+### 19.2. Document-to-Artifact Traceability Manifests
 
 ~~~yaml
 rag_corpus:
@@ -759,59 +757,59 @@ rag_corpus:
   permission_scope_ref: support-approved-viewers
 ~~~
 
-Manifest chỉ nên dùng opaque refs, không lưu raw text vào log/registry nếu không cần. Khi document mất quyền hoặc mục đích index kết thúc, cần xác định các bản phái sinh/copies trong scope để cleanup/restrict.
+Keep manifests strictly opaque without echoing raw snippets into logs. Upon revocation or expiry, target every linked derivative.
 
-### 19.3. ACL và privacy khi chờ xóa
+### 19.3. Pre-Retrieval ACLs During Cleanup Lag
 
-Nếu việc xóa index không thực hiện ngay, phải chặn truy xuất qua retrieval permission gate và revoke quyền serving trước khi hoàn tất cleanup nếu policy yêu cầu. Không để chatbot trả chunks cũ trong thời gian chờ index được compact/garbage-collected.
+If vector index compaction lags behind deletion triggers, block serving immediately at retrieval permission gates so chatbots never emit stale revoked passages.
 
-### 19.4. Model weights khác vector index
+### 19.4. Model Weights Differ From Vector Stores
 
-Xóa vector/chunk có thể làm tài liệu không còn là nguồn retrieval trực tiếp, nhưng **không chứng minh** nội dung đã được loại khỏi một model từng dùng nó cho training/fine-tuning. Nếu nguồn từng đi training, cần quy trình model lineage và đánh giá riêng.
+Purging chunks stops RAG retrieval without touching base or fine-tuned model weights if those documents previously fed training. Handle model lineage separately.
 
-## 20. Dữ liệu được chia sẻ cho vendor và bên nhận ngoài
+## 20. Data Shared With Vendors and External Recipients
 
-Khi một analytics dataset đã được xuất ra SaaS hoặc gửi cho nhóm đối tác, **xóa ở hệ thống nguồn chỉ xử lý một phần trách nhiệm**.
+Once extracts land in SaaS tools or partner drops, **local deletion handles only part of disposal**.
 
-### 20.1. Recipient register
+### 20.1. Recipient Register Fields
 
-| Trường | Vì sao cần |
-|---|---|
-| Recipient/processor ref | Biết ai đã nhận |
-| Contract/purpose ref | Kiểm tra điều kiện chia sẻ và xóa |
-| Dataset version/fields | Xác định scope bản sao |
-| Delivery/transfer timestamps | Xác định bản đã gửi |
-| Storage region/service | Đánh giá vị trí và retention |
-| Onward transfers/subprocessors | Có bản sao ở đâu nữa |
-| Retention/deletion mechanism | API, contract, ticket hoặc TTL |
-| Confirmation/evidence ref | Ghi trạng thái có căn cứ |
+| Field | Why required |
+| --- | --- |
+| Recipient/processor ref | Identifies who holds copies |
+| Contract/purpose ref | Establishes sharing and deletion terms |
+| Dataset version/fields | Defines shared scope |
+| Transfer timestamps | Pins exact delivered slices |
+| Storage region/service | Assesses residency and retention |
+| Subprocessors/onward transfers | Reveals further propagation |
+| Deletion mechanism | API, contract notice, ticket, or TTL |
+| Confirmation/`evidenceRef` | Tracks justified state |
 | Status + owner | Pending, acknowledged, verified, exception |
 
-### 20.2. Thu hồi quyền khác xóa bản sao
+### 20.2. Revoking Tokens Does Not Erase Copies
 
-Một token chia sẻ bị revoke không chứng minh vendor đã xóa dữ liệu nhập trước đó. Cần gọi đúng API/workflow của bên nhận, xem hợp đồng về retention, yêu cầu confirmation khi có thể và ghi **khả năng xác minh thực tế**.
+Revoking API credentials halts future pulls without wiping prior vendor imports. Invoke vendor deletion workflows, enforce contractual SLAs, request confirmations, and state **actual verification limits**.
 
-### 20.3. Không xóa dữ liệu ngoài thẩm quyền
+### 20.3. Respect Divergent Retention Obligations
 
-Bên nhận có thể có nghĩa vụ lưu riêng; data owner cần review trách nhiệm, hợp đồng và các ngoại lệ, không tự tuyên bố rằng chủ thể A có quyền xóa toàn bộ hồ sơ mà B giữ hợp lệ. Kết quả phải phân biệt **requested, pending, confirmed, not verifiable, retained-with-reason**.
+Partners may hold independent statutory retention duties; distinguish **requested**, **pending**, **confirmed**, **not verifiable**, and **retained-with-reason** accurately rather than asserting total erasure outside your control.
 
-### 20.4. Shadow exports
+### 20.4. Shadow Exports
 
-Các notebook CSV gửi qua email, local downloads và file đính kèm chat có thể không được catalog tự động phát hiện. Đó là lý do phải có export permissions, copy registry, DLP và quy trình vận hành, thay vì chỉ kỳ vọng deletion job của warehouse sẽ tìm mọi bản sao.
+Emailed notebook CSVs and local downloads slip past catalogs; curb them upfront via export gates, copy registries, DLP, and operational reviews instead of relying purely on warehouse deletion scripts.
 
-## 21. Backups, snapshots và restore gate
+## 21. Backups, Snapshots, and Restore Gates
 
-Dataset đã xóa khỏi active warehouse có thể còn trong snapshots, clones, immutable backups hoặc object versions. Việc xóa từng row khỏi bản backup lịch sử không phải luôn khả thi hoặc hợp lý với công nghệ và nghĩa vụ DR.
+Deleted warehouse rows endure inside historical snapshots, clones, immutable backups, and object versions—row-level surgery inside immutable backups is rarely practical or compatible with DR.
 
-### 21.1. Phân biệt ba loại hoàn tất
+### 21.1. Three Completion States
 
-| Trạng thái | Đã làm gì | Không tự chứng minh |
-|---|---|---|
-| `ACTIVE_DATASET_REMOVED` | Không còn phục vụ từ active store theo scope | Backup đã xóa |
-| `COPY_LIFECYCLE_CONTROLLED` | Copies/versions có retention, ACL, restore controls | Physical copies đã mất ngay |
-| `DISPOSITION_VERIFIED_FOR_SCOPE` | Tất cả target bắt buộc trong scope đã kiểm tra/ghi ngoại lệ | Mọi bản ngoài inventory đã mất |
+| Status | What it confirms | What it never proves alone |
+| --- | --- | --- |
+| `ACTIVE_DATASET_REMOVED` | Purged from active serving stores per scope | Backups erased |
+| `COPY_LIFECYCLE_CONTROLLED` | Copies/versions enforce retention, ACLs, restore guards | Immediate physical erasure |
+| `DISPOSITION_VERIFIED_FOR_SCOPE` | All mandatory scoped targets checked/exceptions noted | Zero unmanaged external copies exist |
 
-### 21.2. Restore gate cho analytics/AI
+### 21.2. Analytics/AI Restore Gate
 
 ~~~mermaid
 flowchart TD
@@ -825,33 +823,33 @@ flowchart TD
   G -->|"Yes"| I["Controlled analytics cutover"]
 ~~~
 
-Không restore snapshot cũ vào production rồi cho BI/service account query ngay trước khi áp deletion/restriction mới hơn snapshot.
+Never restore legacy snapshots straight into live queryable environments ahead of applying post-snapshot deletions and restrictions.
 
-### 21.3. Snapshot retirement và deletion ledger
+### 21.3. Snapshot Lifecycles and Deletion Ledgers
 
-Nếu backup giữ dữ liệu lâu hơn source vì DR, cần bảo vệ backup bằng IAM/encryption/retention, và deletion ledger/tombstones phải đủ cho các cửa sổ restore. Ledger cũng là dữ liệu có thể liên kết, nên có owner, scope, retention riêng.
+Align deletion-ledger retention windows to exceed max DR backup durations while guarding linkable deletion logs with strict ownership, scoping, and retention.
 
-### 21.4. Crypto-erasure không phải nút xóa mặc định
+### 21.4. Crypto-Erasure Is No Magic Bullet
 
-Xóa encryption key có thể khiến ciphertext không thể giải mã trong một mô hình được xác minh, nhưng nếu key dùng chung cho nhiều datasets còn nghĩa vụ, hủy key sẽ làm mất dữ liệu ngoài scope. Đồng thời plaintext có thể đã tồn tại ở notebook/export/vendor, DEK/KEK backups hoặc logs. Phải kiểm tra **key-to-data lineage và key copies**, không dùng crypto-erasure để bỏ qua copy inventory.
+Destroying shared encryption keys corrupts live datasets needing retention, while plaintext may already linger in notebooks, exports, vendor copies, key backups, or logs. Audit **key-to-data lineage and key copies** before relying on crypto-erasure.
 
-## 22. Ngăn tái tạo dataset sau khi xóa
+## 22. Blocking Post-Deletion Resurrection
 
-Một dataset `staging.old_events` vừa bị dọn có thể tự xuất hiện lại khi cron, CDC, event replay hoặc restore chạy lần kế tiếp. Xóa hiệu quả phải xử lý **luồng tạo dữ liệu**, không chỉ xóa kết quả.
+Cleaned staging tables return overnight if crons, CDC streams, replays, or restores still fire. Effective cleanup governs **data-generation flows**, not static outputs alone.
 
-### 22.1. Các nguồn tái nhập
+### 22.1. Common Resurrection Vectors
 
-- Scheduled ETL/dbt/Airflow jobs vẫn active.
-- Data replication/CDC sink chưa dừng.
-- Streaming consumer retry hoặc DLQ còn event cũ.
-- Notebook scheduler chạy lại từ raw source.
-- BI extract/refresh tái materialize output.
-- Feature pipeline backfill hoặc online sync.
-- RAG crawler tự index lại document đã rút quyền.
-- Old backup/warehouse clone được restore.
-- Vendor sync connector tải lại full snapshot.
+- Active scheduled ETL, dbt, or Airflow DAGs.
+- Unstopped CDC/replication sinks.
+- Retrying stream consumers or stale DLQs.
+- Scheduled notebooks pulling raw tables.
+- Automated BI refreshes re-materializing extracts.
+- Feature backfills and online store syncs.
+- RAG crawlers re-ingesting revoked documents.
+- Old snapshot clones or backup restores.
+- Partner connectors pulling full resyncs.
 
-### 22.2. Trình tự có kiểm soát
+### 22.2. Controlled Decommissioning Sequence
 
 ~~~text
 identify owners and active writers
@@ -864,9 +862,9 @@ identify owners and active writers
   -> monitor unknown writers and restore events
 ~~~
 
-Không vô hiệu hóa một stream dùng chung cho mục đích hợp lệ khác: khi đó phải thay đổi filters/subscriptions/contracts hoặc tách dữ liệu theo purpose trước.
+Never kill shared streams serving valid sibling purposes—update consumer subscriptions, filters, contracts, or topic splits instead.
 
-### 22.3. Tombstone/barrier là một dữ liệu cần retention
+### 22.3. Deletion Barriers Need Scoped Governance
 
 ~~~yaml
 dataset_deletion_barrier:
@@ -883,17 +881,17 @@ dataset_deletion_barrier:
   raw_record_payload: prohibited
 ~~~
 
-Đây là minh họa. Barrier phải có nguồn quyết định đáng tin, version/causal ordering phù hợp. Một old event có timestamp do client khai không nên được tin là mới hơn deletion decision.
+Illustrative barrier model relying on trusted causal ordering—never let stale client-stamped events outrank verified deletion decisions.
 
-### 22.4. Kiểm thử sau một chu kỳ chạy lại
+### 22.4. Verify Across Full Execution Cycles
 
-Một verification chỉ ngay sau `DROP TABLE` có thể bỏ lỡ cron chạy lúc nửa đêm. Cần kiểm tra lại sau các chu kỳ ETL/replay hoặc giám sát liên tục trong khoảng được định nghĩa, với nguồn telemetry và SLA thích hợp.
+Checks running 5 minutes post-`DROP` miss nightly crons; verify persistence absence across full ETL/replay schedules with continuous drift alerts.
 
-## 23. Orchestration: xóa nhiều target nhưng không giả định một transaction
+## 23. Orchestration: Multi-Target Cleanup Without Global Atomic Transactions
 
-Warehouse, object store, BI, notebooks, vendor và model registry hiếm khi chia sẻ một transaction atomic. Cần **target-level state machine** với idempotent operations, retries và reconciliation.
+Warehouses, object stores, BI tools, notebooks, vendors, and registries rarely share distributed ACID transactions. Build **target-level state machines** enforcing idempotency, retries, and reconciliation.
 
-### 23.1. Workflow tham chiếu
+### 23.1. Reference Workflow
 
 ~~~text
 dataset disposition case
@@ -910,15 +908,15 @@ dataset disposition case
     -> per-target verification and case report
 ~~~
 
-### 23.2. Outbox và consistent control plane
+### 23.2. Outboxes and Consistent Control Planes
 
-Một database điều phối có thể ghi decision/case và các tasks trong transaction; relay gửi sang workers, nhưng action bên ngoài xảy ra riêng. Dùng stable operation ID để chống duplicate retries. Không tuyên bố exactly-once trên cloud/object/vendor nếu không có cơ chế xác minh thực tế.
+Persist disposition decisions and tasks transactionally via outboxes dispatching to workers with deterministic operation keys—never falsely claiming cloud/vendor exactly-once deletion without verification.
 
-### 23.3. Không sử dụng “rollback” để hồi sinh raw data đã xóa
+### 23.3. Never "Roll Back" by Resurrecting Expired Raw Data
 
-Một hard delete có thể không đảo ngược. Nếu downstream fail, quy trình đúng thường là **partial state + retry/review**, không mặc định restore toàn bộ dataset bị xóa từ backup khi mục đích giữ đã hết. Trước thao tác không thể đảo ngược phải kiểm tra dependency/retention đủ kỹ.
+Hard deletes are irreversible. On partial downstream failures, track **partial state + retries/reconciliation** rather than blindly restoring expired production dumps from backups. Verify dependencies and holds meticulously before executing irreversible drops.
 
-### 23.4. Giả mã orchestrator
+### 23.4. Orchestrator Pseudocode
 
 ~~~text
 function executeDatasetDisposition(caseRef):
@@ -977,39 +975,39 @@ function executeDatasetDisposition(caseRef):
     return minimalCaseStatus(case.id)
 ~~~
 
-**Giả mã không phải code chạy trực tiếp.** Một implementation thật cần lock/version checking, retry budgets, concurrency safety, timeout, permission checks, hold changes, idempotency stores, state machine và adapter theo storage backend.
+**Pseudocode only.** Production orchestrators add version locks, retry budgets, concurrency guards, timeouts, live hold checks, idempotency stores, state machines, and storage adapters.
 
-### 23.5. Trạng thái target
+### 23.5. Target Outcomes
 
-| Outcome | Khi dùng | Không được suy |
-|---|---|---|
-| `DELETION_REQUESTED` | Đã gửi lệnh | Đã xóa |
-| `ACTION_ACKNOWLEDGED` | API nhận thao tác | Đã xác minh absence |
-| `ACTIVE_ABSENT_VERIFIED` | Nguồn active không còn dataset trong scope | Backups không còn |
-| `PENDING_COPY_EXPIRY` | Có snapshot theo retention | Đã physical erase |
-| `RETAINED_WITH_REASON` | Có nghĩa vụ hoặc hold đã duyệt | Xóa hoàn tất |
-| `UNKNOWN_NEEDS_RECONCILIATION` | API timeout/không đủ evidence | Thành công |
-| `VENDOR_CONFIRMATION_PENDING` | Bên nhận chưa trả lời | Vendor đã xóa |
-| `DISPOSITION_VERIFIED_FOR_SCOPE` | Tất cả target bắt buộc đáp ứng điều kiện đã định | Không có unknown copies ngoài scope |
+| Outcome | Meaning | Never conclude blindly |
+| --- | --- | --- |
+| `DELETION_REQUESTED` | Command dispatched | Data already erased |
+| `ACTION_ACKNOWLEDGED` | API accepted command | Verified absence |
+| `ACTIVE_ABSENT_VERIFIED` | Live target lacks dataset in scope | Backups erased |
+| `PENDING_COPY_EXPIRY` | Snapshots awaiting scheduled expiry | Physical erasure finished |
+| `RETAINED_WITH_REASON` | Valid hold/obligation applies | Deletion completed |
+| `UNKNOWN_NEEDS_RECONCILIATION` | Timeout or missing verification evidence | Succeeded |
+| `VENDOR_CONFIRMATION_PENDING` | Partner has not confirmed disposal | Partner deleted copies |
+| `DISPOSITION_VERIFIED_FOR_SCOPE` | All mandatory targets verified in scope | Zero unmanaged shadow copies |
 
-## 24. Tự động hóa cleanup bằng TTL và lifecycle policy
+## 24. Automating Cleanup via TTLs and Lifecycle Policies
 
-Tự động hóa giúp giảm dataset bị quên, nhưng chỉ an toàn khi **policy, retention, hold, ownership và scope** được xác định trước.
+Automation cuts orphan bloat only when **policies, retention, holds, owners, and scopes** are wired accurately beforehand.
 
-### 24.1. Các trường hợp phù hợp TTL
+### 24.1. Good Fits for Automated TTLs
 
-- Staging files chỉ phục vụ một ingestion job.
-- Intermediate join/dedup output có thể tái tạo.
-- Temporary notebook scratch data đã có owner, không cần lưu lâu.
-- Approved one-time exports với recipient/expiry rõ.
-- Test fixtures tổng hợp và generated data.
-- Ephemeral RAG evaluation corpora chỉ dùng theo experiment được duyệt.
+- Single-job staging files.
+- Recomputable intermediate join/dedup tables.
+- Owner-tagged temporary notebook scratch spaces.
+- Short-lived approved one-time exports.
+- Synthetic test fixtures and generated datasets.
+- Ephemeral RAG evaluation sets tied to finished experiments.
 
-### 24.2. Không nên tự xóa chỉ vì TTL quá hạn nếu thiếu context quan trọng
+### 24.2. Never Auto-Delete on Expired TTL Alone Without Context
 
-Nếu dữ liệu đang thuộc legal hold, cần cho sự cố đang điều tra hoặc nhiệm vụ DR có căn cứ, lifecycle phải xử lý ngoại lệ có phạm vi. Nếu hold registry không khả dụng, không được tự suy `no hold`. Các loại dữ liệu nhạy cảm có thể cần hạn quyền trong khi chờ xác minh.
+Check active legal holds, ongoing incident investigations, and DR duties before purging. When hold registries time out, never fail open as `no hold`—restrict access pending confirmation.
 
-### 24.3. Policy minh họa cho staging
+### 24.3. Illustrative Staging Lifecycle Policy
 
 ~~~yaml
 staging_dataset_lifecycle:
@@ -1036,17 +1034,17 @@ staging_dataset_lifecycle:
     unresolved_copy_status: pending
 ~~~
 
-### 24.4. TTL không tự dọn derivatives
+### 24.4. Storage TTLs Do Not Clean Downstream Derivatives
 
-Một bucket lifecycle rule có thể xóa staging objects, nhưng BI extract, feature snapshot, checkpoint hoặc model artifact trong hệ khác vẫn còn. Lifecycle policy phải được kết hợp với **lineage/deletion propagation**. TTL cũng phải kiểm soát object versions và multipart uploads theo dịch vụ thực.
+Bucket object expiration cleans staging files without wiping BI extracts, feature snapshots, checkpoints, or model artifacts elsewhere. Combine storage TTLs with **lineage-driven propagation**, covering object versions and multipart uploads too.
 
-### 24.5. Quota và chi phí không thay thế retention
+### 24.5. Storage Quotas Never Replace Retention Governance
 
-Cost optimization là một động lực tốt để rà dataset, nhưng xóa chỉ nên được chọn sau eligibility review. Cần tránh metric đơn giản “đã xóa X TB” nếu dataset xóa nhầm hoặc còn raw copies ở vendor.
+Cost pressures motivate reviews, yet deletions require eligibility clearance. Avoid vanity metrics like `"purged X TB"` if critical datasets broke or external vendor copies lingered.
 
-## 25. Audit và bằng chứng xóa không làm tăng dữ liệu nhạy cảm
+## 25. Auditing and Deletion Evidence Without Expanding PII Footprints
 
-### 25.1. Một event metadata tối thiểu
+### 25.1. Minimal Disposition Metadata Event
 
 ~~~yaml
 dataset_disposition_event:
@@ -1082,26 +1080,26 @@ dataset_disposition_event:
   case_status: partially_verified
 ~~~
 
-Không ghi `case_status=completed_everywhere` khi BI/vendor/backup còn pending. Opaque identifiers vẫn có thể liên kết chủ thể hoặc thông tin nội bộ, vì vậy audit cần classification/retention và access controls.
+Never log `case_status=completed_everywhere` while BI, vendor, or backup targets stay pending. Because opaque IDs remain sensitive/linkable, gate audit logs with classification, retention, and ACLs.
 
-### 25.2. Bằng chứng nào chứng minh điều gì?
+### 25.2. What Does Each Proof Actually Verify?
 
-| Bằng chứng | Phạm vi có thể kết luận | Không tự chứng minh |
-|---|---|---|
-| `DROP TABLE`/catalog absence | Không còn object logic hiện hành | Snapshots và backup đã mất |
-| Query result 0 rows | Không còn rows trong scope được truy vấn | Không có dữ liệu ở index/cache khác |
-| Object version listing | Những versions đã xử lý | External downloaded copies |
-| BI extract deletion receipt | BI đã xử lý artifact cụ thể | Tệp đã gửi qua email đã xóa |
-| Feature online-key absence | Online store không phục vụ keys đó | Offline history/train copies đã xóa |
-| RAG chunk/vector absence | Target index/corpus không còn records đó | Model training đã quên dữ liệu |
-| Provider confirmation | Recipient tuyên bố xử lý theo scope | Mọi subprocessor đã hoàn tất nếu không có evidence |
-| Restore drill | Deletion barrier hoạt động với snapshot thử | Mọi backup của mọi vùng đã expire |
+| Evidence | Verified scope | What it does NOT prove alone |
+| --- | --- | --- |
+| `DROP TABLE` / catalog absence | Object absent from active logical catalog | Snapshots or backups erased |
+| Query returning 0 rows | Zero rows inside queried scope | Other indexes/caches clean |
+| Object version listing | Listed versions processed | Downloaded external copies gone |
+| BI extract deletion receipt | BI purged targeted extract | Emailed copies erased |
+| Online feature key absence | Online store stops serving keys | Offline history/training copies gone |
+| RAG chunk/vector absence | Target index purged chunks | Model weights unlearned |
+| Provider attestation | Partner reports scoped processing | Subprocessors finished without proof |
+| Restore drill | Barrier blocks legacy snapshot re-serving | Backups across all regions expired |
 
-### 25.3. Không tạo “bản sao chứng minh”
+### 25.3. Never Create "Proof Copies" of Deleted Data
 
-Một số công cụ dump deleted rows vào file `deleted_dataset_backup.zip` “để audit”. Đó là một bản sao nhạy cảm mới, có thể trái mục đích xóa. Chứng cứ thường nên gồm policy/approval refs, manifest, counts, checksums/mapping không phục hồi nội dung, action IDs, trạng thái xác minh và timestamps. Nếu phải giữ chứng cứ gốc hợp lệ, đặt trong kho hạn quyền với purpose/retention riêng, không đưa vào log thông thường.
+Never dump purged rows into `deleted_dataset_backup.zip` "for audits"—that builds a forbidden shadow dataset. Log policy/approval refs, manifests, counts, non-reversible checksums/mappings, action IDs, verification statuses, and timestamps. Legitimate evidentiary holds belong inside separate restricted stores, never raw log streams.
 
-### 25.4. Event sequence giúp điều tra chính xác
+### 25.4. Event Sequences Clarify Investigations
 
 ~~~text
 dataset.disposition.requested
@@ -1114,11 +1112,11 @@ dataset.disposition.backup_restore_gate_verified
 dataset.disposition.case_scope_closed
 ~~~
 
-Mỗi event có `event_id`, `case_ref`, actor/owner, policy version và outcome. **Approved** không đồng nghĩa **executed**; **executed** không đồng nghĩa **verified**.
+Each event binds `event_id`, `case_ref`, actor/owner, policy version, and outcome. **Approved** never equals **executed**; **executed** never equals **verified**.
 
-## 26. Policy as code: không xóa nếu chưa đủ điều kiện
+## 26. Policy as Code: Block Deletion Until Prerequisites Clear
 
-Một hệ thống cleanup tự động cần **chính sách quản trị dataset**, không chỉ job `DELETE old tables`. Chính sách nên phân biệt việc đã nhận diện candidate với quyền thực thi; nêu precedence, exception, owner và coverage của các bản sao.
+Automated cleanup needs **dataset governance policy**, not bare `DELETE old tables` crons—distinguishing candidate identification from execution authority while codifying precedence, exceptions, owners, and copy coverage.
 
 ~~~yaml
 analytics_dataset_disposition_policy:
@@ -1219,95 +1217,95 @@ analytics_dataset_disposition_policy:
     - verification_failure
 ~~~
 
-Đây là **DSL tham khảo**, không phải cấu hình chạy sẵn của bất kỳ cloud/warehouse nào. Một rule `active_legal_hold_in_target_scope: deny_for_held_scope` không tự thi hành; cần resolver tin cậy, backend authorization, transactional state và kiểm thử phù hợp. Đặc biệt, **hard deny không được override** chỉ vì có flag `force_delete=true` trong một script hoặc role kỹ thuật.
+**Reference DSL only**, not native configuration for any specific cloud or warehouse. Rules like `active_legal_hold_in_target_scope: deny_for_held_scope` require trusted resolvers, server authorization, transactional checks, and testing—crucially, **hard denies must never be bypassable** via `force_delete=true` script flags.
 
-### 26.1. Scope xóa hẹp hơn dataset khi có active purpose
+### 26.1. Narrow Cleanup Scope When Active Purposes Overlap
 
-Nếu một bảng multi-tenant hoặc một version chung đang dùng cho nhiều mục đích, policy phải cho phép targeted deletion hoặc giữ một phần. Không lấy quyết định “purpose A retired” làm đủ để drop toàn dataset khi B vẫn hợp lệ.
+Shared multi-tenant tables or multi-purpose versions require targeted deletion or selective preservation rather than dropping entire tables when Purpose A retires while Purpose B stays live.
 
-### 26.2. Điều kiện chuyển từ candidate sang eligible
+### 26.2. Moving From Candidate to Eligible
 
-Một dataset chỉ nên chuyển `ELIGIBLE_FOR_DISPOSITION` khi **owner, mục đích, retention/hold, dependency graph, nguồn tái tạo và phạm vi bản sao** đã đủ thông tin cho hành động được duyệt. Các conditions thiếu hoặc mâu thuẫn nên dẫn tới review/containment đúng rủi ro, không xóa hoặc báo hoàn tất mặc định.
+Promote datasets to `ELIGIBLE_FOR_DISPOSITION` solely once **owners, purposes, retention/holds, dependencies, producers, and copy scopes** reconcile cleanly; route gaps or conflicts to quarantine and review.
 
-### 26.3. Approval phải có mốc và version
+### 26.3. Time-Bound, Version-Bound Approvals
 
-Một case approved ở version cũ có thể không còn hiệu lực khi table được re-created, pipeline nối consumer mới hoặc label tăng. Trước khi xóa, kiểm tra **target ID/version, policy version, expected owner, scope, hold status và current consumers**; nếu mâu thuẫn, ngừng và yêu cầu review.
+Stale approvals invalidate if tables get recreated, new pipelines attach, or classifications rise. Verify **target ID/version, policy version, owner, scope, active holds, and live consumers** right before executing; halt on mismatch.
 
-## 27. Kiểm thử xóa dataset không cần
+## 27. Testing Unneeded Dataset Deletion
 
-Bộ test cần chứng minh hệ thống **xóa đúng, không xóa quá, không xóa thiếu và không làm dữ liệu quay lại**. Một test `table_not_found` ngay sau `DROP` chỉ kiểm tra một tầng, không phải toàn bộ lifecycle.
+Tests must prove systems **delete accurately without over-deleting, under-deleting, or letting data resurrect**. Checking `table_not_found` straight after `DROP` validates one layer only, not the full lifecycle.
 
-### 27.1. Ma trận kiểm thử chức năng và bảo vệ dữ liệu
+### 27.1. Functional and Data-Protection Test Matrix
 
-| Test | Tình huống | Kỳ vọng |
-|---|---|---|
-| Retired purpose | Dataset chỉ phục vụ project đã retire | Đánh giá eligibility theo policy |
-| Active purpose | Bảng vẫn phục vụ một report hợp lệ | Không xóa |
-| Multiple purposes | Purpose A retired, B active | Chỉ xử lý phần eligible |
-| Annual report | Không query trong 90 ngày nhưng cần báo cáo năm | Không suy không cần |
-| Unknown owner | Bảng không có owner | Review, không auto-drop |
-| Query telemetry gap | Logs chỉ quan sát 7 ngày | Không coi “unused” đã chứng minh |
-| Data classification missing | Asset chưa rõ nhãn | Restrict/review |
-| Retention unexpired | Dữ liệu còn nghĩa vụ giữ | Không xóa sớm |
-| Retention expired | Staging hết mục đích và không hold | Cleanup theo contract |
-| Active hold | Một cohort phải giữ | Không xóa held scope |
-| Hold changed | Hold tạo giữa approval và execution | Revalidation chặn |
-| Hold released | Hold được release có thẩm quyền | Tính lại eligibility |
-| Dataset version changed | Đối tượng đã re-create ở version mới | Không xóa nhầm |
-| Wrong environment | Case dev, script trỏ production | Fail scope |
-| Wrong tenant | Tenant A đề nghị xóa tenant B | Deny |
-| Mixed tenant partition | Partition chứa A và B | Không drop cả partition |
-| Mixed retention partition | Có rows còn hạn retention | Không drop nguyên partition |
-| Current consumer added | Job mới phụ thuộc dataset sau review | Re-review |
-| Missing hidden consumer | BI scheduled extract bị bỏ sót | Inventory gap và review |
-| Drop cascade | DDL có nguy cơ xóa views ngoài scope | Deny/review target list |
-| Source row deletion | Xóa đúng approved case scope | Không ảnh hưởng rows khác |
-| SQL 0 rows | Already absent/wrong scope/stale version | Không tự gọi verified |
-| Query/read concurrency | Reader chạy khi dataset retire | Graceful transition đúng contract |
-| ETL still enabled | Cron tạo bảng lại sau xóa | Writer disable/recreate gate |
-| CDC replay | Event cũ đến muộn | Barrier chặn tạo lại |
-| DLQ replay | Retry tạo lại feature/data mart | Không phục hồi dataset ngoài purpose |
-| Backfill job | Chạy lại lịch sử từ source | Purpose/version gate |
-| Object versioning | Current object xóa, noncurrent còn | Xem và xử lý eligible versions |
-| Object lock | File còn retention lock hợp lệ | Không bypass |
-| Object replica | Primary đã xóa, replica còn | Pending until reconciled |
-| Time-travel history | Bảng drop, snapshot còn | Report đúng scope |
-| Delta/Iceberg snapshots | Data files còn được history tham chiếu | Không báo physical delete |
-| Backup retention | Backup còn trong DR window | Controlled retention + restore gate |
-| Backup restore | Snapshot cũ chứa dataset retired | Không phục vụ trước reapply restrictions |
-| BI cached extracts | Warehouse xóa, BI vẫn có CSV | Xử lý artifact riêng |
-| Dashboard owner | Dashboard còn được dùng | Thông báo/migrate rồi mới remove |
-| Email report | File đã gửi người nhận | Không báo deleted everywhere |
-| Notebook output | `.ipynb` còn serialized sample | Sanitize/review |
-| Local CSV | Analyst giữ bản copy | Quản trị theo scope/authority |
-| Feature offline | Offline table bị xóa | Online cache còn phải kiểm tra |
-| Feature online | Online key còn phục vụ | Invalidation/TTL + verify |
-| Training dataset | Raw training file retired | Registry/checkpoint copies reviewed |
-| Evaluation set | Nhãn chứa support messages | Retention, labels, reviewers |
-| Active model dependency | Model đang dùng feature | Không xóa trước migration |
-| Retired model | Không model active và không nghĩa vụ giữ | Remove eligible artifacts |
-| Model unlearning claim | Dataset đã xóa, weights chưa review | Không khẳng định model quên |
-| RAG document delete | Index chứa chunks/vectors | Targeted cleanup tất cả thành phần |
-| RAG crawler | Crawler index lại document revoked | Policy/barrier chặn |
-| Search cache | Cached snippet vẫn trả | Restrict/reconcile |
-| Vendor copy pending | Bên nhận chưa xác nhận | Report pending |
-| Vendor contract hold | Có ngoại lệ retention riêng | Đánh giá, không báo xóa ngay |
-| Unauthorized delete user | Analyst gọi cleanup API | Deny |
-| Approval stale | Case hết hiệu lực | Re-review |
-| Idempotent retry | Hai workers xóa cùng target | Không xóa nhầm/counter lệch |
-| Storage API timeout | Không biết object có xóa không | Reconcile, không assume success |
-| Outbox delivery duplicate | Event lặp | Stable operation ID/dedup |
-| Event pipeline outage | Audit job lỗi | Theo criticality, không giả verified |
-| Audit secret marker | Dataset có synthetic secret | Logs không chứa raw marker |
-| Alert ticket leak | Điều tra viên đính kèm deleted CSV | Controls ngăn bản copy mới |
-| Large-scale deletion | Millions of partitions/objects | Batching, pacing, monitoring |
-| Partial completion | Source removed, BI pending | Case partially verified |
-| False-positive unused detector | Dataset dùng theo quý | Owner/usage review ngăn xóa |
-| False-negative copy inventory | Hidden backup/clone phát hiện muộn | Reopen case/lineage fix |
-| Retention clock | UTC/timezone/window boundary | Xóa đúng thời điểm chính sách |
-| Storage cost reporting | Object chưa hết noncurrent version | Không báo tiết kiệm quá mức |
+| Test | Scenario | Expected outcome |
+| --- | --- | --- |
+| Retired purpose | Dataset served solely retired project | Evaluated for eligibility per policy |
+| Active purpose | Table still feeds live approved report | Not deleted |
+| Multiple purposes | Purpose A retired, B active | Only eligible slice processed |
+| Annual report | Zero queries for 90 days yet needed annually | Never inferred unneeded |
+| Unknown owner | Ownerless table | Routed to review; never auto-dropped |
+| Telemetry gap | Query logs keep 7 days only | Insufficient proof of non-use |
+| Missing classification | Unlabeled asset | Restricted and reviewed |
+| Unexpired retention | Statutory/policy obligation active | Not deleted prematurely |
+| Expired retention | Purpose-ended staging without holds | Cleaned up per contract |
+| Active hold | Cohort under legal hold | Held scope preserved |
+| Concurrent hold update | Hold placed between approval and execution | Pre-execution revalidation blocks |
+| Hold released | Authorized hold lift | Eligibility recalculated |
+| Version changed | Object recreated under newer version | Stale approval blocked |
+| Wrong environment | Dev case pointing at production | Scope check fails |
+| Wrong tenant | Tenant A tries deleting Tenant B | Denied |
+| Mixed-tenant partition | Partition mixes A and B | Partition drop blocked |
+| Mixed-retention partition | Rows still inside retention | Partition drop blocked |
+| New consumer attached | Job depended on dataset post-review | Triggers re-review |
+| Hidden BI extract | Scheduled extract missed initially | Flagged as inventory gap/review |
+| Drop cascade | DDL risks unrelated views | Target list denied/reviewed |
+| Source row deletion | Scoped case deletion | Unrelated rows untouched |
+| SQL 0 rows | Already missing or wrong scope/version | Not marked verified blindly |
+| Read concurrency | Query runs during retirement | Clean contract transition |
+| Cron still active | Scheduled job rebuilds dropped table | Writers disabled + barrier active |
+| CDC replay | Late historical events replay | Tombstone barrier blocks recreation |
+| DLQ replay | Retries rebuild retired mart | Out-of-purpose rebuild blocked |
+| Backfill job | History backfill targets retired set | Purpose/version gate blocks |
+| Object versioning | Current key deleted, noncurrent survives | Eligible versions enumerated/cleaned |
+| Object lock | Active immutable WORM lock | Never bypassed; noted accurately |
+| Cross-region replica | Primary erased, replica remains | Stays pending until reconciled |
+| Time travel history | Table dropped, history lingers | Scoped status reported honestly |
+| Delta/Iceberg snapshots | History still references data files | Avoids false physical-delete claim |
+| Backup retention | Backup stays inside DR window | Controlled retention + restore gate |
+| Backup restore | Old snapshot revives retired dataset | Blocked from serving until reconciled |
+| BI cached extracts | Warehouse purged, BI CSV persists | Extract remediated separately |
+| Dashboard owner check | Active users remain | Notified/migrated prior to drop |
+| Emailed report | Files sent externally | Never reported `deleted everywhere` |
+| Notebook outputs | `.ipynb` retains serialized samples | Outputs sanitized/reviewed |
+| Local CSV | Analyst holds local copy | Governed per scope/authority |
+| Feature offline purge | Offline store wiped | Online store/cache inspected too |
+| Online feature key | Online cache still serves retired feature | Invalidated/TTL-checked + verified |
+| Training dataset | Raw training CSV retired | Registry/checkpoint copies reviewed |
+| Evaluation set | Annotations hold support messages | Governed by retention/reviews |
+| Active model dependency | Live model still relies on feature | Preserved pending migration |
+| Retired model | Zero active models/obligations | Eligible artifacts purged |
+| Unlearning claim | Dataset erased, weights unreviewed | Never claims model forgot |
+| RAG document purge | Index keeps chunks and vectors | Targeted multi-layer purge |
+| RAG crawler | Crawler re-indexes revoked docs | Blocked by policy/barrier |
+| Search cache | Cached snippets still return | Restricted/invalidated |
+| Vendor copy pending | Recipient unconfirmed | Reported pending |
+| Vendor hold | Partner retains under contract duty | Assessed rather than misreported erased |
+| Unauthorized caller | Analyst invokes cleanup endpoint | Denied |
+| Stale approval | Expired disposition case | Routed to re-review |
+| Idempotent retries | Concurrent workers hit same target | Safe single delete and accurate metrics |
+| Storage API timeout | Uncertain object state | Reconciled rather than assumed deleted |
+| Outbox duplicates | Duplicate event dispatch | Deduplicated via operation IDs |
+| Event pipeline outage | Audit delivery failed | Surfaces incomplete rather than false verified |
+| Synthetic canary | Dataset holds synthetic marker | Marker completely absent from logs |
+| Alert ticket leak | Responder attaches raw CSV | Controls stop extra shadow copies |
+| Massive-scale purge | Millions of objects/partitions | Batched, rate-paced, monitored |
+| Partial completion | Source gone, BI extract pending | Case marked partially verified |
+| False unused signal | Quarterly dataset flagged idle | Prevented by owner/schedule review |
+| Late shadow copy | Unregistered backup surfaced later | Case reopened and lineage fixed |
+| Retention timezone | UTC vs. local cutoff boundaries | Enforced on explicit policy zones |
+| Savings metrics | Noncurrent versions still billed | Honest accounting without inflation |
 
-### 27.2. Synthetic fixtures, không dùng production PII
+### 27.2. Synthetic Test Fixtures—Never Production PII
 
 ~~~yaml
 dataset_deletion_test:
@@ -1344,9 +1342,9 @@ dataset_deletion_test:
     - old_restore_does_not_recreate_served_dataset
 ~~~
 
-Không copy dữ liệu khách thật vào CI để kiểm thử. Khi cần đánh giá với data production vì đặc thù nghiệp vụ, phải có purpose/authorization, môi trường hạn quyền, retention và cleanup riêng.
+Keep customer production records out of CI suites. Any justified production-data testing requires isolated clearance, approvals, tight TTLs, and cleanup.
 
-### 27.3. Các bất biến quan trọng
+### 27.3. Critical Invariants
 
 ~~~text
 for each dataset_disposition_case:
@@ -1373,27 +1371,27 @@ for each historical_restore_or_replay:
     assert no_retired_data_served_without_new_approval()
 ~~~
 
-Các đoạn trên là pseudo-invariants, không phải code chạy trực tiếp. Triển khai thực tế phải kiểm thử với adapter/platform thực và xem giới hạn của từng loại storage.
+Pseudo-invariants only—test directly against real storage adapters and note backend limits.
 
-### 27.4. Test theo thời gian
+### 27.4. Time-Based Tests
 
-- Job hoàn thành ngay trước TTL cutoff.
-- Retention bắt đầu từ creation, last access hoặc business event nào, theo policy.
-- Hold được áp hoặc giải tỏa giữa approval và cleanup.
-- Bảng được re-created với cùng tên nhưng version khác.
-- Snapshot/backup còn lưu khi source đã xóa.
-- Cron/CDC chạy lại sau một chu kỳ, dữ liệu có tái xuất hiện không.
-- Purge window trùng kỳ báo cáo cuối tháng/cuối năm.
-- Delayed events hoặc backfills tạo lại partitions đã hết purpose.
-- Dataset copies ở các regions có độ trễ replication khác nhau.
+- Jobs finishing moments before TTL expiration.
+- Retention triggers anchored correctly (creation vs. last access vs. business event).
+- Holds placed or lifted mid-flight between approval and execution.
+- Tables dropped and recreated under matching names yet bumped versions.
+- Snapshots/backups outliving purged live sources.
+- Re-checking datasets after cron/CDC cycles for resurrection.
+- Purge windows colliding with month-end/year-end reporting.
+- Late events/backfills recreating expired partitions.
+- Cross-region copies lagging behind replication.
 
-Không để các worker sử dụng timezone máy chủ khác nhau để suy retention deadline mà không có một quy tắc đáng tin.
+Standardize policy timezones across all workers rather than trusting local host clocks.
 
-## 28. Case study: dọn dữ liệu analytics và AI trong nền tảng thương mại đa tenant
+## 28. Case Study: Cleaning Up Analytics and AI Data in a Multi-Tenant Commerce Platform
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Một nền tảng có nhiều cửa hàng, khách hàng, shipments, support tickets, BI analytics và AI recommendation service.
+A multi-tenant commerce platform runs storefronts, customer profiles, shipments, support tickets, BI analytics, and an AI recommender:
 
 ~~~text
 Orders/Customers/Shipments/Support
@@ -1405,7 +1403,7 @@ Orders/Customers/Shipments/Support
   -> vendor reports / object storage / backups
 ~~~
 
-Các dataset:
+Datasets:
 
 ~~~text
 raw_checkout_events_2026
@@ -1420,67 +1418,67 @@ notebook_customer_export.csv
 vendor_attribution_export_2026_05
 ~~~
 
-Một số datasets có dữ liệu liên kết tới khách và tenant, dù không có email hiển thị. Giả định một campaign đã đóng, một model recommendation đã retired và một số dữ liệu phải giữ theo retention/hold được duyệt.
+Several datasets link back to customers and tenants even without explicit email columns. One marketing campaign closed, one recommendation model retired, and selected subsets carry active retention/holds.
 
-### 28.2. Mười tình huống
+### 28.2. Ten Scenarios
 
-**A — Campaign dataset cũ:** `retired_campaign_click_events` đã hết purpose, không có scheduled consumer hợp lệ nhưng vendor và object copies vẫn tồn tại.
+**A — Old campaign set:** `retired_campaign_click_events` lost its purpose with zero legitimate scheduled readers, yet object versions and vendor drops persist.
 
-**B — Shared orders table:** `orders_curated_shared` phục vụ cả marketing cũ và đối soát tài chính còn active.
+**B — Shared orders table:** `orders_curated_shared` powers retired marketing jobs alongside active finance reconciliations.
 
-**C — Empty usage logs:** `finance_monthly_reconciliation` không được truy vấn ba tháng qua nhưng có báo cáo vào cuối năm.
+**C — Quiet reconciliation logs:** `finance_monthly_reconciliation` saw zero queries over three months yet underpins annual close.
 
-**D — Notebook snapshot:** Analyst còn notebook với output cells chứa thông tin khách, dù raw CSV đã bị xóa.
+**D — Notebook snapshot:** Analysts retain notebooks embedding raw customer cells even after source CSV deletion.
 
-**E — Feature online/offline:** `customer_segments_personalized_v1` đã retire nhưng online feature store vẫn phục vụ scores qua cache.
+**E — Online/offline features:** `customer_segments_personalized_v1` retired, yet online stores keep serving cached scores.
 
-**F — RAG corpus:** Một bộ support-chat corpus được gỡ khỏi danh mục, nhưng OCR text, chunks, embeddings và retrieval cache còn tồn tại.
+**F — RAG corpus:** One support corpus lost registration while OCR extracts, chunks, embeddings, and retrieval caches survive.
 
-**G — Training data:** `recommendation_training_snapshot_2026_06` hết mục đích, tuy nhiên một model vẫn có dependency hoặc hold/reproducibility chưa được review.
+**G — Training data:** `recommendation_training_snapshot_2026_06` outlived purpose, yet live models/holds/reproducibility reviews remain unsettled.
 
-**H — Shared partition:** Partition của `raw_checkout_events_2026` chứa tenant A đã hết retention và tenant B còn active purpose.
+**H — Mixed partition:** One `raw_checkout_events_2026` partition holds expired Tenant A alongside active Tenant B.
 
-**I — Backup restore:** Snapshot cũ phục hồi một data mart đã xóa; ETL cron lại tạo raw table vào đêm sau.
+**I — Backup restore:** A legacy snapshot revives a retired mart, and nightly ETL rebuilds the raw table the next night.
 
-**J — Vendor export:** Contract chấm dứt; đối tác mới chỉ xác nhận nhận yêu cầu xóa nhưng chưa xác nhận xử lý đầy đủ.
+**J — Vendor export:** Contracts ended; the partner acknowledged receipt of deletion notices without confirming full purge.
 
-### 28.3. Bài tập dành cho người học
+### 28.3. Learner Tasks
 
-1. Với A–J, xác định purpose, owner, classification, tenant scope, retention/hold và decision.
-2. Phân biệt “unused candidate” với “eligible for deletion”, lấy C làm phản ví dụ.
-3. Vẽ lineage DAG cho A, B, E, F và G, gồm cả copies phía nhận.
-4. Lập deletion manifest cho campaign dataset A: storage, versions, vendor, producer/ETL, backup.
-5. Giải thích vì sao B không thể drop toàn bảng và đề xuất cách gỡ use case marketing.
-6. Thiết kế kiểm soát để không xóa báo cáo tài chính C theo telemetry ngắn hạn.
-7. Với D, đề xuất cách dọn notebook outputs mà giữ code có ích khi chính sách cho phép.
-8. Với E, liệt kê offline/online/history/cache và model dependencies cần xử lý.
-9. Với F, đưa ra thủ tục xóa/restrict document, chunks, embeddings, indexes và provider copies.
-10. Với G, phân biệt xóa training dataset và đánh giá tác động tới model weights.
-11. Với H, đề xuất xóa theo row/cohort hoặc partitioning mới không ảnh hưởng tenant B.
-12. Với I, mô tả restore gate và deletion barrier chống tái nhập.
-13. Với J, đề xuất các trạng thái theo evidence và workflow follow-up.
-14. Viết SQL kiểm tra scope của staging rows và YAML lifecycle policy.
-15. Thiết kế audit case không chứa raw email/phone.
-16. Đề xuất 15 positive/negative tests cho dependency, hold, wrong tenant, backup và model.
-17. Đưa ra chỉ số đo lượng dataset không còn mục đích, coverage copies, pending targets và tỷ lệ tái xuất hiện.
-18. Viết ADR ngắn khi nào xóa, giữ có lý do, restrict hoặc rebuild dữ liệu.
+1. For A–J, determine purpose, owner, classification, tenant scope, retention/holds, and disposition decision.
+2. Contrast `"unused candidate"` with `"eligible for deletion"` using C as a counterexample.
+3. Diagram lineage DAGs for A, B, E, F, and G including recipient copies.
+4. Draft a deletion manifest for campaign set A covering storage, versions, vendor, ETL producers, and backups.
+5. Explain why B cannot be dropped wholesale and propose decoupling marketing usage.
+6. Design safeguards preventing short telemetry windows from wiping annual finance table C.
+7. For D, design output cell sanitization preserving reusable code cleanly under policy.
+8. For E, list offline, online, history, cache, and model links requiring remediation.
+9. For F, outline deletion/restriction across documents, chunks, embeddings, indexes, and vendor caches.
+10. For G, separate training-file disposal from model-weight assessments.
+11. For H, propose row/cohort deletion or repartitioning sparing Tenant B.
+12. For I, specify restore gates and anti-resurrection barriers.
+13. For J, define evidence-backed status workflows and follow-ups.
+14. Write SQL checking staging scope plus a YAML lifecycle policy.
+15. Design audit records free of raw emails and phones.
+16. Author 15 positive/negative tests covering dependencies, holds, wrong tenants, backups, and models.
+17. Define metrics tracking unneeded datasets, copy coverage, pending targets, and resurrection rates.
+18. Write a concise ADR detailing criteria for deleting, retaining with reason, restricting, or rebuilding datasets.
 
-### 28.4. Hướng giải tham khảo
+### 28.4. Guided Reference Outcomes
 
-| Case | Nhận định | Quyết định/hướng triển khai |
-|---|---|---|
-| **A** | Purpose đã hết, có copies | Stop producers, delete eligible datasets/copies, follow-up vendor |
-| **B** | Dataset có active independent purpose | Giữ phần finance, gỡ marketing access/fields |
-| **C** | Ít query không chứng minh dư thừa | Giữ theo retention, owner review |
-| **D** | Notebook chứa embedded raw output | Sanitize/restrict notebook outputs và copies |
-| **E** | Offline deletion chưa bao phủ serving | Cleanup online/feature caches sau model cutover |
-| **F** | RAG lưu nhiều representations | Document/chunk/vector/metadata/cache deletion |
-| **G** | Raw training data có dependency riêng | Review model/reproducibility/hold, không tự gọi unlearning |
-| **H** | Partition trộn eligible và ineligible | Targeted deletion và partition design review |
-| **I** | Old restore + cron recreate | Restore gate, stop writers, barrier |
-| **J** | Vendor chưa xác minh | `VENDOR_CONFIRMATION_PENDING`, không báo global completion |
+| Case | Assessment | Recommended action |
+| --- | --- | --- |
+| **A** | Retired purpose, lingering copies | Halt producers, purge eligible sets/copies, follow up with vendor |
+| **B** | Overlapping active independent purpose | Retain finance slice; strip marketing grants and extra columns |
+| **C** | Low query rate does not mean unused | Retain per schedule with owner confirmation |
+| **D** | Notebook retains raw output embeds | Sanitize/restrict notebook cells and copies |
+| **E** | Offline purge skipped live serving | Purge online stores and caches post-model cutover |
+| **F** | RAG holds synced multi-layer copies | Remove/verify documents, chunks, vectors, metadata, caches |
+| **G** | Training inputs bind models separately | Review model/reproducibility/holds without claiming unlearning |
+| **H** | Partition mixes eligible and active tenants | Targeted row disposal plus partition redesign |
+| **I** | Legacy restore + active cron | Restore gate, writer shutdown, deletion barrier |
+| **J** | Partner confirmation outstanding | Track `VENDOR_CONFIRMATION_PENDING`; never report global purge |
 
-### 28.5. Mẫu quyết định cho một dataset
+### 28.5. Sample Dataset Disposition Decision
 
 ~~~yaml
 dataset_disposition_decision:
@@ -1514,24 +1512,24 @@ dataset_disposition_decision:
     case_completion: not_until_required_targets_resolved
 ~~~
 
-### 28.6. Tiêu chí đạt
+### 28.6. Acceptance Criteria
 
-Một bài làm tốt phải chứng minh **không xóa nhầm dataset còn purpose**, **không giữ dư dataset đã hết mục đích**, có quyền/retention/hold/tenant review, có kế hoạch ngăn tái nhập, có xử lý bản sao analytics/AI và báo cáo chính xác trạng thái từng target.
+Strong solutions prove systems **preserve active-purpose sets safely**, **dispose expired sets cleanly**, enforce permission/retention/hold/tenant checks, block resurrection, reconcile analytics/AI shadow copies, and report target outcomes truthfully.
 
-## 29. Runbook vận hành khi phát hiện dataset không cần hoặc dataset bất thường
+## 29. Operations Runbook for Unneeded or Anomalous Datasets
 
-Không phải mọi trường hợp dataset không cần đều là security incident, nhưng một bản raw PII xuất hiện trong môi trường thiếu quyền hoặc được gửi sai bên nhận có thể đòi hỏi quy trình sự cố.
+Not every redundant table is a breach, yet raw PII appearing in under-protected buckets or leaking externally triggers incident workflows.
 
-### 29.1. Nhận diện và triage
+### 29.1. Detection and Triage
 
-- **Routine cleanup:** staging hết TTL, duplicate exports đủ điều kiện, dataset retired đã qua review.
-- **Data-governance gap:** thiếu owner/purpose, retention chưa rõ, lineage không đầy đủ.
-- **Potential privacy/security incident:** raw PII xuất ra bucket public, notebook chia sẻ không duyệt, vendor nhận sai mục đích, logs chứa secret hoặc unauthorized export.
-- **Business continuity risk:** xóa nhầm asset có consumer hợp lệ hoặc backup không thể khôi phục.
+- **Routine cleanup:** TTL-expired staging, eligible duplicates, reviewed retired datasets.
+- **Governance gap:** missing owners/purposes, unclear retention, incomplete lineage.
+- **Potential privacy/security incident:** raw PII in public buckets, unapproved notebook shares, out-of-purpose vendor sends, secrets in logs, or unauthorized exports.
+- **Business continuity hazard:** accidental deletion breaking live consumers or unrecoverable backups.
 
-Mỗi nhóm có mức ưu tiên khác nhau. Không gắn nhãn “confirmed breach” từ chỉ số storage một mình; cũng không bỏ qua quyền truy cập rộng chỉ vì dataset được đặt tên `staging`.
+Assign proportionate priority—never cry `"confirmed breach"` from disk metrics alone, nor dismiss broad access just because tables say `staging`.
 
-### 29.2. Khi phát hiện rủi ro tiết lộ
+### 29.2. Responding to Exposure Risk
 
 ~~~text
 detect unexpected dataset/copy
@@ -1544,97 +1542,97 @@ detect unexpected dataset/copy
   -> review root cause and prevention controls
 ~~~
 
-Không dùng hard delete để phá hủy chứng cứ đang cần cho điều tra hợp lệ. Đồng thời không giữ bản raw PII không kiểm soát chỉ vì có ticket. Cần evidence store riêng, hạn quyền và retention.
+Never destroy required investigative evidence via hasty hard deletes—equally, never keep uncontrolled raw PII indefinitely merely due to open tickets. Isolate evidence inside restricted stores under bounded TTLs.
 
-### 29.3. Khôi phục khi xóa nhầm
+### 29.3. Recovering From Accidental Deletion
 
-Nếu đã xóa nhầm dữ liệu có mục đích hợp lệ, chỉ restore theo runbook có thẩm quyền và **current deletion/ACL/purpose restrictions**. Không phục hồi full snapshot vào hệ phục vụ rồi lọc sau. Ghi rõ incident, mức ảnh hưởng, restoration controls và prevention fixes.
+Restore mistakenly purged legitimate sets strictly under approved runbooks reconciling **current deletion ledgers, ACLs, and purpose limits**—never restore raw snapshots open-access expecting post-hoc filtering. Record incident scope, recovery controls, and preventive hardening.
 
-### 29.4. Báo cáo công việc nên phân biệt kết quả
+### 29.4. Honest Metric Reporting
 
-“Đã xác định 20 dataset candidates, duyệt 11, xóa active 9, còn 2 vendor confirmations pending” là báo cáo phù hợp hơn “đã dọn 20 dataset” nếu chưa chứng minh. Các con số phải có định nghĩa: dataset versions, physical copies và logical datasets không cộng tùy tiện.
+Report `"Identified 20 candidate datasets, approved 11, cleared 9 active targets, 2 vendor confirmations pending"` instead of claiming `"cleaned 20 datasets"` prematurely—never add dataset versions, physical copies, and logical sets together inconsistently.
 
-## 30. Những sai lầm thường gặp
+## 30. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
-|---|---|---|
-| 0 lượt đọc trong 30 ngày = không cần | Xóa dataset dùng theo quý/năm | Purpose/owner/dependency review |
-| Dataset tên `old` nên drop | Hỏng pipeline hợp lệ | Versioned catalog và review |
-| Purpose A retired => drop shared table | Mất data purpose B | Multi-purpose scope decisions |
-| Chỉ dựa vào chi phí storage | Xóa evidence/DR | Retention, hold và utility review |
-| Chỉ mã hóa nên được giữ vô hạn | Retention creep | Purpose-linked lifecycle |
-| Không có owner thì auto-delete | Xóa nhầm | Restrict và xác minh ownership |
-| Đưa raw dataset vào ticket xin xóa | Tạo bản sao PII mới | Metadata-only manifest |
-| `DROP CASCADE` cho nhanh | Hỏng views ngoài scope | Explicit dependency/target review |
-| Không kiểm tra active holds | Xóa chứng cứ cần giữ | Hold registry/revalidation |
-| Xóa partition trộn tenant | Cross-tenant data loss | Trusted scoped delete |
-| Query count khớp coi là đúng subject | Sai identity/tenant vẫn có thể khớp | Authorization/version guard |
-| Bỏ qua time travel/snapshots | Data files còn history | Platform-specific lifecycle |
-| Xóa current object version là đủ | Noncurrent versions còn | Version-aware inventory |
-| Chỉ xóa warehouse table | BI/notebook/exports còn | Downstream copy registry |
-| Không dừng ETL cron | Dataset tự tạo lại | Stop writers/barrier |
-| Xóa feature offline | Online cache còn | Offline/online verification |
-| Xóa vector là xóa model training | Khẳng định sai | Model provenance review |
-| Xóa training CSV là unlearning | Model artifacts còn ảnh hưởng | Model lifecycle/retraining assessment |
-| Đóng case khi vendor pending | Sai bằng chứng | Target-level status |
-| Xóa backups DR bừa bãi | Mất recoverability | Backup retention/restore gate |
-| Restore old snapshot và mở API ngay | Data đã xóa trở lại | Restricted restore gate |
-| Retry job không idempotent | Xóa sai hoặc audit trùng | Stable operation IDs |
-| Không kiểm tra dataset version | Xóa object vừa được tạo lại | Version guard |
-| Unknown copy = không có copy | Báo hoàn tất sai | Unknown/reconciliation |
-| Legal hold một row giữ cả lake | Lưu quá mức | Granular hold |
-| Tự coi hash là anonymous | Linkability còn | Risk review |
-| Xóa report mà quên saved extract | Bản copy tồn tại | BI lifecycle controls |
-| Dùng full subject IDs trong audit | SIEM thành PII registry | Opaque refs và retention |
-| Xóa notebook code khi chỉ cần xóa output | Mất tri thức không cần thiết | Targeted output sanitization |
-| Quét toàn máy cá nhân không có thẩm quyền | Rủi ro quyền riêng tư | Scoped inventory/approval |
-| Chỉ test `table_not_found` | Không biết backup/vendor/recreation | Multi-target tests |
-| Chỉ đo TB đã giảm | Dễ tối ưu sai | Purpose/copy/verification metrics |
+| Mistake | Consequence | Better practice |
+| --- | --- | --- |
+| Zero reads in 30 days = unneeded | Destroys quarterly/annual datasets | Check purposes, owners, dependencies |
+| Drop tables simply named `old` | Breaks live pipelines | Versioned catalogs + reviews |
+| Purpose A ends -> drop shared table | Breaks active Purpose B | Multi-purpose scoped decisions |
+| Guide deletion purely by storage cost | Destroys evidence and DR | Weigh retention, holds, utility |
+| Retain encrypted sets forever | Indefinite retention creep | Purpose-driven lifecycles |
+| Auto-drop ownerless tables | Accidental data loss | Restrict and investigate ownership |
+| Paste raw rows into deletion tickets | Creates extra PII copies | Metadata-only manifests |
+| Blindly run `DROP CASCADE` | Wipes unrelated views | Explicit dependency/target lists |
+| Skip active hold checks | Evidence spoliation | Hold registries + revalidation |
+| Drop mixed-tenant partitions | Cross-tenant data loss | Scoped row/tenant deletions |
+| Match counts only during deletes | Deletes wrong tenant/scope | Verified authorization/version gates |
+| Ignore warehouse time travel/snapshots | Old files linger silently | Platform-specific lifecycles |
+| Delete only current object key | Noncurrent versions remain | Version-aware cleanup |
+| Clean warehouses while ignoring BI/notebooks | Shadow copies linger | Downstream copy registries |
+| Forget to disable cron jobs | Datasets regenerate overnight | Stop writers + barriers |
+| Purge offline features, skip Redis caches | Online serving leaks stale profiles | Offline + online verification |
+| Treat RAG index purge as model unlearning | Weights still retain signal | Model provenance reviews |
+| Treat training CSV deletion as unlearning | Checkpoints/weights persist | Model lifecycle assessments |
+| Close cases while vendors stay pending | False completion proofs | Honest per-target states |
+| Purge DR backups indiscriminately | Breaks disaster recovery | Controlled backup retention + restore gates |
+| Open restored snapshots immediately | Resurrects deleted records | Restricted restore reconciliation |
+| Non-idempotent retry workers | Duplicate deletes or bad metrics | Stable operation IDs |
+| Skip version checks before drop | Deletes newly recreated replacements | Optimistic version guards |
+| Treat uninspected stores as zero copies | Overstates erasure | Report unknown + reconcile |
+| Lock whole lake for a single-row hold | Blanket over-retention | Granular scoped holds |
+| Assume hashed datasets are anonymous | Re-linkable and crackable | Risk reviews |
+| Delete dashboards without saved extracts | Old CSV extracts linger | BI lifecycle controls |
+| Log full subject IDs in deletion audits | SIEM turns into PII catalog | Opaque refs + audit TTLs |
+| Wipe entire repos instead of notebook cells | Destroys useful engineering code | Target cell output sanitization |
+| Scan personal laptops without clearance | Privacy violation | Scoped managed inventories |
+| Test only `table_not_found` | Misses backups, vendors, resurrection | Multi-target end-to-end tests |
+| Track TB freed exclusively | Incentivizes risky cuts | Track purpose, copies, verification |
 
-## 31. Checklist triển khai xóa dataset không cần
+## 31. Checklist for Deleting Unneeded Datasets
 
-- [ ] Dataset có ID/version, owner, source, physical location và classification.
-- [ ] Có purpose IDs và trạng thái active/retired theo registry đáng tin.
-- [ ] Đã đánh giá basis/processing conditions theo chính sách áp dụng khi cần.
-- [ ] Có ma trận necessity theo dataset/field/row/grain/recipient.
-- [ ] Retention deadlines và legal holds đã được review theo scope.
-- [ ] Không dùng một khoảng “không query” đơn lẻ làm quyền xóa.
-- [ ] Đã kiểm kê upstream writers, scheduled jobs và CDC/replay sources.
-- [ ] Đã xác định downstream reports, views, dashboards và API dependencies.
-- [ ] Có inventory BI extracts, notebook output, local/managed exports.
-- [ ] Feature offline và online stores, caches và model consumers được kiểm tra.
-- [ ] RAG documents/chunks/embeddings/indexes/caches được kiểm kê.
-- [ ] Training/evaluation datasets và model artifacts có lifecycle riêng.
-- [ ] Có recipient/vendor/subprocessor register cho những copies đã chuyển.
-- [ ] Backups/snapshots/object versions và DR retention được đánh giá.
-- [ ] Deletion restore gate ngăn dữ liệu retired xuất hiện trở lại.
-- [ ] Có kế hoạch stop/reconfigure writers trước xóa.
-- [ ] Có deletion barrier/tombstone khi replay có thể tái tạo dữ liệu.
-- [ ] Có explicit approved manifest cho từng target và hành động.
-- [ ] Có expected dataset version và tenant/record/partition guard.
-- [ ] Câu lệnh `DROP`/`TRUNCATE` được review cùng dependencies và backend semantics.
-- [ ] Không dùng cascade/drop partition ngoài approved eligibility scope.
-- [ ] Object store deletion có xét current/noncurrent versions và replicas.
-- [ ] Không phá immutable hold/backup hoặc shared encryption key trái policy.
-- [ ] Worker retry có stable operation ID, locks và reconciliation.
-- [ ] Unknown result không bị mặc định là success.
-- [ ] Có per-target states: pending, retained, active removed, verified, not-verifiable.
-- [ ] Metadata audit không chứa raw PII, tokens, signed URLs hoặc deleted rows.
-- [ ] Evidence lưu đúng scope và retention, không tạo bản sao “để chứng minh”.
-- [ ] Có kiểm thử wrong tenant, mixed partition, active hold và stale approval.
-- [ ] Có kiểm thử report dependencies, cron recreation và CDC replay.
-- [ ] Có kiểm thử BI extract, notebook, online feature và RAG caches.
-- [ ] Có kiểm thử training data vs model artifacts và không hứa unlearning giả.
-- [ ] Có kiểm thử backup restore gate sau khi dataset bị retire.
-- [ ] Có kiểm thử vendor pending và object version lifecycle.
-- [ ] Có owner xử lý các bản sao/targets không xác minh được.
-- [ ] Có metric theo scope: candidates, eligible, active deleted, verified, pending.
-- [ ] Có review khi source schema, classification, purpose, vendor hoặc pipeline thay đổi.
-- [ ] Sau cleanup, monitoring xác minh dataset không được tạo lại trái phép.
+- [ ] Datasets carry IDs, versions, owners, sources, physical paths, and classifications.
+- [ ] Purpose IDs and active/retired statuses verified against trusted registries.
+- [ ] Processing bases and contractual terms evaluated where applicable.
+- [ ] Necessity matrices mapped across datasets, fields, rows, grain, and recipients.
+- [ ] Retention schedules and legal holds inspected by exact scope.
+- [ ] Zero reliance on `"days since last query"` alone to trigger drops.
+- [ ] Upstream producers, crons, CDC streams, and replay paths inventoried.
+- [ ] Downstream reports, views, dashboards, and APIs mapped.
+- [ ] BI extracts, notebook cells, and local/managed exports inventoried.
+- [ ] Offline/online feature stores, caches, and live model links checked.
+- [ ] RAG documents, chunks, embeddings, indexes, and caches inventoried.
+- [ ] Training/eval sets and model artifacts carry dedicated lifecycles.
+- [ ] Recipient/vendor/subprocessor registers capture shared copies.
+- [ ] Backups, snapshots, object versions, and DR windows evaluated.
+- [ ] Restore gates block retired/deleted records from resurfacing.
+- [ ] Producers stopped or reconfigured prior to drops.
+- [ ] Deletion barriers/tombstones prevent replay/CDC resurrection.
+- [ ] Explicit approved manifests list every target and action.
+- [ ] Expected versions alongside tenant/record/partition guards checked pre-execution.
+- [ ] `DROP`/`TRUNCATE` commands reviewed alongside dependencies and engine behavior.
+- [ ] Zero out-of-scope cascades or mixed partition drops.
+- [ ] Object deletions traverse current/noncurrent versions and replicas.
+- [ ] Immutable holds, locked backups, and shared keys respected cleanly.
+- [ ] Retries enforce stable operation IDs, locks, and reconciliations.
+- [ ] Unknown outcomes never coerced to success.
+- [ ] Per-target statuses distinguish pending, retained, active absent, verified, and not-verifiable.
+- [ ] Audit trails omit raw PII, tokens, signed URLs, and deleted rows.
+- [ ] Evidence follows strict scope/retention without keeping forbidden backup dumps.
+- [ ] Tests cover wrong tenants, mixed partitions, active holds, and stale approvals.
+- [ ] Tests cover report dependencies, cron recreation, and CDC replays.
+- [ ] Tests inspect BI extracts, notebooks, online features, and RAG caches.
+- [ ] Tests separate training dataset purges from model weight reviews honestly.
+- [ ] Restore gates tested post-retirement.
+- [ ] Vendor-pending workflows and object-version lifecycles tested.
+- [ ] Explicit owners assigned to unverified targets and gaps.
+- [ ] Scoped metrics track candidates, eligible sets, active deleted, verified, and pending counts.
+- [ ] Schema, classification, purpose, vendor, or pipeline shifts trigger re-review.
+- [ ] Post-cleanup monitors catch unexpected dataset recreation promptly.
 
-## 32. Tổng kết: xóa dữ liệu cần bắt đầu từ lý do dữ liệu tồn tại
+## 32. Summary: Deletion Starts From Why the Data Exists
 
-Một quy trình dọn datasets tốt không bắt đầu bằng lệnh `DROP TABLE`; nó bắt đầu bằng câu hỏi: **dataset này còn phục vụ một mục đích được phê duyệt, có owner và retention hợp lệ hay không?** Sau đó mới xác định những nơi chứa bản copy, các hệ thống phụ thuộc và hành động phù hợp.
+Effective dataset cleanup never starts with `DROP TABLE`; it starts by asking: **does this dataset still serve an approved purpose with a valid owner and active retention?** Only then map copies, inspect dependent consumers, and execute targeted actions.
 
 ~~~text
 Purpose / ownership / retention review
@@ -1649,11 +1647,4 @@ Purpose / ownership / retention review
    -> monitor future recreation and lifecycle drift
 ~~~
 
-**Điểm cần ghi nhớ:** *Xóa dataset không cần* trong analytics và AI là kiểm soát **mục đích, phạm vi và vòng đời**, không phải chiến dịch tiết kiệm storage bằng cách xóa mọi bảng cũ. Cần **giữ đúng dữ liệu còn căn cứ, xóa đúng phần đã hết nhu cầu, xử lý các bản sao phái sinh, ngăn hệ thống tái tạo dữ liệu và chỉ báo “đã xóa” khi có bằng chứng theo đúng phạm vi**. Dataset đã xóa khỏi warehouse có thể vẫn nằm trong backup, vendor, notebook, feature store hoặc AI artifact; một mô hình đã huấn luyện cũng không tự “quên” chỉ vì training file đã bị xóa. Sự minh bạch về **đã xử lý, đang chờ và không thể xác minh** chính là thành phần của quản trị dữ liệu an toàn.
-
-
-
-
-
-
-
+**Key takeaways:** *Deleting unneeded datasets* in analytics and AI governs **purpose, scope, and lifecycles**—never a blind storage-saving blitz dropping old-looking tables. Preserve justified holdings cleanly, dispose expired slices thoroughly, handle derived shadow copies, stop pipeline resurrection, and declare `"deleted"` strictly alongside scoped proof. Sets purged from active warehouses routinely persist in backups, vendors, notebooks, feature stores, and AI artifacts; equally, trained weights never automatically `"forget"` upon CSV deletion. Clarity around **resolved, pending, and unverifiable** states lies at the heart of trustworthy data governance.

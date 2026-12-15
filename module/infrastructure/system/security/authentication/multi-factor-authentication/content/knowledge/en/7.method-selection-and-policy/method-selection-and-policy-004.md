@@ -1,307 +1,307 @@
-# Chính sách ngoại lệ, phương thức dự phòng và nguy cơ hạ cấp bảo vệ
+# Exception Policies, Fallback Methods, and Downgrade Risks
 
-Một tổ chức yêu cầu quản trị viên đăng nhập bằng khóa bảo mật FIDO2 chống phishing. Khi mất khóa, quản trị viên gọi bộ phận hỗ trợ và được cấp quyền đăng nhập chỉ bằng mã SMS. Kẻ tấn công không cần vượt qua FIDO2: họ chỉ cần mạo danh người mất khóa, chiếm số điện thoại hoặc khai thác quy trình hỗ trợ. **Đường dự phòng yếu hơn có thể trở thành đường tấn công chính**, dù đăng nhập thông thường được bảo vệ rất tốt.
+An organization requires administrators to log in with a phishing-resistant FIDO2 security key. When a key is lost, the administrator calls support and is granted login access using only an SMS code. Attackers do not need to defeat FIDO2: they only need to impersonate someone who lost a key, hijack the phone number, or exploit the support process. **A weaker fallback path can become the primary attack vector**, even when normal login is strongly protected.
 
-Mặt khác, chính sách không cho phép bất kỳ phương án dự phòng nào cũng có vấn đề: người mất thiết bị, người không thể dùng sinh trắc học hoặc nhân viên xử lý sự cố hạ tầng có thể bị khóa khỏi hệ thống. Chính sách tốt phải giải quyết đồng thời **tính sẵn sàng, khả năng tiếp cận và mức bảo đảm xác thực**, chứ không chỉ ép mọi người dùng một phương thức.
+On the other hand, a policy allowing no fallback whatsoever also creates problems: users who lose devices, people unable to use biometrics, or staff responding to infrastructure incidents can be locked out of the system. A good policy must solve **availability, accessibility, and authentication assurance** together, rather than simply forcing everyone onto one method.
 
-Bài học thuộc chương **Lựa chọn phương thức và chính sách**, trong mô-đun `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` với mục tiêu hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan. Nội dung là bảo mật tổng quát, **không phụ thuộc ngôn ngữ lập trình, phần mềm hay nhà cung cấp cụ thể**.
+This lesson belongs to the **Method Selection and Policy** chapter in module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, aiming to understand the nature of multi-factor authentication and related factors. The content covers general security and is **independent of any specific programming language, software, or vendor**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **fallback**, **ngoại lệ**, **khôi phục tài khoản**, **xác thực nâng mức** và **truy cập khẩn cấp**.
-- Phát hiện đường hạ cấp bảo vệ từ FIDO2/passkey sang OTP, email, SMS hoặc thao tác hỗ trợ không đủ chặt chẽ.
-- Chọn phương thức thay thế dựa trên rủi ro tài khoản, quyền truy cập, mức xác thực và khả năng tiếp cận.
-- Xây dựng quy trình ngoại lệ có xác minh, phê duyệt, phạm vi giới hạn, thời hạn, ghi nhận và thu hồi.
-- Thiết kế phương án mất thiết bị và truy cập khẩn cấp mà không tạo cửa hậu thường trực.
-- Kiểm thử các đường đăng nhập, đăng ký lại MFA, phiên đang tồn tại và hoạt động khi nhà cung cấp danh tính gặp sự cố.
+- Distinguish **fallback**, **exception**, **account recovery**, **step-up authentication**, and **emergency (break-glass) access**.
+- Detect protection-downgrade paths from FIDO2/passkeys to OTP, email, SMS, or insufficiently strict support actions.
+- Select alternative methods based on account risk, access privileges, assurance level, and accessibility.
+- Build an exception workflow with verification, approval, restricted scope, expiration, logging, and revocation.
+- Design device-loss and emergency-access procedures without creating permanent backdoors.
+- Test login paths, MFA re-enrollment, existing sessions, and operations during identity provider outages.
 
-## 1. Bài toán cần giải: không chỉ có một đường đăng nhập
+## 1. The Problem to Solve: There Is Never Just One Login Path
 
-Một tài khoản thường có nhiều đường dẫn tới quyền truy cập:
+An account typically has multiple paths leading to access:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu truy cập tài khoản"] --> B{"Đường nào được sử dụng?"}
-    B --> C["Đăng nhập chính: FIDO2/passkey"]
-    B --> D["Phương thức dự phòng đã đăng ký"]
-    B --> E["Quên/mất mọi trình xác thực"]
-    B --> F["Ngoại lệ hoặc truy cập khẩn cấp"]
-    C --> G["Kiểm tra điều kiện chính sách"]
+    A["Account access request"] --> B{"Which path is used?"}
+    B --> C["Primary login: FIDO2/passkey"]
+    B --> D["Registered fallback method"]
+    B --> E["Forgot/lost all authenticators"]
+    B --> F["Exception or emergency access"]
+    C --> G["Check policy conditions"]
     D --> G
     E --> G
     F --> G
-    G --> H{"Mức bảo đảm, quyền và rủi ro phù hợp?"}
-    H -->|Có| I["Cấp đúng phạm vi truy cập"]
-    H -->|Không| J["Từ chối hoặc chỉ cho phép quy trình phục hồi hạn chế"]
+    G --> H{"Assurance, permissions, and risk appropriate?"}
+    H -->|Yes| I["Grant exact access scope"]
+    H -->|No| J["Deny or allow limited recovery workflow only"]
 ```
 
-Đánh giá bảo mật chỉ ở nhánh đăng nhập chính là chưa đủ. Một người tấn công thường lựa chọn **nhánh dễ vượt qua nhất mà vẫn đạt được mục tiêu**. Nếu đăng nhập bằng passkey yêu cầu thiết bị đáng tin nhưng quy trình “Tôi mất passkey” chỉ hỏi ngày sinh, giá trị phòng vệ của passkey bị suy giảm đáng kể.
+Evaluating security solely on the primary login branch is insufficient. An attacker usually picks **the easiest branch to bypass that still achieves their goal**. If passkey login requires a trusted device, yet the "I lost my passkey" flow only asks for date of birth, the defensive value of passkeys is severely degraded.
 
-Điều này không có nghĩa hệ thống phải cấm mọi phương án yếu hơn trong mọi hoàn cảnh. Nghĩa là **mỗi nhánh phải có chính sách quyền, kiểm tra và giới hạn riêng**, không tự động nhận toàn bộ đặc quyền của nhánh mạnh nhất.
+This does not mean systems must forbid all weaker methods in every circumstance. It means **each branch must have its own permission policy, verification, and limits**, rather than automatically inheriting all privileges of the strongest branch.
 
-## 2. Năm khái niệm không được đánh đồng
+## 2. Five Concepts That Must Not Be Conflated
 
-| Khái niệm | Khi nào xảy ra? | Mục tiêu | Câu hỏi kiểm soát |
+| Concept | When Does It Occur? | Goal | Control Question |
 | --- | --- | --- | --- |
-| **Phương thức dự phòng (*fallback*)** | Người dùng không thể hoặc không muốn dùng phương thức chính | Xác thực bằng trình xác thực khác đã được chấp nhận | Phương thức đó có đủ bảo đảm cho hành động yêu cầu không? |
-| **Ngoại lệ chính sách (*exception*)** | Trường hợp được phép tạm khác chính sách chuẩn | Duy trì công việc trong giới hạn đã phê duyệt | Ai duyệt, phạm vi nào, trong bao lâu và ai giám sát? |
-| **Khôi phục tài khoản (*account recovery*)** | Người dùng mất quyền kiểm soát các trình xác thực cần thiết | Thiết lập lại quyền sử dụng tài khoản và đăng ký yếu tố mới | Làm sao xác định người yêu cầu thực sự có quyền khôi phục? |
-| **Xác thực nâng mức (*step-up*)** | Phiên hiện tại chưa đủ mạnh hoặc chưa đủ mới cho thao tác nhạy cảm | Yêu cầu bằng chứng mạnh hơn hoặc xác thực lại | Yếu tố nào đã được kiểm tra, lúc nào, cho hành động gì? |
-| **Truy cập khẩn cấp (*break-glass*)** | Sự cố nghiêm trọng khiến luồng bình thường không khả dụng | Phục hồi dịch vụ thiết yếu trong điều kiện kiểm soát | Cơ chế khẩn cấp có hoạt động độc lập và được kiểm toán không? |
+| **Fallback method (*fallback*)** | User cannot or prefers not to use the primary method | Authenticate using another accepted authenticator | Does that method provide enough assurance for the requested action? |
+| **Policy exception (*exception*)** | Case permitted to temporarily deviate from standard policy | Maintain work within approved limits | Who approved it, what scope, for how long, and who monitors it? |
+| **Account recovery (*account recovery*)** | User loses control of required authenticators | Re-establish account control and enroll new factors | How is it verified that the requester truly has recovery authority? |
+| **Step-up authentication (*step-up*)** | Current session is not strong enough or fresh enough for a sensitive operation | Require stronger evidence or reauthentication | Which factors were verified, when, and for what action? |
+| **Emergency access (*break-glass*)** | Severe incident makes normal flows unavailable | Recover essential services under controlled conditions | Does the emergency mechanism operate independently and get audited? |
 
-**Fallback không đồng nghĩa ngoại lệ.** Một khóa bảo mật dự phòng đã đăng ký và đáp ứng cùng yêu cầu chống phishing có thể là phương thức bình thường, không cần nới chính sách. Ngược lại, việc tạm chấp nhận SMS để thay thế yêu cầu FIDO2 là **thay đổi mức bảo vệ** và phải được quyết định theo rủi ro, không âm thầm coi là tương đương.
+**Fallback does not equal exception.** A pre-registered backup security key meeting the same phishing-resistance requirements can be a normal method without relaxing policy. Conversely, temporarily accepting SMS instead of a FIDO2 requirement is a **change in protection level** and must be a risk decision, not silently treated as equivalent.
 
-**Recovery không đồng nghĩa cấp ngay một phiên đầy đủ.** Hệ thống có thể chỉ cho phép thực hiện bước **đăng ký lại trình xác thực**, rồi bắt buộc đăng nhập lại với mức bảo đảm yêu cầu trước khi truy cập tài nguyên.
+**Recovery does not mean immediately granting a full session.** The system may only allow performing **authenticator re-enrollment**, and then require logging in again at the required assurance level before accessing resources.
 
-## 3. Nhận diện nguy cơ hạ cấp bảo vệ
+## 3. Identifying Protection Downgrade Risks
 
-*Authentication downgrade* trong bài này là tình huống một yêu cầu đáng lẽ phải đáp ứng điều kiện xác thực mạnh lại được chấp nhận qua **một đường yếu hơn**, chẳng hạn do fallback, ngoại lệ, cấu hình không nhất quán hoặc quy trình khôi phục.
+In this lesson, *authentication downgrade* refers to a situation where a request that should meet strong authentication conditions is accepted via **a weaker path**, such as through fallback, exception, inconsistent configuration, or recovery procedures.
 
-Hạ cấp có thể là quyết định vận hành có kiểm soát trong tình huống đặc biệt; rủi ro xuất hiện khi hệ thống **không nhận biết, không giới hạn hoặc không giám sát** việc hạ mức bảo vệ.
+A downgrade can be a controlled operational decision in special situations; risk arises when the system **fails to recognize, restrict, or monitor** the reduction in protection level.
 
-### Ba dạng hạ cấp hay gặp
+### Three Common Types of Downgrade
 
-**1. Hạ cấp phương thức.** Dịch vụ yêu cầu xác thực chống phishing bằng FIDO2/WebAuthn, nhưng cho phép thay bằng mã email hoặc SMS mà vẫn cấp quyền tương đương. Mã OTP có thể bị phishing hoặc chiếm qua hộp thư/SIM.
+**1. Method downgrade.** A service requires phishing-resistant FIDO2/WebAuthn authentication, yet permits substituting email or SMS codes while granting equivalent privileges. OTP codes can be phished or intercepted via inbox/SIM compromise.
 
-**2. Hạ cấp quy trình.** Luồng đăng nhập chính được bảo vệ tốt, nhưng helpdesk có thể xóa MFA sau khi kiểm tra tên, ngày sinh hoặc thông tin hồ sơ dễ tìm. Kẻ tấn công không cần kiểm soát thiết bị xác thực đã đăng ký.
+**2. Process downgrade.** The primary login flow is well protected, but the helpdesk can clear MFA after checking name, date of birth, or easily discoverable profile info. Attackers do not need control of any registered authenticator.
 
-**3. Hạ cấp phạm vi.** Ngoại lệ được cấp để khôi phục truy cập trong một phiên hỗ trợ, nhưng lại vô hiệu MFA cho toàn tài khoản, mọi thiết bị hoặc cả nhóm người dùng, thậm chí không có ngày hết hạn.
+**3. Scope downgrade.** An exception is granted to restore access during a support session, yet disables MFA for the whole account, all devices, or an entire user group—sometimes without an expiration date.
 
-Một dạng khác là **hạ cấp theo kênh**: trang web yêu cầu MFA, nhưng một giao thức cũ, ứng dụng di động, API hoặc cửa đăng nhập quản trị vẫn cho phép mật khẩu đơn thuần. Chính sách phải đánh giá **mọi kênh đi vào cùng tài nguyên**.
+Another variant is **channel downgrade**: the website enforces MFA, while a legacy protocol, mobile app, API, or admin portal still permits password-only login. Policy must evaluate **every channel entering the same resource**.
 
-### Mô hình đường yếu nhất
+### Weakest-Link Model
 
 ```mermaid
 flowchart LR
-    ATT["Kẻ tấn công muốn chiếm tài khoản"] --> STRONG["Đăng nhập chính có FIDO2"]
-    ATT --> SUPPORT["Mạo danh để yêu cầu reset MFA"]
-    ATT --> EMAIL["Chiếm hộp thư khôi phục"]
-    ATT --> LEGACY["Tìm kênh đăng nhập cũ"]
-    STRONG --> GOOD["Khó dùng phishing thông thường"]
-    SUPPORT --> BYPASS["Nếu hỗ trợ thiếu kiểm soát"]
+    ATT["Attacker wants to take over account"] --> STRONG["Primary login has FIDO2"]
+    ATT --> SUPPORT["Impersonate user to request MFA reset"]
+    ATT --> EMAIL["Compromise recovery mailbox"]
+    ATT --> LEGACY["Find legacy login channel"]
+    STRONG --> GOOD["Resistant to typical phishing"]
+    SUPPORT --> BYPASS["If support lacks controls"]
     EMAIL --> BYPASS
     LEGACY --> BYPASS
-    BYPASS --> RISK["Có thể vượt qua chính sách mạnh"]
+    BYPASS --> RISK["Can bypass strong policy"]
 ```
 
-Đây là **mô hình đường tấn công**, không phải công thức xác suất. Mức bảo đảm thực tế còn phụ thuộc cách xác minh danh tính khi đăng ký, quyền của phiên được cấp, bảo vệ token và khả năng phát hiện/thu hồi sau đó.
+This is an **attack-path model**, not a probability formula. Actual assurance also depends on identity verification at enrollment, permissions of issued sessions, token protection, and subsequent detection/revocation capabilities.
 
-## 4. Mức bảo đảm của các phương thức dự phòng
+## 4. Assurance Levels of Fallback Methods
 
-Các phương thức khác nhau không có cùng khả năng chống phishing, chống sao chép và chống mất thiết bị.
+Different methods do not share the same resistance to phishing, cloning, and device loss.
 
-| Phương thức | Giá trị sử dụng làm dự phòng | Hạn chế cần ghi trong chính sách |
+| Method | Value as a Fallback | Limitations to Document in Policy |
 | --- | --- | --- |
-| **Khóa bảo mật FIDO2 thứ hai đã đăng ký** | Có thể duy trì xác thực chống phishing cho người mất khóa chính | Cần đăng ký trước, lưu an toàn và thu hồi khi bị mất |
-| **Passkey trên thiết bị tin cậy khác** | Cho phép tiếp tục đăng nhập mà không cần phương thức yếu hơn | Đánh giá user verification, bảo vệ thiết bị, đồng bộ và quy trình recovery |
-| **TOTP từ ứng dụng đã đăng ký** | Hữu ích khi không có khóa FIDO2 và vẫn cần yếu tố thứ hai | Mã có thể bị chuyển tiếp trong phishing; không tương đương phishing-resistant MFA |
-| **Push qua ứng dụng đã đăng ký** | Dễ dùng, có thể thêm number matching/ngữ cảnh | Nguy cơ MFA fatigue, phê duyệt nhầm hoặc đánh cắp thiết bị |
-| **SMS OTP** | Có thể phù hợp một số nhóm người dùng khi không có lựa chọn tốt hơn | SIM swap, phishing, chuyển số, vùng không có sóng; không tự đáp ứng chính sách chống phishing |
-| **Mã/link qua email** | Có ích trong một số luồng xác nhận hoặc recovery | Hộp thư có thể đã bị chiếm hoặc phụ thuộc cùng mật khẩu/phiên; không tự chứng minh yếu tố độc lập |
-| **Mã khôi phục một lần** | Cứu tài khoản khi mất thiết bị | Là bằng chứng nhạy cảm, có thể bị sao chép; bảo vệ và giới hạn như một đường phục hồi |
-| **Kiểm tra qua bộ phận hỗ trợ** | Xử lý trường hợp không còn phương thức tự phục vụ | Dễ bị social engineering; yêu cầu quy trình xác minh, phê duyệt, audit riêng |
+| **Second registered FIDO2 security key** | Can maintain phishing-resistant authentication when the primary key is lost | Must be pre-registered, stored safely, and revoked when lost |
+| **Passkey on another trusted device** | Allows continued login without falling back to a weaker method | Evaluate user verification, device protection, sync, and recovery flows |
+| **TOTP from a registered app** | Useful when no FIDO2 key is available and a second factor is still needed | Codes can be relayed in phishing; not equivalent to phishing-resistant MFA |
+| **Push via a registered app** | Easy to use, can add number matching/context | Risk of MFA fatigue, accidental approval, or device theft |
+| **SMS OTP** | May fit certain user groups when no better option exists | SIM swap, phishing, number porting, dead zones; does not meet phishing-resistant policy |
+| **Email code/link** | Helpful in some confirmation or recovery flows | Mailbox may be compromised or rely on the same password/session; not an independent factor by itself |
+| **Single-use recovery codes** | Rescues account when devices are lost | Sensitive proof, can be copied; protect and limit as a recovery path |
+| **Support verification** | Handles cases where no self-service method remains | Vulnerable to social engineering; requires dedicated verification, approval, and audit |
 
-**Một mã khôi phục không tự động là MFA.** Nó có thể là công cụ để mở một luồng phục hồi có giới hạn, nhưng không nhất thiết thay thế được hai loại yếu tố độc lập hoặc một trình xác thực chống phishing. Cách dùng phải do chính sách quy định rõ.
+**A recovery code is not automatically MFA.** It can serve as a tool to open a restricted recovery flow, but does not necessarily substitute for two independent factor categories or a phishing-resistant authenticator. Its usage must be explicitly governed by policy.
 
-### Đánh giá “đủ mạnh” không chỉ đếm yếu tố
+### Evaluating "Strong Enough" Is More Than Counting Factors
 
-Một quyết định nên xét đồng thời:
+A decision should evaluate simultaneously:
 
-- **Loại yếu tố:** kiến thức, sở hữu/kiểm soát, sinh trắc; có đủ độc lập theo thiết kế không?
-- **Chống phishing:** có ràng buộc bằng chứng với dịch vụ hợp lệ, như WebAuthn/FIDO2 triển khai đúng, hay mã có thể bị chuyển tiếp?
-- **Trạng thái trình xác thực:** đã đăng ký từ trước, còn được tin cậy, có dấu hiệu mất hoặc bị sao chép không?
-- **Mức tin cậy của việc khôi phục:** bằng chứng nào chứng minh người yêu cầu có quyền, có phụ thuộc cùng tài khoản đang bị nghi xâm phạm không?
-- **Quyền và tài nguyên:** đang truy cập dữ liệu thông thường, thao tác tài chính hay quyền quản trị?
-- **Độ mới của xác thực:** người dùng mới xác thực hay chỉ dùng một phiên cũ?
+- **Factor categories:** knowledge, possession/control, biometric; are they genuinely independent by design?
+- **Phishing resistance:** is proof bound to the legitimate service, such as properly implemented WebAuthn/FIDO2, or can codes be relayed?
+- **Authenticator state:** was it pre-registered, is it still trusted, are there signs of loss or duplication?
+- **Recovery trustworthiness:** what evidence proves the requester is authorized, and does it depend on the same suspected-compromised account?
+- **Permissions and resources:** accessing ordinary data, financial actions, or administrative privileges?
+- **Authentication freshness:** did the user just authenticate, or are they relying on an old session?
 
-Các mức bảo đảm theo NIST hoặc quy định ngành cần được áp dụng **đúng phiên bản tiêu chuẩn và hồ sơ tuân thủ cụ thể**. Không thể gắn nhãn “AAL2” hoặc “AAL3” cho cả tài khoản chỉ từ việc nhà cung cấp bật tùy chọn MFA.
+NIST or industry assurance levels must be applied per the **exact standard version and compliance profile**. You cannot label an entire account "AAL2" or "AAL3" simply because a vendor toggled an MFA option on.
 
-## 5. Bắt đầu chính sách bằng dữ liệu và rủi ro
+## 5. Start Policy with Data and Risk
 
-Thay vì quyết định “mọi người được dùng SMS khi mất khóa”, hãy lập **bảng chính sách theo nhóm tài khoản và hành động**.
+Rather than deciding "everyone gets SMS when they lose a key," build a **policy table by account tier and action**.
 
-| Nhóm rủi ro | Ví dụ | Đăng nhập thường lệ | Khi mất phương thức chính |
+| Risk Tier | Example | Routine Login | When Primary Method Is Lost |
 | --- | --- | --- | --- |
-| **Thông thường** | Người dùng đọc thông tin ít nhạy cảm | MFA phù hợp theo chính sách dịch vụ | Có thể dùng phương thức đã đăng ký khác hoặc recovery có kiểm soát |
-| **Nhạy cảm** | Hồ sơ cá nhân, tài chính, dữ liệu khách hàng | MFA mạnh, ưu tiên chống phishing nếu phù hợp rủi ro | Fallback có đánh giá; hạn chế thao tác nhạy cảm cho đến khi khôi phục bảo đảm |
-| **Đặc quyền** | Quản trị IAM, hệ thống, dữ liệu trọng yếu | Xác thực chống phishing và kiểm soát phiên tương ứng | Ưu tiên trình xác thực dự phòng cùng mức; nếu không có thì quy trình khẩn cấp/khôi phục riêng, không tự hạ xuống SMS |
+| **Standard** | User reading low-sensitivity information | Service-policy-compliant MFA | May use another registered method or controlled recovery |
+| **Sensitive** | Personal records, finance, customer data | Strong MFA, prefer phishing-resistant if risk warrants | Evaluated fallback; restrict sensitive actions until assured recovery |
+| **Privileged** | IAM, system, and critical data administration | Phishing-resistant auth and matching session controls | Prefer backup authenticator at same level; otherwise dedicated emergency/recovery flow, do not auto-downgrade to SMS |
 
-Bảng là **khung đánh giá**, không phải phân loại bắt buộc của một tiêu chuẩn. Những hệ thống có quy định pháp lý, yêu cầu khách hàng hoặc chuẩn ngành phải dùng tiêu chí cụ thể của họ.
+This table is an **evaluation framework**, not a mandatory classification from any single standard. Systems with legal regulations, customer mandates, or industry standards must use their specific criteria.
 
-### Giữ riêng “được xác minh” và “được phép”
+### Keep "Verified" Separate from "Authorized"
 
-Trong một luồng ngoại lệ, có thể người dùng được xác định là có quyền sở hữu tài khoản, nhưng **chưa có đủ mức xác thực** để truy cập tất cả tài nguyên.
+In an exception flow, a user might be verified as the account owner, yet **still lack sufficient authentication assurance** to access all resources.
 
-Ví dụ:
+Example:
 
 ```text
-Yêu cầu: mất khóa bảo mật, cần đăng ký lại khóa.
-Bằng chứng hiện có: đã qua quy trình recovery được phê duyệt.
-Quyền cấp tạm: chỉ vào trang quản lý trình xác thực.
-Không cấp tạm: truy xuất dữ liệu nhạy cảm, tạo API key, thay quyền người khác.
-Sau khi đăng ký khóa mới: yêu cầu xác thực lại theo chính sách chính.
+Request: security key lost, need to re-enroll a key.
+Current evidence: passed approved recovery workflow.
+Temporary permission: authenticator management page only.
+Not temporarily granted: sensitive data export, API key creation, altering others' roles.
+After enrolling new key: require reauthentication under primary policy.
 ```
 
-Đây là cách **khôi phục khả năng truy cập** mà không biến bằng chứng phục hồi thành phiên quản trị đầy đủ.
+This restores **access capability** without turning recovery evidence into a full administrative session.
 
-## 6. Thiết kế quy trình ngoại lệ có thể kiểm toán
+## 6. Designing an Auditable Exception Process
 
-Ngoại lệ là một **quyết định rủi ro có thời hạn**, không phải nút bật/tắt MFA theo yêu cầu của bất kỳ nhân viên hỗ trợ nào.
+An exception is a **time-bounded risk decision**, not an MFA on/off switch available to any support agent on demand.
 
-### 6.1. Các trường cần có trong yêu cầu
+### 6.1. Required Fields in a Request
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Người/tài khoản cần ngoại lệ | Xác định đúng đối tượng, tránh áp dụng cho nhóm rộng |
-| Lý do | Mất thiết bị, lỗi kỹ thuật, hạn chế khả năng tiếp cận, sự cố hệ thống |
-| Phương thức chính không sử dụng được | Để phân biệt lỗi tạm với trình xác thực bị mất/đánh cắp |
-| Tài nguyên và thao tác cần thực hiện | Giới hạn mức đặc quyền thực tế |
-| Bằng chứng đã xác minh quyền yêu cầu | Không tin dữ liệu do người yêu cầu tự khai báo một mình |
-| Phương thức thay thế được đề xuất | Đánh giá nguy cơ hạ cấp và độc lập yếu tố |
-| Người phê duyệt và người thực hiện | Phân tách trách nhiệm nếu mức rủi ro yêu cầu |
-| Thời điểm bắt đầu, hết hạn, điều kiện thu hồi | Tránh ngoại lệ tồn tại vô thời hạn |
-| Kế hoạch khôi phục chuẩn | Xác định khi nào phải đăng ký lại MFA và đóng ngoại lệ |
-| Log, cảnh báo và người theo dõi | Có bằng chứng thực hiện và khả năng ứng cứu |
+| Person/account needing exception | Identify exact target, avoid applying to broad groups |
+| Reason | Lost device, technical failure, accessibility limitation, system outage |
+| Unavailable primary method | Distinguish temporary glitch from lost/stolen authenticator |
+| Resources and actions needed | Constrain actual privilege scope |
+| Evidence verifying requester authority | Never trust self-reported requester claims alone |
+| Proposed alternative method | Assess downgrade risk and factor independence |
+| Approver and implementer | Segregation of duties if risk level demands |
+| Start time, expiration, revocation triggers | Prevent indefinite exceptions |
+| Standard recovery plan | Define when MFA must be re-enrolled and the exception closed |
+| Logs, alerts, and monitor owner | Provide operational evidence and incident response capability |
 
-Không ghi **mã OTP, recovery code, seed, private key hoặc mật khẩu** vào ticket để “làm bằng chứng”. Ticket nên chứa mã sự kiện, kết quả kiểm tra và tham chiếu được bảo vệ, không chứa chính bí mật xác thực.
+Never record **OTP codes, recovery codes, seeds, private keys, or passwords** in tickets as "proof." Tickets should hold event IDs, verification outcomes, and protected references, never the authentication secrets themselves.
 
-### 6.2. Quy trình ra quyết định
+### 6.2. Decision Workflow
 
 ```mermaid
 flowchart TD
-    A["Người dùng yêu cầu ngoại lệ"] --> B["Xác định danh tính/tài khoản và nguyên nhân"]
-    B --> C{"Có phương thức dự phòng đủ mạnh đã đăng ký?"}
-    C -->|Có| D["Dùng fallback bình thường, không tạo ngoại lệ"]
-    C -->|Không| E["Đánh giá rủi ro tài khoản và tài nguyên"]
-    E --> F{"Có thể phục hồi an toàn theo quy trình chuẩn?"}
-    F -->|Có| G["Recovery với quyền hạn chế"]
-    F -->|Không| H["Đề xuất ngoại lệ có scope, thời hạn, owner"]
-    H --> I{"Được người có thẩm quyền phê duyệt?"}
-    I -->|Không| X["Từ chối / nâng cấp xử lý sự cố"]
-    I -->|Có| J["Cấp quyền tạm tối thiểu, ghi audit và cảnh báo"]
-    J --> K["Đăng ký lại phương thức mạnh và xác minh"]
-    K --> L["Thu hồi ngoại lệ và phiên tạm, đóng hồ sơ"]
+    A["User requests exception"] --> B["Identify identity/account and cause"]
+    B --> C{"Registered backup method strong enough?"}
+    C -->|Yes| D["Use normal fallback, no exception created"]
+    C -->|No| E["Assess account and resource risk"]
+    E --> F{"Safe recovery possible via standard process?"}
+    F -->|Yes| G["Recovery with restricted permissions"]
+    F -->|No| H["Propose exception with scope, expiry, owner"]
+    H --> I{"Approved by authorized party?"}
+    I -->|No| X["Deny / escalate to incident handling"]
+    I -->|Yes| J["Grant minimal temporary access, log audit and alert"]
+    J --> K["Re-enroll strong method and verify"]
+    K --> L["Revoke exception and temp sessions, close record"]
     G --> K
 ```
 
-Các bước xác minh và phê duyệt cần **độc lập với kênh có thể đang bị tấn công**. Chẳng hạn không nên chỉ dựa vào email “Tôi mất điện thoại” gửi từ hộp thư có dấu hiệu bị chiếm, rồi cho đặt lại OTP qua chính email đó.
+Verification and approval steps must be **independent of any channel that may be under attack**. For instance, do not rely solely on an "I lost my phone" email sent from a potentially compromised mailbox and then reset OTP via that same email.
 
-### 6.3. Nguyên tắc hạn chế quyền
+### 6.3. Least-Scope Principles
 
-- **Theo cá nhân:** cấp cho tài khoản cụ thể, không miễn MFA cho một nhóm nếu chỉ một người gặp lỗi.
-- **Theo mục đích:** chỉ những hành động cần để giải quyết sự cố hoặc đăng ký trình xác thực mới.
-- **Theo thời gian:** ngoại lệ có ngày/giờ hết hạn hoặc điều kiện kết thúc rõ ràng; không mặc định gia hạn.
-- **Theo phạm vi:** nếu chỉ cần truy cập một ứng dụng, không mở toàn bộ hệ thống SSO hoặc mọi API.
-- **Theo giám sát:** ghi lại hoạt động, cảnh báo tới bên chịu trách nhiệm và có đường vô hiệu hóa ngay.
+- **Per individual:** issue to a specific account, not exempting a whole group when one person hits an issue.
+- **Per purpose:** only actions needed to resolve the issue or enroll a new authenticator.
+- **Per time:** exceptions have an explicit expiration date/time or termination condition; never auto-renew by default.
+- **Per scope:** if only one app is needed, do not open the entire SSO system or all APIs.
+- **Per monitoring:** log activity, alert responsible parties, and maintain an immediate kill switch.
 
-Ngưỡng thời gian không có một giá trị phù hợp cho mọi tổ chức. Một cửa sổ vài phút có thể hợp lý với cấp lại yếu tố; một sự cố diện rộng có thể cần cơ chế khác. **Chọn thời hạn theo rủi ro và nhu cầu đã xác minh**, không sao chép một con số từ ví dụ.
+Duration thresholds have no universal value for all organizations. A window of a few minutes may make sense for re-issuing a factor; a broad outage may need another mechanism. **Choose duration based on verified risk and need**, rather than copying a number from an example.
 
-### 6.4. Hết hạn ngoại lệ phải có hiệu lực thực sự
+### 6.4. Exception Expiration Must Actually Take Effect
 
-Xóa cờ `exempt_from_mfa` sau khi hết hạn **chưa đủ** nếu người dùng vẫn đang giữ một cookie hoặc access token cấp trong lúc ngoại lệ còn hiệu lực.
+Clearing an `exempt_from_mfa` flag upon expiration is **insufficient** if the user still holds a cookie or access token issued while the exception was active.
 
-Cần định nghĩa rõ:
+Explicitly define:
 
-1. Khi hết hạn, **không được phát thêm phiên mới** dựa trên ngoại lệ.
-2. Những phiên/token được cấp với mức xác thực hạ cấp phải được **hết hạn, thu hồi hoặc bị hạn chế** theo chính sách.
-3. Trước hành động đặc quyền, hệ thống phải kiểm tra **mức/độ mới xác thực** chứ không chỉ nhìn trạng thái đã đăng nhập.
-4. Ghi được bằng chứng ngoại lệ đã được đóng và người dùng đã trở lại chính sách chuẩn.
+1. Upon expiration, **no new sessions may be issued** under the exception.
+2. Sessions/tokens issued with downgraded authentication must be **expired, revoked, or restricted** per policy.
+3. Before privileged actions, the system must check **authentication level and freshness**, not merely logged-in status.
+4. Record proof that the exception was closed and the user returned to standard policy.
 
-Điều này đặc biệt quan trọng khi các ứng dụng liên kết SSO có vòng đời phiên riêng với nhà cung cấp danh tính.
+This is especially important when SSO-linked applications maintain separate session lifecycles from the identity provider.
 
-## 7. Bảo vệ luồng mất thiết bị và khôi phục tài khoản
+## 7. Protecting Lost-Device and Account Recovery Flows
 
-Đây là điểm kẻ tấn công thường nhắm vào vì người dùng hợp lệ cũng cần được giúp đỡ.
+Attackers frequently target this area because legitimate users genuinely need assistance.
 
-### 7.1. Khi người dùng vẫn có trình xác thực dự phòng
+### 7.1. When the User Still Has a Backup Authenticator
 
-Quy trình nên ưu tiên:
+The flow should prioritize:
 
-1. Người dùng dùng **khóa FIDO2 thứ hai hoặc passkey trên thiết bị tin cậy khác** đã đăng ký.
-2. Dịch vụ kiểm tra chính sách xác thực và quyền của người yêu cầu.
-3. Người dùng gỡ/thu hồi trình xác thực đã mất nếu cần; đăng ký phương thức thay thế mới.
-4. Dịch vụ thông báo các thay đổi bảo mật và xem xét phiên hiện có nếu thiết bị bị đánh cắp.
+1. User signs in with their **registered second FIDO2 key or passkey on another trusted device**.
+2. Service checks authentication policy and requester permissions.
+3. User removes/revokes the lost authenticator if needed; registers a new replacement method.
+4. Service notifies on security changes and reviews existing sessions if the device was stolen.
 
-Nếu fallback có cùng mức bảo đảm, không nhất thiết có ngoại lệ. Nhưng phải xác định **thiết bị dự phòng có còn an toàn và thuộc đúng người không**, nhất là khi cùng hệ sinh thái đồng bộ đã bị nghi xâm phạm.
+If the fallback has the same assurance level, an exception is not strictly required. Still, verify **whether the backup device remains safe and belongs to the right person**, especially if the same sync ecosystem is suspected compromised.
 
-### 7.2. Khi mất mọi trình xác thực
+### 7.2. When All Authenticators Are Lost
 
-Đây là **account recovery** với rủi ro cao hơn đăng nhập thường lệ. Hệ thống phải có quy trình xác minh quyền sở hữu tài khoản phù hợp mức rủi ro, không chỉ hỏi thông tin hồ sơ.
+This is **account recovery**, carrying higher risk than routine login. The system must verify account ownership commensurately with risk, rather than just asking profile questions.
 
-Những biện pháp có thể kết hợp:
+Combinable measures:
 
-- Sử dụng recovery code đã phát hành trước và được bảo vệ, với giới hạn thử, dùng một lần theo chính sách.
-- Kiểm tra những yếu tố hoặc kênh liên lạc **đã xác lập từ trước** mà chưa bị nghi chiếm.
-- Xác minh theo quy trình tổ chức có kiểm soát (ví dụ đối chiếu trực tiếp tại nơi làm việc), phù hợp quyền riêng tư và yêu cầu danh tính.
-- Áp dụng phê duyệt độc lập, thời gian chờ và thông báo qua kênh hiện có cho thay đổi có rủi ro cao.
-- Cấp **quyền phục hồi giới hạn** để đăng ký một trình xác thực mạnh mới, thay vì toàn quyền truy cập.
+- Using pre-issued, protected recovery codes with attempt limits and single-use enforcement per policy.
+- Checking **pre-established** factors or communication channels not suspected of compromise.
+- Verifying via controlled organizational processes (e.g., in-person verification at the workplace), respecting privacy and identity requirements.
+- Applying independent approval, waiting periods, and notifications to existing channels for high-risk changes.
+- Granting **restricted recovery permissions** solely to enroll a new strong authenticator, rather than full access.
 
-Không biện pháp đơn lẻ nào luôn đủ. Việc có một quản lý xác nhận danh tính qua chat, một bức ảnh giấy tờ hoặc câu hỏi cá nhân **không mặc nhiên** đáp ứng mức bảo đảm mà chính sách yêu cầu.
+No single measure is always sufficient. A manager confirming identity over chat, a photo of an ID document, or personal knowledge questions **does not inherently** satisfy the assurance level required by policy.
 
-### 7.3. Nếu thiết bị bị đánh cắp chứ không chỉ bị mất
+### 7.3. If the Device Was Stolen Rather Than Just Lost
 
-Ngoài đăng ký lại, cần đánh giá:
+Beyond re-enrollment, assess:
 
-- Người khác có thể mở khóa thiết bị hoặc dùng trình xác thực đã đăng ký không?
-- Các phiên ứng dụng đã đăng nhập trên thiết bị còn hiệu lực không?
-- Có dấu hiệu thêm một trình xác thực khác, đổi email hoặc tạo API key không?
-- Có cần thu hồi phiên, refresh token, credential cũ và thông báo sự cố không?
+- Can someone else unlock the device or use registered authenticators?
+- Are logged-in application sessions on that device still active?
+- Are there signs of another authenticator added, email changed, or API keys created?
+- Should sessions, refresh tokens, and old credentials be revoked and an incident reported?
 
-**Thu hồi một passkey hoặc OTP seed không tự chấm dứt mọi phiên đã được cấp trước đó.** Vòng đời phiên là một phần của kế hoạch xử lý.
+**Revoking a passkey or OTP seed does not automatically terminate previously issued sessions.** Session lifecycle management is part of the response plan.
 
-## 8. Ngoại lệ khẩn cấp (*break-glass*) khác với hỗ trợ hằng ngày
+## 8. Emergency Exceptions (*Break-Glass*) Differ from Daily Support
 
-Truy cập khẩn cấp tồn tại để xử lý tình huống nghiêm trọng như hệ thống xác thực tập trung bị gián đoạn, nhà cung cấp MFA không sẵn sàng hoặc một sự cố yêu cầu khôi phục quyền vận hành thiết yếu.
+Emergency access exists to handle severe events such as centralized authentication outages, MFA provider unavailability, or an incident requiring restoration of essential operational access.
 
-**Không dùng break-glass như phương thức dự phòng tiện lợi mỗi khi người dùng làm thất lạc điện thoại.** Nó cần quy trình và mức giám sát riêng.
+**Do not use break-glass as a convenient fallback every time a user misplaces a phone.** It requires its own workflow and level of oversight.
 
-### Thiết kế một đường khẩn cấp có kiểm soát
+### Designing a Controlled Emergency Path
 
-| Khía cạnh | Câu hỏi và nguyên tắc |
+| Aspect | Questions and Principles |
 | --- | --- |
-| **Độc lập hạ tầng** | Nếu IdP/MFA chính bị lỗi, đường khẩn cấp có phụ thuộc hoàn toàn vào chính hệ thống đang lỗi không? |
-| **Phạm vi quyền** | Chỉ cấp quyền cần để phục hồi, không biến thành tài khoản chia sẻ dùng hàng ngày |
-| **Lưu giữ bí mật** | Thông tin khẩn cấp được bảo vệ, kiểm kê và truy cập theo quy trình đã duyệt như thế nào? |
-| **Điều kiện kích hoạt** | Sự cố nào đủ điều kiện; ai xác nhận và ai phê duyệt? |
-| **Giám sát và cảnh báo** | Mọi lần sử dụng có thông báo, audit và được rà soát sau sự kiện không? |
-| **Khôi phục sau dùng** | Có thay/thu hồi credential, kết thúc phiên, rà soát thay đổi và đóng incident không? |
-| **Diễn tập** | Đường truy cập có được thử an toàn định kỳ mà không làm lộ credential không? |
+| **Infrastructure independence** | If the primary IdP/MFA fails, does the emergency path depend entirely on the failing system? |
+| **Permission scope** | Grant only permissions needed to recover; do not turn it into a shared daily account |
+| **Secret storage** | How are emergency credentials protected, inventoried, and accessed under approved procedures? |
+| **Activation criteria** | What incident qualifies; who confirms and who approves? |
+| **Monitoring and alerts** | Is every use alerted, audited, and reviewed post-event? |
+| **Post-use recovery** | Are credentials rotated/revoked, sessions terminated, changes reviewed, and the incident closed? |
+| **Drills** | Is the path safely tested periodically without exposing credentials? |
 
-Trong một số kiến trúc, tài khoản khẩn cấp có thể không dùng cùng yếu tố hoặc cùng nhà cung cấp MFA như tài khoản thông thường để tránh **phụ thuộc chung**. Nhưng điều đó **không có nghĩa bỏ mọi yếu tố bảo vệ**: phải có kiểm soát thay thế mạnh và phù hợp mô hình rủi ro, như phương thức xác thực độc lập, bảo quản an toàn, phê duyệt và giám sát.
+In some architectures, emergency accounts may avoid the same MFA factor or provider as regular accounts to avoid **common-mode dependencies**. However, that **does not mean dropping all protections**: strong alternative controls aligned with the threat model are required, such as independent authentication, secure storage, approval, and monitoring.
 
-### Nguy cơ tài khoản khẩn cấp trở thành cửa hậu
+### Risk of Emergency Accounts Becoming Backdoors
 
-Một tài khoản break-glass không được giám sát có thể bị lạm dụng lâu dài. Cần phát hiện các dấu hiệu:
+An unmonitored break-glass account can be abused long-term. Detect warning signs:
 
-- Đăng nhập khi không có sự cố hợp lệ.
-- Sử dụng ngoài cửa sổ được phê duyệt.
-- Tạo thêm tài khoản, credential hoặc quyền truy cập vĩnh viễn.
-- Không thu hồi phiên/khóa sau khi hoàn tất phục hồi.
-- Tài khoản khẩn cấp được dùng cho công việc hằng ngày để tránh MFA.
+- Logins when no valid incident exists.
+- Usage outside approved windows.
+- Creation of additional accounts, credentials, or permanent privileges.
+- Failure to revoke sessions/keys after recovery completes.
+- Break-glass account used for daily tasks to skip MFA.
 
-Sau mỗi lần sử dụng, phải rà soát **hành động thực hiện, ảnh hưởng, phiên còn tồn tại và trạng thái bảo vệ trở lại**.
+After every use, review **actions performed, impact, remaining sessions, and restored security posture**.
 
-## 9. Phương thức thay thế cho khả năng tiếp cận
+## 9. Alternative Methods for Accessibility
 
-Không phải mọi người đều có thể dùng sinh trắc học, nhận SMS, mang điện thoại thông minh hoặc chạm một loại khóa bảo mật. Nếu ép một phương thức duy nhất, người dùng hợp lệ có thể bị loại trừ hoặc tìm cách dùng chung tài khoản.
+Not everyone can use biometrics, receive SMS, carry a smartphone, or tap a particular security key form factor. Mandating one single method can lock out legitimate users or push them toward account sharing.
 
-**Khả năng tiếp cận cần được thiết kế từ đầu**, không nên xem là “ngoại lệ bảo mật” vô thời hạn chỉ vì người dùng có hạn chế về thiết bị hoặc thao tác.
+**Accessibility must be designed in from the start**, rather than treated as an indefinite "security exception" simply because a user has device or physical constraints.
 
-Ví dụ lựa chọn:
+Example options:
 
-- Trình xác thực FIDO2 có **PIN** thay cho vân tay nếu phù hợp.
-- Khóa bảo mật với hình thức kết nối và thao tác tương thích khả năng của người dùng.
-- Passkey trên thiết bị khác đã đăng ký, với bảo vệ người dùng và thiết bị phù hợp.
-- Phương thức dự phòng được tổ chức đánh giá và đáp ứng yêu cầu công việc, cùng các kiểm soát bù khi cần.
+- FIDO2 authenticators with a **PIN** instead of fingerprint where appropriate.
+- Security keys with form factors and interaction modes matching the user's abilities.
+- Passkeys on another registered device with proper user and device protection.
+- Organization-evaluated fallback methods meeting work requirements, paired with compensating controls if needed.
 
-Một hệ thống tốt cung cấp **nhiều con đường đủ bảo đảm** thay vì một đường mạnh và một “cửa hậu” yếu. Người dùng không nên buộc phải tiết lộ tình trạng sức khỏe hoặc đặc điểm nhạy cảm cho nhiều bên để xin một phương thức tương đương đã được chính sách cho phép.
+A well-designed system provides **multiple sufficiently assured paths** rather than one strong path and one weak "backdoor." Users should not be forced to disclose health conditions or sensitive traits to multiple parties just to request an already policy-approved equivalent method.
 
-## 10. Chính sách dưới dạng hợp đồng quyết định
+## 10. Policy as a Decision Contract
 
-Một nhóm bảo mật có thể mô tả yêu cầu ở mức khái niệm, độc lập sản phẩm:
+A security team can describe requirements conceptually, independent of product:
 
 ```yaml
-# Ví dụ chính sách minh họa, KHÔNG phải cấu hình mặc định của IdP
+# Illustrative policy example, NOT a default IdP configuration
 policy: privileged-operations
 protected_actions:
   - manage_identity_providers
@@ -327,178 +327,178 @@ audit:
   never_record_otp_or_recovery_secrets: true
 ```
 
-Ví dụ trên là **tài liệu chính sách**, không phải cú pháp có thể nhập nguyên vào một sản phẩm IAM bất kỳ. Những từ như `organization_defined` đòi hỏi tổ chức xác định điều kiện cụ thể trước khi thực thi.
+The above example is **policy documentation**, not syntax to paste verbatim into any IAM product. Terms like `organization_defined` require the organization to specify concrete conditions before enforcement.
 
-### Quy tắc quyết định có thể đọc được
+### Human-Readable Decision Rules
 
 ```text
-Nếu phương thức hiện tại đáp ứng yêu cầu bảo đảm của hành động:
-    Cho phép nếu tài khoản cũng có đúng quyền truy cập.
-Ngược lại, nếu có fallback đã đăng ký đáp ứng cùng yêu cầu:
-    Yêu cầu xác thực bằng fallback đó.
-Ngược lại, nếu người dùng cần recovery:
-    Chỉ cho phép luồng khôi phục có xác minh, phạm vi hạn chế.
-Ngược lại, nếu có ngoại lệ đã được duyệt và còn hiệu lực:
-    Chỉ cấp quyền đúng scope/thời hạn của ngoại lệ.
-Ngược lại:
-    Từ chối và cung cấp đường hỗ trợ chính thức.
+If current method satisfies the action's assurance requirement:
+    Allow if the account also holds the proper authorization.
+Else if a registered fallback satisfies the same requirement:
+    Require authentication with that fallback.
+Else if the user needs recovery:
+    Allow only a verified, restricted-scope recovery flow.
+Else if an approved, unexpired exception exists:
+    Grant only the exact scope/duration of the exception.
+Else:
+    Deny and provide the official support channel.
 ```
 
-Một hệ thống triển khai cần bảo đảm **quyết định này được kiểm tra ở nơi bảo vệ tài nguyên**, không chỉ bằng việc ẩn nút trên giao diện. Nếu UI chặn mà API vẫn cho hành động đặc quyền, chính sách chưa được cưỡng chế.
+An implementation must ensure **this decision is enforced where the resource is protected**, not merely by hiding buttons in the UI. If the UI blocks an action while the API still permits the privileged operation, the policy is not enforced.
 
-### Phân biệt xác thực lại với đổi phương thức
+### Distinguishing Reauthentication from Switching Methods
 
-Khi thao tác nhạy cảm đòi **xác thực mới hơn**, cần dùng thông tin thời điểm và phương thức xác thực thực sự được IdP/RP xác minh. Một phiên mở từ hôm trước không trở nên “mới” chỉ nhờ tải lại trang.
+When a sensitive operation requires **fresher authentication**, rely on authentication timestamps and methods genuinely verified by the IdP/RP. A session opened yesterday does not become "fresh" just by refreshing the page.
 
-Nếu dùng SSO/OIDC, có thể có những thông tin như `auth_time`, `acr`, `amr` tùy giao thức và thỏa thuận giữa các bên. **Không tin giá trị do client tự khai báo**, và đừng cho rằng tên claim hiện diện đồng nghĩa đã đáp ứng chính sách nếu chưa kiểm tra issuer, audience và ngữ nghĩa được cam kết.
+With SSO/OIDC, fields like `auth_time`, `acr`, and `amr` may be available depending on protocol and bilateral agreements. **Never trust self-asserted client values**, and do not assume a claim name's presence proves policy compliance without checking issuer, audience, and agreed semantics.
 
-## 11. Kiểm thử để phát hiện hạ cấp không chủ ý
+## 11. Testing to Catch Unintended Downgrades
 
-Kiểm thử ngoại lệ không chỉ kiểm tra người hợp lệ có lấy lại tài khoản được hay không; cần xác minh **người không đủ điều kiện không nhận được quyền cao hơn**. Dùng tài khoản thử và môi trường được cấp phép, không giả mạo yêu cầu hỗ trợ thực của người khác.
+Exception testing does not just verify whether legitimate users can regain access; it must verify that **unqualified actors do not receive higher privileges**. Use test accounts and authorized environments; never impersonate real support requests for other people.
 
-| Tình huống thử | Kết quả cần có |
+| Test Case | Required Outcome |
 | --- | --- |
-| Người dùng có khóa dự phòng đã đăng ký | Có thể dùng fallback phù hợp mà không tắt yêu cầu MFA của tài khoản |
-| Người mất mọi yếu tố, chưa qua recovery | Không cấp phiên đầy đủ chỉ qua một mã email hoặc lời tự khai |
-| Người dùng hoàn thành recovery hạn chế | Chỉ được đăng ký lại trình xác thực, chưa được dùng chức năng đặc quyền nếu thiếu xác thực chính |
-| Nhân viên hỗ trợ không có quyền duyệt | Không thể tự tạo ngoại lệ hoặc xóa MFA bằng thao tác đơn lẻ |
-| Ngoại lệ chỉ cho một ứng dụng | API/ứng dụng khác không tự chấp nhận ngoại lệ |
-| Ngoại lệ đã hết hạn | Không phát sinh phiên mới dựa vào ngoại lệ; phiên tạm cũ được xử lý theo chính sách |
-| Một phương thức kém chống phishing được dùng | Không qua được gate bắt buộc phishing-resistant cho hành động đặc quyền |
-| Phương thức chính bị mất và có dấu hiệu đánh cắp thiết bị | Kiểm tra credential/phiên bị ảnh hưởng và các thay đổi bảo mật đáng ngờ |
-| IdP hoặc MFA chính bị gián đoạn | Quy trình khẩn cấp hoạt động theo thiết kế và có audit, không mở cửa mặc định cho mọi tài khoản |
-| Giao diện chặn nhưng API được gọi trực tiếp | API thực thi cùng chính sách, không cấp quyền vượt qua |
-| Người dùng dùng công cụ hỗ trợ tiếp cận | Có phương thức an toàn khả dụng, không buộc rơi vào cửa hậu yếu |
+| User has a registered backup key | Can use eligible fallback without disabling account MFA requirements |
+| User lost all factors, has not passed recovery | Full session not issued solely via an email code or self-assertion |
+| User completes restricted recovery | Can only re-enroll an authenticator; cannot use privileged functions lacking primary auth |
+| Support agent lacks approval authority | Cannot unilaterally create exceptions or clear MFA |
+| Exception scoped to one app | Other APIs/apps do not automatically accept the exception |
+| Expired exception | No new sessions issued under exception; old temp sessions handled per policy |
+| Less phishing-resistant method used | Fails mandatory phishing-resistant gate for privileged actions |
+| Primary method lost with signs of device theft | Affected credentials/sessions checked along with suspicious security changes |
+| Primary IdP or MFA outage | Emergency process operates as designed with audit, without opening a default gate for all accounts |
+| UI blocks, yet API called directly | API enforces the exact same policy, no bypass granted |
+| User uses assistive technology | Safe usable method available, not forced into a weak backdoor |
 
-### Bằng chứng nên lưu
+### Evidence to Retain
 
-Giữ mã yêu cầu, tài khoản/phạm vi đã che thông tin không cần thiết, lý do, kết quả xác minh quyền, người duyệt, thời gian, thao tác được cấp, sự kiện sử dụng, thời điểm đóng và kết quả thu hồi. Không lưu mã OTP, QR cấp phát, recovery code hoặc token phiên trong báo cáo.
+Keep request ID, minimized account/scope info, reason, authority verification result, approver, timestamps, granted operations, usage events, closure timestamp, and revocation results. Do not store OTP codes, provisioning QR codes, recovery codes, or session tokens in reports.
 
-Theo dõi thêm **số ngoại lệ còn hoạt động, ngoại lệ quá hạn, tần suất recovery, phương thức dự phòng được dùng, số phiên đặc quyền phát sinh từ ngoại lệ và tỷ lệ sự cố liên quan helpdesk**. Chỉ số cần được diễn giải cẩn trọng để không biến nhu cầu hỗ trợ hợp lệ thành dấu hiệu gian lận mặc định.
+Also track **active exceptions, overdue exceptions, recovery frequency, fallback methods used, privileged sessions spawned by exceptions, and helpdesk-related incident rates**. Metrics must be interpreted carefully so legitimate support needs are not treated automatically as fraud indicators.
 
-## 12. Tình huống thực tế: mất khóa FIDO2 trong ca trực
+## 12. Real-World Scenario: Lost FIDO2 Key While On-Call
 
-### Bối cảnh
+### Context
 
-Một quản trị viên chịu trách nhiệm khắc phục gián đoạn dịch vụ nhưng mất khóa bảo mật chính. Tài khoản có quyền thay đổi cấu hình hệ thống và chính sách yêu cầu xác thực chống phishing.
+An administrator responsible for resolving a service outage loses their primary security key. The account can alter system configuration and policy requires phishing-resistant authentication.
 
-### Phương án A — Có khóa dự phòng
+### Option A — Has a Backup Key
 
-Quản trị viên sử dụng khóa dự phòng đã đăng ký và đáp ứng chính sách; hệ thống cho đăng nhập bình thường, sau đó thu hồi khóa bị mất và đăng ký khóa mới với xác thực lại phù hợp.
+The administrator uses a pre-registered backup key meeting policy; the system permits normal login, then revokes the lost key and enrolls a new key with proper reauthentication.
 
-**Đánh giá:** đây là fallback được thiết kế tốt, không cần hạ yêu cầu chống phishing.
+**Assessment:** this is a well-designed fallback requiring no downgrade of phishing resistance.
 
-### Phương án B — Không còn phương thức tương đương
+### Option B — No Equivalent Method Remains
 
-Nhóm vận hành cân nhắc:
+Operations considers:
 
-1. Xác minh sự cố và quyền của người yêu cầu qua **quy trình độc lập**, không chỉ qua email hoặc câu trả lời thông tin hồ sơ.
-2. Xem có thể sử dụng tài khoản khẩn cấp **đã chuẩn bị và kiểm soát riêng** để phục hồi dịch vụ hay không.
-3. Nếu bắt buộc cấp ngoại lệ, xác định chính xác **tài nguyên, thao tác, thời hạn và người phê duyệt**; không biến cả tài khoản thành “không cần MFA”.
-4. Giám sát mọi thao tác trong thời gian ngoại lệ; hạn chế tạo credential/quyền vĩnh viễn nếu không cần thiết.
-5. Khôi phục trình xác thực mạnh, thu hồi ngoại lệ và phiên liên quan, rà soát hành động sau sự cố.
+1. Verifying the incident and requester's authority via an **independent process**, not just email or profile-question answers.
+2. Checking whether a **separately prepared and controlled** emergency account can be used to restore service.
+3. If an exception is unavoidable, defining exact **resources, operations, duration, and approver**; never turning the entire account into "MFA not required."
+4. Monitoring every action during the exception window; avoiding creating permanent credentials/privileges unless strictly needed.
+5. Restoring strong authenticators, revoking the exception and related sessions, and reviewing actions post-incident.
 
-**Đánh giá:** đây là quyết định rủi ro khẩn cấp, không phải phương thức đăng nhập thường lệ. Nếu chính sách hoặc quy định **không cho phép hạ mức xác thực** cho tài nguyên đó, phải dùng một con đường khẩn cấp đáp ứng kiểm soát tương ứng hoặc từ chối đến khi có phương án hợp lệ.
+**Assessment:** this is an emergency risk decision, not a routine login path. If policy or regulation **prohibits lowering authentication level** for that resource, an emergency path meeting equivalent controls must be used, or access denied until a valid method is available.
 
-### Phương án C — Helpdesk gửi SMS để “thay FIDO2”
+### Option C — Helpdesk Sends SMS to "Replace FIDO2"
 
-Nếu SMS được chấp nhận như điều kiện duy nhất để có lại quyền quản trị, kẻ tấn công có thể nhắm vào việc chiếm số hoặc mạo danh chủ tài khoản. Không nên xem đây là giải pháp tương đương chỉ vì SMS cũng là một loại OTP. **Tính chống phishing và ràng buộc với trình xác thực đã đăng ký là những thuộc tính khác nhau.**
+If SMS is accepted as the sole condition to regain admin privileges, an attacker can target number hijacking or impersonation. Do not treat this as an equivalent solution merely because SMS is also a type of OTP. **Phishing resistance and binding to a registered authenticator are distinct properties.**
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Sai lầm | Hệ quả | Hướng khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| “Có MFA ở luồng chính là đủ” | Recovery hoặc API cũ vẫn cho vào | Kiểm kê mọi đường truy cập và các mức bảo đảm |
-| Cho SMS/email thay thế FIDO2 cho mọi tài khoản | Mất thuộc tính chống phishing của chính sách | Ưu tiên fallback cùng mức hoặc recovery hạn chế |
-| Dùng câu hỏi bí mật/ngày sinh để gỡ MFA | Dễ bị mạo danh qua thông tin công khai | Xác minh quyền phục hồi theo quy trình độc lập |
-| Xem recovery code là phiên quản trị đầy đủ | Bằng chứng dự phòng bị nâng quyền không cần thiết | Giới hạn quyền phục hồi và xác thực lại |
-| Ngoại lệ không có ngày hết hạn | Trở thành bypass thường trực | Thời hạn, owner và kiểm tra tự động |
-| Tắt MFA cho nhóm để hỗ trợ một cá nhân | Mở rộng phạm vi rủi ro | Ngoại lệ đúng tài khoản và hành động |
-| Chỉ đổi cờ chính sách, không xử lý phiên tạm | Token hạ cấp có thể tiếp tục hoạt động | Thu hồi/giới hạn các phiên và token liên quan |
-| Đăng ký khóa mới không yêu cầu xác minh | Kẻ chiếm phiên có thể gắn khóa của họ | Step-up, kiểm soát thay đổi và thông báo |
-| Break-glass dùng hằng ngày | Mất giám sát, dễ lạm dụng | Cơ chế riêng, chỉ khi có sự cố và kiểm toán sau dùng |
-| Đường khẩn cấp phụ thuộc hoàn toàn IdP đang lỗi | Khi có sự cố thì không truy cập được | Thiết kế và diễn tập theo kịch bản gián đoạn |
-| Chỉ ẩn nút chức năng trong UI | API vẫn có thể bị gọi trực tiếp | Cưỡng chế chính sách tại điểm cấp quyền |
-| Bắt buộc sinh trắc mà không có lựa chọn tương đương | Loại trừ người dùng, gây chia sẻ tài khoản | Phương thức thay thế đủ bảo đảm và tiếp cận được |
+| "Having MFA on the main flow is enough" | Recovery or legacy APIs still let attackers in | Inventory all access paths and assurance levels |
+| Allowing SMS/email to replace FIDO2 for all accounts | Loses policy's phishing-resistant property | Prefer same-level fallback or restricted recovery |
+| Using security questions/DOB to clear MFA | Easily impersonated via public info | Verify recovery authority via independent workflow |
+| Treating a recovery code as a full admin session | Backup proof unnecessarily elevated | Restrict recovery permissions and require reauthentication |
+| Exceptions without expiration dates | Becomes a permanent bypass | Expiration, owner, and automated checks |
+| Disabling MFA for a group to help one individual | Expands risk blast radius | Scope exceptions to exact account and action |
+| Changing only a policy flag, ignoring temp sessions | Downgraded tokens can keep working | Revoke/restrict related sessions and tokens |
+| Enrolling a new key without verification | Session hijacker can bind their own key | Step-up, change controls, and notifications |
+| Break-glass used daily | Loses oversight, easily abused | Dedicated mechanism, incident-only, post-use audit |
+| Emergency path depends completely on failing IdP | Inaccessible during an outage | Design and drill against outage scenarios |
+| Only hiding buttons in the UI | API can still be called directly | Enforce policy at the authorization decision point |
+| Mandating biometrics with no equivalent option | Excludes users, drives account sharing | Provide sufficiently assured, accessible alternatives |
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercises
 
-**Câu 1.** Một tổ chức yêu cầu khóa FIDO2 cho quản trị viên nhưng cho phép mã SMS khi người dùng bấm “Tôi quên khóa”. Vì sao đây là nguy cơ hạ cấp?
+**Q1.** An organization requires FIDO2 keys for admins but permits SMS codes when clicking "I forgot my key." Why is this a downgrade risk?
 
-**Gợi ý đáp án:** SMS không có cùng khả năng chống phishing và có nguy cơ SIM swap. Nếu vẫn cấp toàn quyền quản trị, kẻ tấn công có thể bỏ qua FIDO2 bằng con đường yếu hơn.
+**Answer hint:** SMS lacks the same phishing resistance and carries SIM-swap risk. If full admin privileges are still granted, attackers can bypass FIDO2 via the weaker path.
 
-**Câu 2.** Người dùng mất khóa chính nhưng có một khóa FIDO2 dự phòng đã đăng ký. Có nhất thiết phải tạo ngoại lệ chính sách không?
+**Q2.** A user loses their primary key yet has a registered backup FIDO2 key. Is creating a policy exception strictly necessary?
 
-**Gợi ý đáp án:** Không. Nếu khóa dự phòng đáp ứng các yêu cầu xác thực và còn đáng tin, đó là fallback bình thường, không cần hạ mức bảo vệ.
+**Answer hint:** No. If the backup key meets authentication requirements and remains trusted, that is a normal fallback requiring no reduction in protection.
 
-**Câu 3.** Người dùng cung cấp recovery code hợp lệ. Hệ thống có thể mặc định cấp toàn bộ quyền quản trị không?
+**Q3.** A user supplies a valid recovery code. Can the system grant full administrative privileges by default?
 
-**Gợi ý đáp án:** Không. Quyền được cấp phụ thuộc chính sách; recovery code có thể chỉ cho phép đăng ký lại yếu tố mạnh và yêu cầu xác thực lại trước thao tác đặc quyền.
+**Answer hint:** No. Granted permissions depend on policy; a recovery code may only allow re-enrolling a strong factor and require reauthentication before privileged actions.
 
-**Câu 4.** Ngoại lệ MFA hết hạn nhưng access token phát trong thời gian ngoại lệ vẫn còn được API chấp nhận. Chính sách đã hết hiệu lực thật chưa?
+**Q4.** An MFA exception expired, yet an access token issued during the exception is still accepted by an API. Has the policy truly taken effect?
 
-**Gợi ý đáp án:** Chưa hoàn toàn. Cần xử lý các phiên/token đã cấp và thực thi mức bảo đảm tại API hoặc tài nguyên bảo vệ.
+**Answer hint:** Not fully. Issued sessions/tokens must be handled and assurance levels enforced at the API or protected resource.
 
-**Câu 5.** Nhân viên hỗ trợ nhận email từ tài khoản đã bị nghi xâm phạm, yêu cầu xóa MFA ngay. Email có phải bằng chứng đủ không?
+**Q5.** A support agent receives an email from an account suspected of compromise, requesting immediate MFA removal. Is the email sufficient proof?
 
-**Gợi ý đáp án:** Không. Kênh có thể đang bị chiếm; cần quy trình xác minh quyền độc lập với chính kênh ấy và kiểm soát phê duyệt theo rủi ro.
+**Answer hint:** No. The channel may be compromised; an authority verification process independent of that channel and risk-based approval controls are needed.
 
-**Câu 6.** Một tổ chức có tài khoản break-glass duy nhất nhưng nó cũng phụ thuộc hoàn toàn vào nhà cung cấp MFA đang bị lỗi. Vấn đề là gì?
+**Q6.** An organization has a single break-glass account, but it depends entirely on the currently failing MFA provider. What is the issue?
 
-**Gợi ý đáp án:** Phụ thuộc chung khiến đường khẩn cấp không thực hiện được nhiệm vụ. Cần phương án độc lập được bảo vệ, giám sát và diễn tập phù hợp.
+**Answer hint:** Common-mode dependency prevents the emergency path from doing its job. An independent, properly protected, monitored, and drilled mechanism is required.
 
-**Câu 7.** Một người không thể dùng vân tay do điều kiện công việc. Họ có phải xin ngoại lệ vĩnh viễn bỏ MFA không?
+**Q7.** Someone cannot use fingerprints due to workplace conditions. Must they request a permanent exemption from MFA?
 
-**Gợi ý đáp án:** Không. Nên cung cấp phương thức phù hợp như trình xác thực dùng PIN hoặc khóa bảo mật khác, đáp ứng cùng yêu cầu bảo đảm nếu khả thi.
+**Answer hint:** No. Provide a suitable method such as a PIN-based authenticator or alternative security key meeting the same assurance requirements where feasible.
 
-**Câu 8.** UI yêu cầu step-up trước khi tạo API key, nhưng gọi API trực tiếp với phiên cũ vẫn tạo được. Đây là lỗi gì?
+**Q8.** The UI requires step-up before creating an API key, yet calling the API directly with an old session still succeeds. What flaw is this?
 
-**Gợi ý đáp án:** Chính sách chỉ tồn tại ở giao diện; điểm cấp quyền phía API chưa kiểm tra mức/độ mới xác thực và quyền thao tác.
+**Answer hint:** The policy exists only in the UI; the API enforcement point fails to check authentication level/freshness and operation permissions.
 
-**Câu 9.** Một ngoại lệ chỉ được duyệt cho người A, ứng dụng X, trong một cửa sổ sự cố. Người B có thể đăng nhập ứng dụng Y mà không cần MFA. Cần điều tra gì?
+**Q9.** An exception was approved only for user A, app X, during an incident window. User B can log into app Y without MFA. What should be investigated?
 
-**Gợi ý đáp án:** Kiểm tra phạm vi áp dụng và cơ chế cưỡng chế ngoại lệ; có thể cấp quá rộng cho nhóm hoặc toàn hệ thống.
+**Answer hint:** Check exception scoping and enforcement mechanisms; it may have been granted too broadly to a group or system-wide.
 
-**Câu 10.** Sau khi hỗ trợ người dùng đăng ký khóa mới, hệ thống chỉ xóa ticket mà không thu hồi quyền/phiên tạm. Quy trình còn thiếu gì?
+**Q10.** After helping a user enroll a new key, the system only closes the ticket without revoking temporary privileges/sessions. What is missing from the workflow?
 
-**Gợi ý đáp án:** Cần thu hồi ngoại lệ và phiên liên quan, xác minh phương thức chuẩn hoạt động, thông báo thay đổi và ghi audit trước khi đóng hồ sơ.
+**Answer hint:** Revoke the exception and related sessions, verify the standard method works, notify of the change, and write audit logs before closing the record.
 
-## 15. Checklist rà soát chính sách
+## 15. Policy Review Checklist
 
-| Mục | Tiêu chí đạt |
+| Item | Passing Criteria |
 | --- | --- |
-| **Đường truy cập** | Đã kiểm kê đăng nhập chính, fallback, recovery, SSO, API, kênh cũ và break-glass |
-| **Mức bảo đảm** | Mỗi tài khoản/hành động có yêu cầu rõ, gồm chống phishing khi cần |
-| **Fallback** | Phương thức được đăng ký trước và đủ mức bảo vệ hoặc bị giới hạn quyền rõ ràng |
-| **Recovery** | Xác minh quyền sở hữu độc lập, không chỉ dựa vào thông tin dễ tìm hoặc kênh nghi bị chiếm |
-| **Ngoại lệ** | Có owner, lý do, scope, phê duyệt, thời hạn và kế hoạch kết thúc |
-| **Quyền tạm** | Tối thiểu cần thiết; không tự cho phép mọi thao tác nhạy cảm |
-| **Phiên/token** | Thu hồi hoặc hạn chế khi ngoại lệ hết hạn, đổi yếu tố hoặc phát hiện thiết bị bị chiếm |
-| **Khẩn cấp** | Đường break-glass độc lập phù hợp, được bảo vệ, giám sát và diễn tập |
-| **Khả năng tiếp cận** | Có lựa chọn an toàn cho người không thể dùng phương thức chính |
-| **Thực thi** | Cùng chính sách được kiểm tra tại backend/API, không chỉ UI |
-| **Nhật ký** | Có bằng chứng phê duyệt/sử dụng/thu hồi, không chứa OTP hoặc bí mật |
-| **Kiểm thử** | Đã thử hết hạn, vượt scope, chặn hạ cấp và khôi phục sau sự cố |
+| **Access paths** | Inventoried primary login, fallback, recovery, SSO, API, legacy channels, and break-glass |
+| **Assurance levels** | Each account/action has explicit requirements, including phishing resistance where needed |
+| **Fallback** | Pre-registered methods at sufficient protection level or with clearly restricted privileges |
+| **Recovery** | Independent ownership verification, not relying solely on discoverable info or suspect channels |
+| **Exceptions** | Has owner, reason, scope, approval, expiration, and termination plan |
+| **Temporary access** | Minimum necessary; does not auto-allow all sensitive operations |
+| **Sessions/tokens** | Revoked or restricted upon exception expiry, factor change, or suspected device compromise |
+| **Emergency** | Suitably independent break-glass path, protected, monitored, and drilled |
+| **Accessibility** | Safe options exist for users unable to use the primary method |
+| **Enforcement** | Same policy checked at backend/API, not only UI |
+| **Logging** | Evidence of approval/use/revocation, containing no OTPs or secrets |
+| **Testing** | Tested expiry, scope boundaries, downgrade blocking, and post-incident recovery |
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-1. **Chính sách MFA mạnh đến đâu còn phụ thuộc vào các đường thay thế.** Một recovery yếu có thể làm mất lợi ích của phương thức đăng nhập chống phishing.
-2. **Fallback, ngoại lệ, recovery và break-glass không phải một.** Mỗi loại có điều kiện, quyền và giám sát khác nhau.
-3. **Không đánh đồng các phương thức MFA.** FIDO2/WebAuthn, TOTP, push, SMS và email khác nhau về tính độc lập và chống phishing.
-4. **Ưu tiên phương thức dự phòng đã đăng ký cùng mức bảo đảm.** Khi phải phục hồi bằng đường yếu hơn, hạn chế quyền và yêu cầu quay lại phương thức chuẩn.
-5. **Ngoại lệ phải có lý do, người duyệt, phạm vi, thời hạn và thu hồi.** Không biến sự cố tạm thời thành miễn MFA thường trực.
-6. **Hết hạn ngoại lệ phải ảnh hưởng cả phiên/token đã cấp.** Không chỉ gỡ một checkbox chính sách.
-7. **Đường khẩn cấp phải thật sự hoạt động khi hệ thống chính gặp lỗi**, đồng thời được bảo vệ và giám sát chặt.
-8. **Khả năng tiếp cận là một yêu cầu thiết kế**, không phải lý do mặc định để hạ cấp xác thực.
-9. **Thực thi tại điểm cấp quyền**, kiểm tra mọi giao diện/API và bảo vệ cả đăng ký mới, thay yếu tố lẫn khôi phục tài khoản.
+1. **An MFA policy is only as strong as its alternative paths.** Weak recovery can erase the gains of phishing-resistant login.
+2. **Fallback, exception, recovery, and break-glass are not the same.** Each has different conditions, privileges, and oversight.
+3. **Do not equate MFA methods.** FIDO2/WebAuthn, TOTP, push, SMS, and email differ in independence and phishing resistance.
+4. **Prefer pre-registered fallback methods at the same assurance level.** When recovering via a weaker path is unavoidable, restrict privileges and require returning to the standard method.
+5. **Exceptions require reason, approver, scope, expiration, and revocation.** Never turn temporary glitches into permanent MFA exemptions.
+6. **Exception expiration must affect issued sessions/tokens.** Do not merely uncheck a policy box.
+7. **Emergency paths must genuinely work when the primary system fails**, while remaining tightly protected and monitored.
+8. **Accessibility is a design requirement**, not a default excuse to downgrade authentication.
+9. **Enforce at the authorization decision point**, check all UIs/APIs, and protect new enrollment, factor changes, and account recovery alike.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): trình xác thực, mức bảo đảm, phục hồi tài khoản và quản lý phiên.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): yếu tố MFA, thay đổi yếu tố, recovery và chính sách dự phòng.
-- [CISA — Multifactor Authentication](https://www.cisa.gov/mfa): lợi ích MFA và hướng tới các phương thức có khả năng chống phishing.
-- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): passkey, các mô hình trình xác thực và cách bảo vệ truy cập.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): xác thực lại, quy trình đổi thông tin đăng nhập và phòng lạm dụng.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): vòng đời và thu hồi phiên, đặc biệt khi mức xác thực thay đổi.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticators, assurance levels, account recovery, and session management.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA factors, changing factors, recovery, and fallback policy.
+- [CISA — Multifactor Authentication](https://www.cisa.gov/mfa): benefits of MFA and moving toward phishing-resistant methods.
+- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): passkeys, authenticator models, and protecting access.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): reauthentication, credential-change workflows, and abuse prevention.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle and revocation, especially when authentication levels change.
 
-Các ví dụ chính sách trong bài **không phải cấu hình chuẩn dùng nguyên trạng**. Khi triển khai, phải đối chiếu hệ thống danh tính, rủi ro tài nguyên, yêu cầu khả năng tiếp cận và phiên bản tiêu chuẩn/quy định đang áp dụng.
+The policy examples in this lesson **are not ready-to-use standard configurations**. During implementation, cross-reference your identity system, resource risks, accessibility requirements, and the currently applicable version of standards/regulations.

@@ -1,102 +1,102 @@
-# Tách đường truy cập quản trị khỏi đường đăng nhập công khai
+# Separating Admin Access Paths from Public Login Paths
 
-Một hệ thống Keycloak cần tiếp nhận đăng nhập từ người dùng và yêu cầu giao thức từ các ứng dụng. Điều đó không có nghĩa giao diện quản trị và API quản trị cũng cần được truy cập từ mọi nơi trên Internet.
+A Keycloak system needs to accept user logins and protocol requests from applications. That does not mean the administration console and administration API also need to be reachable from anywhere on the Internet.
 
-Tách đường truy cập quản trị là thiết kế hai luồng có mục đích và điều kiện truy cập khác nhau: luồng phục vụ danh tính công khai và luồng điều khiển cấu hình, tài khoản, quyền, client hoặc khóa. Việc tách phải được thực thi bằng routing, chính sách mạng, xác thực và phân quyền; đổi tên miền quản trị đơn thuần chưa tạo thành một ranh giới bảo vệ.
+Separating admin access paths means designing two flows with distinct purposes and access conditions: a flow serving public identities and a flow controlling configuration, accounts, permissions, clients, or keys. Separation must be enforced through routing, network policies, authentication, and authorization; merely changing the admin domain name does not establish a protective boundary.
 
-Bài học thuộc chương **Bảo vệ sản xuất**, áp dụng cho Keycloak làm nền tảng danh tính tập trung cho ứng dụng web, API, dịch vụ nền và các hệ thống OIDC/SAML, không phụ thuộc ngôn ngữ hoặc framework của ứng dụng.
+This lesson belongs to the **Production Hardening** chapter and applies to Keycloak as a centralized identity platform for web applications, APIs, background services, and OIDC/SAML systems, independent of application language or framework.
 
-## 1. Phân biệt ba nhóm đường truy cập
+## 1. Distinguish Three Groups of Access Paths
 
-### 1.1. Đường phục vụ người dùng và giao thức danh tính
+### 1.1. User and Identity Protocol Paths
 
-Nhóm này có thể cần công khai, tùy kiến trúc và đối tượng sử dụng:
+This group may need to be public, depending on architecture and audience:
 
-- Endpoint đăng nhập và các bước authentication flow.
-- Discovery, authorization, token và JWKS theo nhu cầu giao thức.
-- Endpoint logout, identity brokering và những callback liên quan.
-- Trang thao tác tài khoản hoặc liên kết xác minh/reset theo tính năng được bật.
-- Endpoint SAML của realm nếu có tích hợp SAML.
-- Tài nguyên giao diện cần thiết cho các trang được phục vụ.
+- Login endpoints and authentication flow steps.
+- Discovery, authorization, token, and JWKS endpoints per protocol needs.
+- Logout endpoints, identity brokering, and related callbacks.
+- Account self-service pages or verification/reset links depending on enabled features.
+- Realm SAML endpoints if SAML integrations exist.
+- UI assets required for served pages.
 
-“Công khai” nghĩa là có thể đi tới đường phục vụ, không có nghĩa mọi thao tác đều không cần xác thực. Ví dụ, token endpoint vẫn kiểm tra client và các điều kiện của grant tương ứng.
+"Public" means the serving path is reachable, not that every operation is unauthenticated. For example, the token endpoint still validates the client and the conditions of the corresponding grant.
 
-### 1.2. Đường quản trị Keycloak
+### 1.2. Keycloak Admin Paths
 
-Nhóm này có thể tạo ra thay đổi ảnh hưởng đến miền tin cậy:
+This group can make changes affecting the trust domain:
 
 - Admin Console.
 - Admin REST API.
-- Công cụ tự động hóa hoặc CLI gọi Admin REST API.
+- Automation tools or CLIs calling the Admin REST API.
 
-Admin Console thường dùng API quản trị để thực hiện thao tác. Chỉ chặn trang HTML của console mà để API đi tới được từ Internet không hoàn thành mục tiêu tách đường quản trị.
+The Admin Console typically uses the admin API to perform operations. Blocking only the console's HTML page while leaving the API reachable from the Internet does not achieve admin path separation.
 
-Các URL thực tế phụ thuộc base path và phiên bản. Một cấu trúc thường gặp có console dưới `/admin/.../console/` và API dưới `/admin/realms/...`. Chính sách phải bao phủ cả nhóm đường quản trị thực tế, không chỉ một URL mà người vận hành quen mở.
+Exact URLs depend on base path and version. A common structure places the console under `/admin/.../console/` and the API under `/admin/realms/...`. Policies must cover the entire actual group of admin paths, not just one URL operators happen to open.
 
-### 1.3. Đường phục vụ vận hành hạ tầng
+### 1.3. Infrastructure Operations Paths
 
-Health check, readiness và metrics phục vụ load balancer, hệ thống giám sát hoặc nền tảng điều phối. Trong các phiên bản/cấu hình có management interface riêng, chúng có thể được phục vụ trên listener quản lý riêng.
+Health checks, readiness, and metrics serve load balancers, monitoring systems, or orchestration platforms. In versions/configurations with a dedicated management interface, these can be served on a separate management listener.
 
-Listener quản lý hạ tầng không đồng nghĩa với Admin Console hoặc Admin REST API. Đưa health/metrics vào cổng riêng không tự đưa API quản trị ra khỏi listener ứng dụng.
+The infrastructure management listener is not the same as the Admin Console or Admin REST API. Moving health/metrics to a separate port does not automatically remove the admin API from the application listener.
 
-| Nhóm | Người/thiết bị sử dụng | Kiểm soát chính |
+| Group | Users / systems | Primary controls |
 |---|---|---|
-| Đăng nhập và giao thức | Người dùng, ứng dụng, API, đối tác | TLS, policy giao thức, kiểm soát client, giới hạn lạm dụng |
-| Quản trị danh tính | Quản trị viên, automation được phép | Đường riêng, xác thực mạnh, quyền tối thiểu, audit |
-| Vận hành hạ tầng | Proxy, orchestrator, monitoring | Mạng riêng, danh tính máy, giới hạn endpoint |
+| Login and protocols | Users, apps, APIs, partners | TLS, protocol policies, client controls, abuse limits |
+| Identity administration | Administrators, authorized automation | Dedicated path, strong authentication, least privilege, auditing |
+| Infrastructure operations | Proxies, orchestrators, monitoring | Private network, machine identity, endpoint restrictions |
 
-## 2. Vì sao cần tách đường quản trị?
+## 2. Why Separate Admin Paths?
 
-Admin API có thể cho phép thay client, redirect URI, identity provider, role, group hoặc trạng thái người dùng theo quyền được cấp. Một tài khoản quản trị bị chiếm dụng hoặc một cấu hình quản trị sai vì vậy có phạm vi ảnh hưởng lớn.
+The Admin API can allow modifying clients, redirect URIs, identity providers, roles, groups, or user states according to granted permissions. A compromised admin account or an erroneous admin configuration therefore has a large blast radius.
 
-Tách đường truy cập giúp:
+Separating access paths helps:
 
-- Giảm số nguồn có thể thử đăng nhập hoặc khai thác bề mặt quản trị.
-- Áp dụng xác thực thiết bị, VPN, access proxy hoặc mTLS theo nhu cầu.
-- Giới hạn credential tự động hóa chỉ được dùng từ runner hoặc mạng đã chọn.
-- Phân biệt cảnh báo quản trị với lưu lượng đăng nhập thông thường.
-- Kiểm soát và điều tra thao tác đặc quyền theo một đường vận hành rõ ràng.
+- Reduce the number of sources able to attempt logins or probe the admin surface.
+- Enforce device posture checks, VPN, access proxies, or mTLS as required.
+- Restrict automation credentials to selected runners or networks.
+- Distinguish administrative alerts from normal login traffic.
+- Control and investigate privileged operations along a clear operational path.
 
-Đây là một lớp bổ sung. Một người đã vào được mạng quản trị vẫn phải xác thực và có đúng quyền. Một người không có quyền không được quản trị chỉ vì request xuất phát từ IP nội bộ.
+This is an additional layer. Someone who has reached the admin network must still authenticate and hold the right permissions. Someone without privileges does not become an administrator merely because a request originates from an internal IP.
 
-## 3. Kiến trúc hai đường truy cập
+## 3. Two-Access-Path Architecture
 
-Một mô hình cơ bản dùng cùng cụm Keycloak nhưng hai lớp truy cập:
+A baseline model uses the same Keycloak cluster with two access layers:
 
 ```mermaid
 flowchart LR
-    U[Người dùng và ứng dụng] -->|HTTPS sso.example.com| PUB[Public edge]
-    A[Quản trị viên có thiết bị được phép] --> ACCESS[VPN / Access proxy]
+    U[Users and applications] -->|HTTPS sso.example.com| PUB[Public edge]
+    A[Administrators with authorized devices] --> ACCESS[VPN / Access proxy]
     ACCESS -->|HTTPS admin-sso.example.com| ADM[Private admin edge]
-    AUTO[Automation quản trị được phép] --> ADM
-    PUB -->|Chỉ route phục vụ công khai| KC[Keycloak cluster]
-    ADM -->|Route quản trị đã kiểm soát| KC
-    MON[Giám sát / Orchestrator] --> MGMT[Management interface được bảo vệ]
+    AUTO[Authorized admin automation] --> ADM
+    PUB -->|Public serving routes only| KC[Keycloak cluster]
+    ADM -->|Controlled admin routes| KC
+    MON[Monitoring / Orchestrator] --> MGMT[Protected management interface]
     MGMT --> KC
     KC --> DB[(Database)]
 ```
 
-Các thuộc tính cần giữ:
+Properties to preserve:
 
-- Public edge không chuyển tiếp nhóm đường quản trị.
-- Private admin edge chỉ nhận các nguồn hoặc danh tính đã chọn.
-- Backend Keycloak không được truy cập trực tiếp từ nguồn ngoài thiết kế.
-- Management interface không được xuất bản qua public edge.
-- Những đường đăng nhập, tài nguyên và callback mà console thật sự cần vẫn hoạt động qua kiến trúc đã định.
+- The public edge does not forward the admin path group.
+- The private admin edge accepts only selected sources or identities.
+- The Keycloak backend cannot be reached directly from sources outside the design.
+- The management interface is not published through the public edge.
+- Login paths, assets, and callbacks that the console genuinely needs continue to work through the defined architecture.
 
-Hai hostname có thể trỏ tới cùng cụm nhưng có chính sách edge khác nhau. Sự khác biệt phải nằm trong cấu hình thực thi, không chỉ trong bản ghi DNS.
+Two hostnames can point to the same cluster while enforcing different edge policies. The difference must live in enforcement configuration, not merely in DNS records.
 
-### Cùng listener có ý nghĩa gì?
+### What Does Sharing a Listener Mean?
 
-Nếu console và API quản trị được phục vụ trên cùng application listener với endpoint đăng nhập, firewall chỉ nhìn IP/port không thể phân biệt hai nhóm URL. Khi đó cần chính sách ở tầng HTTP như reverse proxy, gateway hoặc thành phần kiểm soát tương ứng.
+If the console and admin API are served on the same application listener as login endpoints, a firewall looking only at IP/port cannot distinguish the two URL groups. In that case, HTTP-layer policy is required at a reverse proxy, gateway, or corresponding enforcement component.
 
-Không viết quy tắc “chỉ cho public proxy vào cổng Keycloak” rồi kết luận public proxy không thể chuyển `/admin/...`. Phải kiểm soát route mà proxy đó được phép đưa tới backend.
+Do not write a rule saying "allow only the public proxy to Keycloak's port" and conclude the public proxy cannot forward `/admin/...`. You must restrict which routes that proxy is permitted to pass to the backend.
 
-Nếu cần mức phân tách mạnh hơn, kiến trúc có thể bổ sung kiểm soát tại nhiều tầng. Cần xác minh khả năng thực tế của Keycloak và nền tảng thay vì giả định chỉ một tùy chọn hostname sẽ tạo hai hệ thống quyền độc lập.
+If stronger separation is required, the architecture can add controls across multiple layers. Verify actual capabilities of Keycloak and the platform instead of assuming one hostname option creates two independent authorization systems.
 
-## 4. Hostname quản trị là định tuyến, không phải ACL
+## 4. Admin Hostname Is Routing, Not an ACL
 
-Với phiên bản Keycloak hỗ trợ cấu hình hostname quản trị tương ứng, có thể khai báo theo mô hình:
+For Keycloak versions supporting admin hostname configuration, it can be declared along these lines:
 
 ```text
 KC_HOSTNAME=https://sso.example.com
@@ -104,252 +104,252 @@ KC_HOSTNAME_ADMIN=https://admin-sso.example.com
 KC_HOSTNAME_STRICT=true
 ```
 
-Đây là ví dụ về địa chỉ được dùng trong cấu hình URL, chưa phải cấu hình production đầy đủ. Cần kiểm tra tùy chọn và hành vi trên phiên bản đang chạy.
+This is an example of addresses used in URL configuration, not a complete production setup. Check options and behavior on the running version.
 
-Phải hiểu rõ các giới hạn:
+Understand the limitations clearly:
 
-- `KC_HOSTNAME_ADMIN` không tự tạo VPN hoặc allowlist IP.
-- Hostname quản trị riêng không tự ngăn truy cập đường quản trị qua listener/hostname khác.
-- Không công bố DNS ra Internet không chứng minh địa chỉ hoặc IP không thể truy cập.
-- Chứng thư cho một hostname chỉ xác thực tên của server; nó không tự xác định người gọi có quyền quản trị.
+- `KC_HOSTNAME_ADMIN` does not create a VPN or an IP allowlist.
+- A separate admin hostname does not automatically block access to admin paths via another listener/hostname.
+- Not publishing DNS to the Internet does not prove an address or IP is unreachable.
+- A certificate for a hostname only authenticates the server's name; it does not determine whether the caller has admin privileges.
 
-Cấu hình hostname cần phối hợp với virtual host, route, chính sách mạng và phân quyền. Cả hostname công khai lẫn quản trị cũng cần xử lý `Host` và forwarded header đúng ranh giới tin cậy.
+Hostname configuration must work alongside virtual hosts, routes, network policies, and authorization. Both public and admin hostnames must also handle `Host` and forwarded headers within proper trust boundaries.
 
-## 5. Thiết kế chính sách route theo nhu cầu thực tế
+## 5. Design Route Policies Around Actual Needs
 
-Một chính sách nên bắt đầu từ danh mục endpoint mà từng nhóm sử dụng, không từ việc “mở toàn bộ rồi giấu nút admin”.
+A policy should begin from the inventory of endpoints each group uses, rather than "open everything and hide the admin button."
 
-Ví dụ ở mức thiết kế:
+Design-level example:
 
-| Nguồn/đường vào | Nhóm đường | Chính sách dự kiến |
+| Source / entry path | Path group | Expected policy |
 |---|---|---|
-| Internet qua `sso.example.com` | Endpoint realm phục vụ người dùng/ứng dụng đã được phê duyệt | Cho phép theo cấu hình giao thức |
-| Internet qua `sso.example.com` | Tài nguyên cần cho các trang công khai | Cho phép phạm vi đã kiểm chứng |
-| Internet qua `sso.example.com` | Admin Console và Admin REST API | Từ chối, không chuyển tiếp backend |
-| Internet qua `sso.example.com` | Health/metrics và endpoint vận hành nội bộ | Từ chối |
-| Access proxy/VPN qua `admin-sso.example.com` | Console/API quản trị | Cho phép sau các kiểm soát đường quản trị |
-| Monitoring được phép | Endpoint health/metrics cần thiết | Cho phép tại interface và phạm vi được chọn |
-| Nguồn bất kỳ ngoài thiết kế | IP/cổng backend Keycloak | Từ chối |
+| Internet via `sso.example.com` | Approved user/application realm endpoints | Allow per protocol configuration |
+| Internet via `sso.example.com` | Assets required for public pages | Allow verified scope |
+| Internet via `sso.example.com` | Admin Console and Admin REST API | Deny, do not forward to backend |
+| Internet via `sso.example.com` | Health/metrics and internal operational endpoints | Deny |
+| Access proxy/VPN via `admin-sso.example.com` | Admin Console/API | Allow after admin-path controls |
+| Authorized monitoring | Necessary health/metrics endpoints | Allow at selected interface and scope |
+| Any source outside design | Keycloak backend IP/port | Deny |
 
-Không dùng bảng này như danh sách path copy nguyên vào mọi môi trường. Keycloak có thể có prefix, realm, theme hoặc tính năng làm thay đổi nhu cầu routing. Chính sách phải được kiểm chứng với các flow đang bật.
+Do not copy this table verbatim as a path list into every environment. Keycloak prefixes, realms, themes, or features can alter routing requirements. Policies must be verified against active flows.
 
-### Tài nguyên giao diện không phải dữ liệu quản trị
+### UI Assets Are Not Admin Data
 
-Console có thể dùng tài nguyên giao diện chung hoặc đường tài nguyên được Keycloak sinh ra. Tệp JavaScript/CSS tải được không tự cho phép quản trị; API vẫn phải kiểm tra quyền.
+The console may use shared UI assets or resource paths generated by Keycloak. Being able to download a JavaScript/CSS file does not grant admin privileges; the API must still enforce authorization.
 
-Ngược lại, chặn tệp giao diện làm console không hiển thị cũng không bảo vệ API. Đừng dùng việc ẩn giao diện làm tiêu chí thành công.
+Conversely, blocking UI files so the console fails to render also does not protect the API. Never use hiding the UI as a success criterion.
 
-### Cẩn thận với path prefix và chuẩn hóa URL
+### Watch Out for Path Prefixes and URL Normalization
 
-Nếu Keycloak được công bố dưới `/auth`, đường quản trị công khai có thể mang prefix đó. Proxy có thể bỏ prefix trước khi đưa tới backend. Quy tắc chặn cần đặt ở đúng tầng và đúng dạng path.
+If Keycloak is published under `/auth`, public admin paths may carry that prefix. Proxies may strip the prefix before forwarding to the backend. Blocking rules must be placed at the right layer and match the right path form.
 
-Kiểm thử khác biệt về dấu gạch chéo, URL encoding và việc viết lại path theo khả năng của các thành phần. Hai tầng xử lý URL khác nhau có thể làm một quy tắc chỉ khớp chuỗi bề mặt bị bỏ qua.
+Test differences in trailing slashes, URL encoding, and path rewriting across components. Two layers parsing URLs differently can allow a rule that only matches a superficial string to be bypassed.
 
-Ưu tiên routing nhất quán và chính sách rõ ràng thay vì chắp vá một danh sách biến thể ký tự chưa đầy đủ. Quyền quản trị phía Keycloak vẫn là lớp bắt buộc nếu một request lọt qua edge.
+Prefer consistent routing and clear policies over patching together an incomplete list of character variants. Keycloak-side admin authorization remains a mandatory layer if a request gets past the edge.
 
-## 6. Không nhầm tài khoản người dùng với quản trị realm
+## 6. Do Not Confuse User Accounts with Realm Administration
 
-Account Console cho người dùng tự quản lý thông tin theo quyền của chính họ là chức năng khác với Admin Console. Chặn mọi đường có thao tác tài khoản có thể làm hỏng đổi mật khẩu, đăng ký MFA hoặc quản lý phiên của người dùng.
+The Account Console for users managing their own details within their own permissions is distinct from the Admin Console. Blocking every path involving account actions can break password changes, MFA enrollment, or user session management.
 
-Tương tự, không mặc định mọi quản trị viên đều đăng nhập vào realm `master`. Keycloak có thể có mô hình quản trị ở các realm khác nhau. Cần xác định rõ:
+Similarly, do not assume all administrators log into the `master` realm. Keycloak supports administration models across different realms. Clearly identify:
 
-- Realm nào phát hành phiên/token cho quản trị viên.
-- Realm nào được quản trị.
-- Console và automation dùng client nào.
-- Endpoint đăng nhập và tài nguyên nào cần đi tới từ thiết bị quản trị.
-- Những realm nào được phép hiện diện trên public edge.
+- Which realm issues sessions/tokens for administrators.
+- Which realms are being administered.
+- Which clients the console and automation use.
+- Which login endpoints and assets must be reachable from admin devices.
+- Which realms are allowed to be exposed on the public edge.
 
-Một chính sách chỉ chặn `/realms/master/...` không thay thế cho việc chặn `/admin/...`. Nó cũng có thể làm hỏng đường đăng nhập quản trị mà vẫn không ngăn API quản trị bị tiếp cận qua đường khác.
+A policy blocking only `/realms/master/...` does not replace blocking `/admin/...`. It can also break admin login paths while still failing to prevent the admin API from being reached over other paths.
 
-## 7. Đường đăng nhập của quản trị viên phải hoạt động đúng
+## 7. Administrator Login Flows Must Still Work Properly
 
-Admin Console vẫn cần các tương tác xác thực. Tùy cấu hình, trình duyệt quản trị có thể đi tới hostname công khai hoặc endpoint realm được chỉ định để hoàn thành flow, rồi quay lại hostname console.
+The Admin Console still requires authentication interactions. Depending on configuration, the admin browser may navigate to the public hostname or a designated realm endpoint to complete the flow, then return to the console hostname.
 
-Khi thiết kế đường riêng, phải kiểm chứng toàn bộ chuỗi:
+When designing a dedicated path, verify the entire sequence:
 
-1. Quản trị viên đi qua VPN hoặc access proxy.
-2. Trình duyệt mở hostname quản trị đúng chứng thư.
-3. Console chuyển hướng tới endpoint đăng nhập dự kiến.
-4. Quản trị viên hoàn thành MFA hoặc phương thức xác thực được yêu cầu.
-5. Trình duyệt quay lại console và gọi API quản trị qua đường đã kiểm soát.
-6. Logout và việc hết phiên diễn ra theo chính sách.
+1. The administrator connects via VPN or access proxy.
+2. The browser opens the admin hostname with a valid certificate.
+3. The console redirects to the expected login endpoint.
+4. The administrator completes MFA or the required authentication method.
+5. The browser returns to the console and calls the admin API over the controlled path.
+6. Logout and session expiration behave per policy.
 
-Nếu đường này lỗi, không mở toàn bộ `/admin/` ở public edge để “chữa nhanh”. Hãy xác định endpoint, origin, hostname, cookie hoặc redirect URI nào đang không phù hợp.
+If this path breaks, do not open all of `/admin/` on the public edge as a "quick fix." Identify which endpoint, origin, hostname, cookie, or redirect URI is mismatched.
 
-### Xác thực mạnh và phiên đặc quyền
+### Strong Authentication and Privileged Sessions
 
-Áp dụng MFA phù hợp cho quản trị viên; cân nhắc phương thức chống phishing khi đáp ứng được yêu cầu triển khai. Chính sách phiên quản trị cần phản ánh mức đặc quyền và điều kiện làm việc.
+Enforce appropriate MFA for administrators; consider phishing-resistant methods when deployment requirements allow. Admin session policies must reflect privilege levels and working conditions.
 
-Không dùng tài khoản đặc quyền cho tác vụ hàng ngày nếu không cần thiết. Phân quyền theo phạm vi realm/tác vụ, kiểm tra các role tổng hợp và cách ủy quyền thực tế, tránh cấp toàn quyền chỉ vì một automation cần sửa một nhóm tài nguyên nhỏ.
+Avoid using privileged accounts for routine daily tasks when unnecessary. Scope permissions by realm/task, inspect composite roles and effective delegation, and avoid granting full privileges just because an automation job needs to edit a small set of resources.
 
-Một access proxy xác thực người dùng không thay thế quyền của Keycloak. Hai lớp phải cùng xác nhận yêu cầu phù hợp.
+An access proxy authenticating users does not replace Keycloak authorization. Both layers must independently verify the request is valid.
 
-## 8. Automation quản trị cần đường riêng và danh tính riêng
+## 8. Admin Automation Needs Its Own Path and Own Identity
 
-Các job tạo client, đồng bộ group hoặc cập nhật cấu hình thường gọi Admin REST API mà không qua giao diện trình duyệt. Nếu chỉ kiểm thử console, có thể bỏ sót nhóm này.
+Jobs creating clients, syncing groups, or updating configurations often call the Admin REST API without going through a browser UI. Testing only the console can miss this group.
 
-Thiết kế automation nên xác định:
+Automation design should define:
 
-- Runner hoặc môi trường nào được phép đi tới admin edge.
-- Client/service account hoặc cơ chế xác thực nào được dùng.
-- Quyền tối thiểu cho thao tác cần thực hiện.
-- Nơi lưu credential và quy trình rotation.
-- Cách audit thay đổi và liên kết với lần chạy cụ thể.
-- Cách ngăn credential quản trị bị dùng từ nguồn ngoài thiết kế.
+- Which runners or environments are allowed to reach the admin edge.
+- Which client/service account or authentication mechanism is used.
+- Least-privilege permissions for the required operations.
+- Where credentials are stored and the rotation procedure.
+- How changes are audited and linked to specific runs.
+- How admin credentials are prevented from being used from out-of-design sources.
 
-Không chia sẻ một tài khoản quản trị cá nhân cho nhiều pipeline. Một credential bị lộ cần có phạm vi điều tra và thu hồi rõ ràng.
+Do not share one personal admin account across multiple pipelines. A compromised credential must have a clear scope for investigation and revocation.
 
-Nếu dùng mTLS giữa automation và admin edge, vẫn phải kiểm tra quyền API tại Keycloak. Chứng thư máy xác nhận một quan hệ tại tầng kết nối; nó không tự thay thế tất cả quyền quản trị nghiệp vụ.
+If using mTLS between automation and the admin edge, API authorization must still be checked at Keycloak. A machine certificate validates a connection-level relationship; it does not replace business-level admin permissions.
 
-### Token đã được cấp từ trước
+### Pre-Issued Tokens
 
-Chặn đường đăng nhập quản trị công khai không tự vô hiệu token quản trị đã bị lấy. Nếu nghi ngờ credential hoặc token quản trị bị lộ, cần xử lý phiên/token và hoạt động đã phát sinh, đồng thời chặn đường API phù hợp.
+Blocking the public admin login path does not automatically invalidate already-obtained admin tokens. If admin credentials or tokens are suspected compromised, revoke affected sessions/tokens, review resulting activity, and block appropriate API paths.
 
-Tương tự, một kẻ tấn công đã có vị trí trong mạng quản trị có thể vượt qua lớp giới hạn nguồn. Vì vậy cần audit và quyền tối thiểu ngay bên trong đường riêng.
+Similarly, an attacker already positioned inside the admin network can bypass source-restriction layers. Auditing and least privilege are therefore necessary inside the private path as well.
 
-## 9. Bảo vệ backend và những đường truy cập bỏ qua edge
+## 9. Protecting the Backend and Paths Bypassing the Edge
 
-Sau khi có hai edge, kiểm tra xem còn đường nào đi thẳng tới backend:
+After establishing two edges, check whether any paths lead straight to the backend:
 
-- Service hoặc load balancer khác được tạo từ cấu hình cũ.
-- NodePort, port publish hoặc firewall rule tạm.
-- DNS phụ, ingress mặc định hoặc hostname wildcard.
-- Địa chỉ IPv6 không có chính sách tương đương IPv4.
-- Cổng kiểm thử, tunnel hoặc môi trường dự phòng đang mở.
-- Đường đi từ một tenant/workload khác trong mạng dùng chung.
+- Legacy services or other load balancers left over from older configurations.
+- NodePorts, published ports, or temporary firewall rules.
+- Secondary DNS records, default ingresses, or wildcard hostnames.
+- IPv6 addresses lacking equivalent IPv4 policies.
+- Open test ports, tunnels, or standby environments.
+- Paths from another tenant/workload in a shared network.
 
-Nếu các đường này tồn tại, người gọi có thể bỏ qua chính sách path của public edge.
+If such paths exist, callers can bypass the public edge's path policy.
 
-Không chỉ dựa vào việc IP backend “khó đoán”. Kiểm soát mạng cần chặn nguồn không được phép và cấu hình triển khai phải ngăn tái xuất bản cổng backend ngoài ý muốn.
+Do not rely solely on backend IPs being "hard to guess." Network controls must block unauthorized sources, and deployment configs must prevent accidental re-exposure of backend ports.
 
-Cũng cần giới hạn quyền thay route, ingress và firewall. Người có thể sửa public edge để chuyển `/admin/` vào backend có thể làm suy yếu ranh giới đã thiết kế, dù họ không trực tiếp là quản trị viên Keycloak.
+Also restrict permissions to modify routes, ingresses, and firewalls. Someone able to edit the public edge to route `/admin/` to the backend can undermine the designed boundary even if they are not directly a Keycloak administrator.
 
-## 10. Kiểm chứng tách đường truy cập
+## 10. Verifying Path Separation
 
-Một bài kiểm thử có giá trị phải kiểm tra cả khả năng chặn và khả năng vận hành hợp lệ.
+A meaningful test must verify both blocking behavior and legitimate operation.
 
-| Phép thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Người dùng đăng nhập qua public hostname | Hoàn thành flow được phép |
-| Ứng dụng lấy token/tải JWKS theo cấu hình | Hoạt động bình thường |
-| Mở URL console qua public hostname từ Internet | Bị public edge từ chối hoặc không route tới chức năng quản trị |
-| Gọi Admin REST API qua public hostname | Bị chặn tại lớp truy cập công khai |
-| Mở private admin hostname ngoài điều kiện truy cập | Bị chặn theo chính sách đường riêng |
-| Quản trị viên hợp lệ mở console qua đường riêng | Đăng nhập và thực hiện đúng quyền được cấp |
-| Người dùng thường qua đường riêng | Không có quyền quản trị chỉ vì đi vào được mạng |
-| Automation được phép gọi đúng API | Thành công trong phạm vi quyền cần thiết |
-| Automation thử thao tác ngoài phạm vi | Bị Keycloak từ chối |
-| Truy cập IP/cổng backend từ nguồn không được phép | Bị mạng ngăn chặn |
-| Truy cập health/metrics qua Internet | Không bị xuất bản ngoài thiết kế |
-| Chuyển sang vùng dự phòng | Chính sách tách đường vẫn được giữ |
+| User logs in via public hostname | Allowed flow completes |
+| Application fetches token/JWKS per config | Operates normally |
+| Open console URL via public hostname from Internet | Rejected by public edge or not routed to admin functions |
+| Call Admin REST API via public hostname | Blocked at public access layer |
+| Open private admin hostname outside access conditions | Blocked per private-path policy |
+| Valid administrator opens console via private path | Logs in and exercises exact granted permissions |
+| Regular user via private path | Gains no admin privileges just by entering the network |
+| Authorized automation calls right API | Succeeds within required permission scope |
+| Automation attempts out-of-scope action | Rejected by Keycloak |
+| Access backend IP/port from unauthorized source | Blocked by network |
+| Access health/metrics from Internet | Not exposed beyond design |
+| Fail over to standby region | Path-separation policy remains intact |
 
-### Phân biệt chặn ở edge với từ chối vì thiếu token
+### Distinguish Edge Blocking from Missing-Token Rejection
 
-Một request Admin API không mang credential có thể bị Keycloak trả `401` hoặc `403`. Kết quả này chứng minh có một kiểm tra xác thực/quyền đang xảy ra, nhưng chưa chứng minh API đã được loại khỏi đường công khai.
+An Admin API request without credentials may receive `401` or `403` from Keycloak. That confirms an authentication/authorization check is running, but does not prove the API has been removed from the public path.
 
-Nếu mục tiêu là public edge không phục vụ API quản trị, cần bằng chứng route bị chặn tại edge và request không tới backend theo cách đã thiết kế. Kết hợp response, log edge và log backend để xác định tầng thực sự ra quyết định.
+If the goal is that the public edge does not serve the admin API, you need evidence that the route is blocked at the edge and the request does not reach the backend as designed. Combine responses, edge logs, and backend logs to identify which layer actually made the decision.
 
-Không chỉ dựa vào mã HTTP. Một error page tùy biến hoặc một route chuyển hướng cũng có thể che giấu đường đi thực tế.
+Do not rely solely on HTTP status codes. A custom error page or a redirect route can mask the actual path taken.
 
-### Không cần credential quản trị thật cho mọi phép thử
+### Real Admin Credentials Are Not Needed for Every Test
 
-Phần lớn phép thử reachability và routing có thể dùng request không chứa bí mật và đối chiếu log. Những phép thử cần xác nhận quyền nên dùng tài khoản/client kiểm thử được cấp phạm vi rõ ràng, tránh đưa bearer token đặc quyền vào công cụ ngoài kiểm soát.
+Most reachability and routing checks can use requests containing no secrets and cross-check logs. Tests needing permission verification should use clearly scoped test accounts/clients, avoiding feeding privileged bearer tokens into uncontrolled tools.
 
-## 11. Quan sát và audit theo hai luồng
+## 11. Observability and Auditing Across Both Streams
 
-Phân biệt lưu lượng công khai và quản trị giúp phát hiện hành vi bất thường:
+Separating public and admin traffic helps surface anomalous behavior:
 
-- Yêu cầu tới đường `/admin/` hoặc biến thể tương ứng tại public edge.
-- Nguồn mới cố truy cập private admin hostname.
-- Thất bại xác thực quản trị hoặc MFA lặp lại.
-- Tạo/xóa client, đổi redirect URI, thay identity provider hoặc thay key provider.
-- Cấp role đặc quyền, thêm thành viên group quản trị hoặc mở rộng quyền service account.
-- Thay route, proxy policy, allowlist hoặc cấu hình hostname.
+- Requests targeting `/admin/` or variants at the public edge.
+- New sources attempting to reach the private admin hostname.
+- Repeated admin authentication or MFA failures.
+- Creating/deleting clients, changing redirect URIs, altering identity providers, or changing key providers.
+- Granting privileged roles, adding admin group members, or expanding service account permissions.
+- Changing routes, proxy policies, allowlists, or hostname configurations.
 
-Audit nên liên kết được chủ thể, nguồn, thời gian, tài nguyên và loại thay đổi theo khả năng của hệ thống. Không ghi client secret, password, Authorization header hoặc toàn bộ token để làm bằng chứng.
+Audits should link subject, source, timestamp, resource, and change type according to system capabilities. Do not log client secrets, passwords, Authorization headers, or full tokens as evidence.
 
-Cảnh báo ở edge và sự kiện quản trị Keycloak bổ sung cho nhau. Một request bị edge chặn có thể không xuất hiện trong log Keycloak; một thao tác hợp lệ qua private edge vẫn cần được kiểm tra nếu nội dung thay đổi có rủi ro.
+Edge alerts and Keycloak admin events complement each other. A request blocked by the edge may never appear in Keycloak logs; a valid operation through the private edge still needs inspection if the change itself is risky.
 
-## 12. Triển khai thay đổi từ hệ thống đang mở công khai
+## 12. Rolling Out Separation from an Open System
 
-Nếu hệ thống hiện tại công bố cả login lẫn quản trị trên một hostname, có thể chuyển theo trình tự:
+If the current system publishes both login and administration on one hostname, migrate in sequence:
 
-1. Kiểm kê quản trị viên, automation và các flow phụ thuộc.
-2. Chuẩn bị hostname/đường riêng, TLS, DNS và chính sách truy cập.
-3. Cấu hình URL quản trị theo khả năng Keycloak đang dùng.
-4. Kiểm thử đầy đủ console, Admin API, đăng nhập, tài nguyên và logout qua đường mới.
-5. Chuyển automation và quy trình vận hành sang đường riêng.
-6. Áp dụng chặn nhóm đường quản trị tại public edge.
-7. Kiểm tra các đường bypass và theo dõi tác động.
-8. Gỡ cấu hình tạm và cập nhật quy trình hỗ trợ/khôi phục.
+1. Inventory administrators, automation, and dependent flows.
+2. Prepare the dedicated hostname/path, TLS, DNS, and access policy.
+3. Configure admin URLs per the running Keycloak version's capabilities.
+4. Thoroughly test console, Admin API, login, assets, and logout over the new path.
+5. Migrate automation and operational workflows to the private path.
+6. Enforce blocking the admin path group at the public edge.
+7. Check for bypass paths and monitor impact.
+8. Remove temporary configs and update support/recovery runbooks.
 
-Không giữ public admin route vô thời hạn vì một pipeline chưa chuyển đổi. Cần có chủ sở hữu, mốc hoàn tất và phương án xử lý pipeline đó.
+Do not keep public admin routes open indefinitely because one pipeline has not migrated. Assign an owner, a target completion date, and a plan to handle that pipeline.
 
-### Kế hoạch khôi phục truy cập quản trị
+### Admin Access Recovery Plan
 
-Cần có cách xử lý khi VPN hoặc access proxy bị lỗi. Đường khôi phục phải được bảo vệ, giới hạn người sử dụng, có audit và được diễn tập.
+Have a procedure ready if the VPN or access proxy fails. The recovery path must be protected, restricted to authorized users, audited, and rehearsed.
 
-Không để một ingress Internet luôn mở như “cửa dự phòng” không được theo dõi. Nếu quy trình khẩn cấp có thay đổi chính sách mạng, phải có bước thu hồi thay đổi và xác nhận lại ranh giới sau khi kết thúc.
+Never leave an Internet ingress permanently open as an unmonitored "backup door." If an emergency procedure alters network policy, include a step to revert the change and re-verify the boundary afterward.
 
-Khả năng khôi phục truy cập không đồng nghĩa bỏ qua xác thực mạnh hoặc cấp một credential toàn quyền chung cho mọi người trực ca.
+Access recovery capability does not mean bypassing strong authentication or issuing a shared full-privilege credential to everyone on call.
 
-## 13. Ví dụ: nền tảng học tập có người dùng Internet
+## 13. Example: Learning Platform with Internet Users
 
-Một nền tảng dùng realm `learning` cho sinh viên và giảng viên. Ban đầu `https://sso.example.com` đưa toàn bộ request tới Keycloak, bao gồm console và Admin REST API.
+A platform uses the `learning` realm for students and instructors. Initially, `https://sso.example.com` sent all requests to Keycloak, including the console and Admin REST API.
 
-Thiết kế mới:
+New design:
 
-| Thành phần | Thiết kế |
+| Component | Design |
 |---|---|
-| Sinh viên/giảng viên | Tiếp tục dùng public hostname cho các flow danh tính được bật |
-| API và ứng dụng | Dùng cùng issuer đã thống nhất; không đổi issuer chỉ vì tách admin |
-| Quản trị viên | Dùng `https://admin-sso.example.com` sau access proxy và MFA theo chính sách |
-| Pipeline cấu hình client | Chạy ở runner được phép, dùng danh tính riêng và quyền giới hạn |
-| Public edge | Không route console/API quản trị; chỉ phục vụ phạm vi công khai đã kiểm chứng |
-| Backend | Chỉ nhận nguồn từ edge/hạ tầng được lựa chọn |
-| Monitoring | Đi tới management interface qua đường nội bộ phù hợp |
+| Students / instructors | Continue using public hostname for enabled identity flows |
+| APIs and apps | Use the same agreed issuer; do not change issuer just because admin is separated |
+| Administrators | Use `https://admin-sso.example.com` behind access proxy and policy-compliant MFA |
+| Client-config pipeline | Runs on authorized runners with dedicated identity and scoped permissions |
+| Public edge | Does not route admin console/API; serves only verified public scope |
+| Backend | Accepts connections only from selected edges/infrastructure |
+| Monitoring | Reaches management interface over appropriate internal path |
 
-Trong kiểm thử, đội phát hiện console đã bị chặn trên public hostname nhưng `/admin/realms/...` vẫn được một route cũ chuyển tiếp. Việc UI không mở được vì vậy chưa đủ. Sau khi sửa route và kiểm chứng log, request quản trị qua public edge không còn tới chức năng quản trị.
+During testing, the team found the console was blocked on the public hostname, yet `/admin/realms/...` was still forwarded by a legacy route. The UI failing to open was therefore insufficient. After fixing the route and checking logs, admin requests via the public edge no longer reached admin functions.
 
-Một lần khác, automation gọi trực tiếp service backend nên vẫn hoạt động dù chưa chuyển sang admin edge. Đây là đường bypass cần được xử lý theo chính sách, không phải bằng chứng rằng kế hoạch chuyển đổi đã hoàn tất.
+On another occasion, automation called the backend service directly and thus continued working despite not migrating to the admin edge. This was a bypass path to resolve per policy, not proof that the migration plan was complete.
 
-## 14. Những hiểu lầm cần tránh
+## 14. Misconceptions to Avoid
 
-### “Hostname quản trị riêng là đã có mạng quản trị riêng”
+### "A Separate Admin Hostname Means We Have a Separate Admin Network"
 
-DNS và cấu hình URL không tự áp dụng giới hạn nguồn. Phải có lớp thực thi quyền đi tới và kiểm chứng không có đường khác bỏ qua.
+DNS and URL configuration do not enforce source restrictions by themselves. An enforcement layer controlling reachability must exist, and you must verify no alternate path bypasses it.
 
-### “Đã đóng management port nên Admin API không còn công khai”
+### "We Closed the Management Port So the Admin API Is No Longer Public"
 
-Health/metrics và Admin REST API là các nhóm khác nhau. Cần kiểm tra listener và đường phục vụ thực tế của từng nhóm.
+Health/metrics and the Admin REST API are different groups. Inspect actual listeners and serving paths for each group.
 
-### “Admin API có authentication nên không cần hạn chế truy cập”
+### "The Admin API Has Authentication, So Access Restrictions Are Unnecessary"
 
-Xác thực và giới hạn đường truy cập bổ sung cho nhau. Tách đường giảm phạm vi tiếp cận, còn Keycloak tiếp tục kiểm tra danh tính và quyền ở mỗi thao tác.
+Authentication and access-path restrictions complement each other. Separating paths shrinks exposure, while Keycloak continues checking identity and permissions on every operation.
 
-### “Chỉ chặn realm `master` là đủ”
+### "Blocking Only the `master` Realm Is Enough"
 
-Quản trị có thể liên quan tới realm khác, và Admin API nằm trong nhóm URL quản trị riêng. Cần lập bản đồ đầy đủ thay vì suy từ một realm mặc định.
+Administration can involve other realms, and the Admin API resides under its own admin URL group. Map everything thoroughly rather than inferring from one default realm.
 
-### “VPN làm mọi máy bên trong đáng tin”
+### "VPN Makes Every Machine Inside Trustworthy"
 
-Thiết bị hoặc workload trong mạng riêng vẫn có thể bị chiếm quyền. Cần danh tính riêng, MFA khi phù hợp, quyền tối thiểu và audit.
+Devices or workloads inside a private network can still be compromised. Individual identities, MFA where appropriate, least privilege, and auditing are still needed.
 
-### “Tách admin yêu cầu đổi issuer của người dùng”
+### "Separating Admin Requires Changing the Users' Issuer"
 
-Thông thường mục tiêu là giữ ổn định danh tính phát hành công khai và thay đường quản trị. Nếu kiến trúc làm thay issuer, phải đánh giá như một thay đổi quan hệ tin cậy riêng.
+Typically the goal is keeping the public issuing identity stable while changing the admin path. If an architecture alters the issuer, evaluate it as a separate trust-relationship change.
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion Criteria
 
-Việc tách đường truy cập quản trị chỉ hoàn tất khi:
+Separating admin access paths is complete only when:
 
-- Console và Admin REST API đều được bao phủ bởi chính sách đường riêng.
-- Public edge không đưa request quản trị tới chức năng quản trị theo thiết kế.
-- Backend không có đường truy cập trực tiếp ngoài phạm vi được phép.
-- Health/metrics và interface vận hành được bảo vệ riêng theo mục đích.
-- Quản trị viên và automation vẫn thực hiện được tác vụ hợp lệ với quyền phù hợp.
-- Các flow đăng nhập công khai, tự phục vụ tài khoản và tích hợp giao thức không bị hỏng.
-- Hostname, proxy header và issuer giữ được tính nhất quán.
-- Audit, cảnh báo, failover và quy trình khôi phục truy cập đã được kiểm chứng.
+- Both the console and Admin REST API are covered by the private-path policy.
+- The public edge does not route admin requests to admin functions as designed.
+- The backend has no direct access paths outside the permitted scope.
+- Health/metrics and operational interfaces are protected separately per purpose.
+- Administrators and automation can still perform legitimate tasks with appropriate permissions.
+- Public login flows, account self-service, and protocol integrations remain unbroken.
+- Hostname, proxy headers, and issuer maintain consistency.
+- Auditing, alerting, failover, and access recovery procedures have been verified.
 
-Một đường quản trị an toàn cần ba điều cùng tồn tại: chỉ những nguồn được lựa chọn đi tới được, người gọi xác thực bằng danh tính phù hợp, và mỗi thao tác chỉ được phép trong phạm vi quyền cần thiết.
+A secure admin path requires three things to coexist: only selected sources can reach it, callers authenticate with appropriate identities, and each operation is permitted only within necessary privilege scope.

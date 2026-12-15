@@ -1,46 +1,46 @@
-# Claim trong Assurance Case: phát biểu bảo đảm có phạm vi và có thể chứng minh
+# Claims in an Assurance Case: Scoped and Provable Assurance Statements
 
-## 1. Claim là gì?
+## 1. What Is a Claim?
 
-Trong **assurance case**, **claim** là một **phát biểu mà tổ chức muốn đưa ra và phải hỗ trợ bằng lập luận cùng bằng chứng phù hợp**. Claim thường diễn tả một thuộc tính của hệ thống, kiểm soát, quy trình hoặc kết quả mà người đánh giá cần có cơ sở tin cậy, chẳng hạn:
+In an **assurance case**, a **claim** is a **statement that an organization seeks to assert and must support with structured reasoning and appropriate evidence**. A claim typically expresses a property of a system, control, process, or outcome that assessors need justified confidence in, for example:
 
-> “Các quyền truy cập quản trị đối với hệ thống production thuộc phạm vi đã được kiểm soát phù hợp với các yêu cầu bảo mật được phê duyệt trong kỳ đánh giá.”
+> "Administrative access to in-scope production systems was controlled in accordance with approved security requirements during the assessment period."
 
-Câu trên là một **tuyên bố cần chứng minh**, không phải kết luận đã được xác minh. Để trở thành một phần hữu ích của assurance case, claim phải có ranh giới, ngữ cảnh, tiêu chí đánh giá và đường lập luận dẫn đến bằng chứng. Một câu như “hệ thống an toàn tuyệt đối” gần như không thể kiểm chứng: không xác định trước mối đe dọa, hệ thống, thời kỳ hoặc mức độ bảo đảm nào.
+This statement is an **assertion requiring proof**, not a verified conclusion. To serve as a useful part of an assurance case, a claim must have boundaries, context, evaluation criteria, and an argumentative path leading to evidence. A statement like "the system is 100% secure" is virtually unverifiable: it specifies no threat model, system, timeframe, or assurance level.
 
-Trong chương **Assurance case** thuộc module **SECURITY_SECURITY_ASSURANCE**, người học cần xây dựng cách **đánh giá có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật**, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit và khắc phục phát hiện. **Claim là đơn vị trung tâm của kết luận assurance**: mục tiêu kiểm tra phải được phát biểu rõ, bằng chứng hỗ trợ phải được liên kết và các giới hạn còn lại phải được trình bày minh bạch.
+In the **Assurance case** chapter of the **SECURITY_SECURITY_ASSURANCE** module, learners build an **evidence-based approach to evaluating whether a system meets security objectives**, spanning risk analysis, requirements, security controls, testing, audits, and finding remediation. **The claim is the central unit of an assurance conclusion**: verification targets must be stated clearly, supporting evidence linked, and remaining limitations disclosed transparently.
 
-Học xong bài này, người học có thể:
+After completing this lesson, learners can:
 
-- Phân biệt claim, requirement, control, argument, evidence, assumption và conclusion.
-- Viết claim có **chủ thể, thuộc tính, scope, thời kỳ, điều kiện và mức kết luận** rõ ràng.
-- Phân rã top-level claim thành những subclaim có thể đánh giá riêng và xây dựng lập luận nối chúng.
-- Nhận diện **claim thiếu căn cứ, bằng chứng không đủ, giả định sai, phản chứng và lập luận vòng tròn**.
-- Dùng claim làm trục truy vết trong một chương trình security assurance liên tục.
+- Distinguish claims, requirements, controls, arguments, evidence, assumptions, and conclusions.
+- Write claims with clear **subject, property, scope, timeframe, conditions, and conclusion strength**.
+- Decompose a top-level claim into independently assessable subclaims and build linking arguments.
+- Identify **unsupported claims, insufficient evidence, flawed assumptions, counterevidence, and circular reasoning**.
+- Use claims as the traceability spine in a continuous security assurance program.
 
-## 2. Assurance case là gì và claim nằm ở đâu?
+## 2. What Is an Assurance Case and Where Does a Claim Fit?
 
-**Assurance case** là một tập lập luận có cấu trúc cùng bằng chứng nhằm hỗ trợ một hoặc nhiều kết luận rằng đối tượng được đánh giá đáp ứng một tập thuộc tính hoặc mục tiêu đã định trong điều kiện cụ thể. Đối tượng có thể là sản phẩm, hệ thống, kiến trúc, quy trình vận hành, một dịch vụ cloud hoặc một tập kiểm soát bảo mật.
+An **assurance case** is a structured set of arguments and evidence supporting one or more conclusions that an evaluated target satisfies a defined set of properties or objectives under specified conditions. The target may be a product, system, architecture, operational process, cloud service, or set of security controls.
 
-Ba thành phần cốt lõi thường được mô tả là **Claim – Argument – Evidence (CAE)**:
+Its three core elements are commonly described as **Claim – Argument – Evidence (CAE)**:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Element | Question | Example |
 |---|---|---|
-| **Claim** | Chúng ta muốn kết luận điều gì? | “Các quyền admin production được kiểm soát phù hợp với yêu cầu” |
-| **Argument** | Vì sao những dữ kiện bên dưới đủ để hỗ trợ claim? | “Kiểm soát gồm xác thực, phê duyệt, quyền tối thiểu, giám sát và quản lý ngoại lệ; từng phần được xác minh trong phạm vi” |
-| **Evidence** | Những dữ kiện kiểm chứng cụ thể nào tồn tại? | Role inventory, policy export, approval logs, kết quả thử cấp quyền và review ngoại lệ |
+| **Claim** | What do we want to conclude? | "Production admin access is controlled per requirements" |
+| **Argument** | Why are the underlying facts sufficient to support the claim? | "Controls span authentication, approval, least privilege, monitoring, and exception management; each verified within scope" |
+| **Evidence** | Which concrete verification artifacts exist? | Role inventory, policy export, approval logs, privilege-grant tests, and exception reviews |
 
-Một sơ đồ đơn giản:
+A simple diagram:
 
 ```mermaid
 flowchart TD
-    C0["CLAIM: Truy cập quản trị production được kiểm soát"]
-    A0["ARGUMENT: Phân rã theo các biện pháp cần thiết"]
-    C1["SUBCLAIM: Danh tính và xác thực được quản lý"]
-    C2["SUBCLAIM: Cấp quyền được phê duyệt"]
-    C3["SUBCLAIM: Hoạt động được ghi nhận và phản hồi"]
-    E1["EVIDENCE: IAM export, MFA policy, test"]
-    E2["EVIDENCE: Approval + grant events"]
+    C0["CLAIM: Production admin access is controlled"]
+    A0["ARGUMENT: Decompose across necessary control measures"]
+    C1["SUBCLAIM: Identities and authentication are managed"]
+    C2["SUBCLAIM: Privilege grants are approved"]
+    C3["SUBCLAIM: Activity is logged and responded to"]
+    E1["EVIDENCE: IAM export, MFA policy, tests"]
+    E2["EVIDENCE: Approvals + grant events"]
     E3["EVIDENCE: Logging coverage, alert/case tests"]
     C0 --> A0
     A0 --> C1
@@ -51,210 +51,210 @@ flowchart TD
     C3 --> E3
 ```
 
-Các mũi tên trong sơ đồ biểu thị **quan hệ hỗ trợ lập luận**, không phải luồng dữ liệu, trình tự thực thi hay chứng minh toán học. Bằng chứng có thể xác thực một phần subclaim nhưng không tự động chứng minh claim gốc nếu còn khoảng trống ở phần khác.
+Arrows in the diagram indicate **argumentative support relationships**, not data flow, execution order, or mathematical proof. Evidence may validate one subclaim partially without proving the root claim if gaps persist elsewhere.
 
-**Điều phân biệt assurance case với bảng checklist** là việc diễn giải *vì sao* các dữ kiện cùng nhau đủ để hỗ trợ kết luận, trong bối cảnh và các giả định xác định. Một tập file cấu hình rời rạc không tự tạo thành lập luận.
+**What separates an assurance case from a checklist** is explaining *why* the facts together suffice to support the conclusion within a defined context and assumptions. A disconnected folder of config files does not constitute an argument.
 
-## 3. Claim khác requirement, risk, control và evidence như thế nào?
+## 3. How Claims Differ from Requirements, Risks, Controls, and Evidence
 
-Một chuỗi bảo đảm thông thường:
+A typical assurance chain:
 
-| Khái niệm | Vai trò | Ví dụ với quyền quản trị |
+| Concept | Role | Administrative access example |
 |---|---|---|
-| **Risk / threat** | Điều cần giảm thiểu hoặc kiểm soát | Kẻ tấn công chiếm tài khoản quản trị và sửa cấu hình |
-| **Security objective** | Kết quả bảo mật mong muốn | Chỉ chủ thể được ủy quyền sử dụng đặc quyền |
-| **Requirement** | Điều kiện cụ thể được ban hành để đáp ứng mục tiêu | Grant thông thường phải được phê duyệt trước khi cấp |
-| **Control** | Biện pháp tổ chức/kỹ thuật thực hiện requirement | Workflow IAM, role policy, audit logging |
-| **Claim** | Phát biểu về trạng thái đáp ứng muốn đưa ra | Mọi grant thuộc scope trong kỳ đã được kiểm soát theo quy tắc |
-| **Argument** | Lý do từ requirement, implementation và evidence dẫn đến claim | Đối chiếu tập grant độc lập với approvals và nhánh emergency |
-| **Evidence** | Tài liệu/sự kiện/đầu ra thử nghiệm kiểm tra thực tế | Tất cả IAM grant events, approval timestamps và exceptions |
-| **Finding** | Sai lệch hay giới hạn được phát hiện | Hai grant thiếu approval hoặc chưa có chứng cứ |
-| **Conclusion** | Phán đoán đã được review, với phạm vi và giới hạn | Claim chỉ được hỗ trợ một phần, cần khắc phục và thử lại |
+| **Risk / threat** | What must be mitigated or controlled | Attacker compromises an admin account and alters configuration |
+| **Security objective** | Desired security outcome | Only authorized principals exercise administrative privileges |
+| **Requirement** | Specific mandated condition to achieve objective | Normal grants must be approved prior to provisioning |
+| **Control** | Organizational/technical measure enforcing requirement | IAM workflow, role policy, audit logging |
+| **Claim** | Assertion of compliance/satisfaction state being made | All in-scope grants during the period followed control rules |
+| **Argument** | Reasoning from requirement, implementation, and evidence to claim | Independently reconcile grant population against approvals and emergency paths |
+| **Evidence** | Documents, events, or test outputs checking actual behavior | All IAM grant events, approval timestamps, and exceptions |
+| **Finding** | Discrepancy or limitation uncovered | Two grants lacked approval or evidence |
+| **Conclusion** | Reviewed judgment with scope and limitations | Claim only partially supported; remediation and retest required |
 
-Requirement thường có tính quy định (*phải làm*); claim có tính nhận định (*đã/đang đáp ứng điều gì*). Hai câu có thể dùng từ tương tự nhưng khác thời điểm và trạng thái logic. Ví dụ:
+Requirements are prescriptive (*must be done*); claims are evaluative (*is/was satisfied*). Both may use similar wording while differing in timing and logical status. For example:
 
-- **Requirement:** “Các bản backup dữ liệu giao dịch phải đáp ứng RPO 5 phút.”
-- **Claim:** “Trong các kịch bản DR thuộc phạm vi đã thử, điểm phục hồi dữ liệu giao dịch không lùi quá 5 phút.”
-- **Evidence:** kết quả restore có điểm dữ liệu nhất quán, log thao tác, thời gian mô phỏng sự cố và đối soát.
+- **Requirement:** "Transaction data backups must meet a 5-minute RPO."
+- **Claim:** "Across tested DR scenarios in scope, transaction data recovery points lag by no more than 5 minutes."
+- **Evidence:** consistent-point restore results, operation logs, outage simulation timestamps, and reconciliation.
 
-Nếu diễn tập cho thấy lùi 8 phút, **requirement không đổi** nhưng **claim không được hỗ trợ** trong kịch bản đó. Không nên sửa claim thành “đã backup thành công” rồi báo đáp ứng RPO.
+If a drill yields an 8-minute lag, **the requirement stays unchanged** while **the claim is unsupported** for that scenario. Do not rewrite the claim to "backup succeeded" and report RPO compliance.
 
-## 4. Những kiểu claim phổ biến
+## 4. Common Types of Claims
 
-| Loại | Mức phát biểu | Ví dụ |
+| Type | Assertion level | Example |
 |---|---|---|
-| **Top-level claim** | Kết luận bảo đảm chính đối với hệ thống hoặc mục tiêu | “Dịch vụ X đáp ứng các mục tiêu bảo mật đã phê duyệt trong scope và kỳ đánh giá” |
-| **Intermediate/subclaim** | Một điều kiện hoặc nhóm khía cạnh hỗ trợ claim trên | “Thao tác privileged được xác thực, phê duyệt và ghi log” |
-| **Leaf claim** | Phát biểu cụ thể có thể được kiểm tra trực tiếp bằng evidence | “Không có grant thường nào thiếu approval hợp lệ trong population đã xác minh” |
-| **Process claim** | Phát biểu về quy trình, vai trò và hành vi kiểm soát | “Incident P1 được tiếp nhận và chuyển cấp theo quy trình” |
-| **Product/system claim** | Phát biểu về trạng thái hoặc năng lực kỹ thuật | “Restore database đạt điểm dữ liệu đã cam kết trong kịch bản thử” |
-| **Conditional claim** | Đúng với điều kiện/giả định xác định | “Khi IdP hoạt động và thiết bị thuộc tập được quản lý, user không thể đăng nhập admin nếu chưa hoàn tất xác thực yêu cầu” |
-| **Negative claim** | Nói rằng điều không mong muốn không xảy ra trong một phạm vi | “Không có tài khoản không được phê duyệt có quyền admin trong snapshot đã kiểm tra” |
-| **Comparative claim** | Đánh giá chênh lệch với baseline hoặc tiêu chí | “Thời gian xử lý alert P1 đáp ứng mục tiêu đã phê duyệt trong tập case kiểm tra” |
+| **Top-level claim** | Primary assurance conclusion for a system or objective | "Service X meets approved security objectives within scope and period" |
+| **Intermediate/subclaim** | A condition or aspect group supporting a higher claim | "Privileged actions are authenticated, approved, and logged" |
+| **Leaf claim** | Specific statement directly testable with evidence | "No standard grant lacked valid approval in the verified population" |
+| **Process claim** | Assertion about workflows, roles, and control behavior | "P1 incidents are triaged and escalated per procedure" |
+| **Product/system claim** | Assertion about technical state or capability | "Database restore achieves committed data point in tested scenario" |
+| **Conditional claim** | Holds under specified conditions/assumptions | "When the IdP is available and devices are managed, users cannot log in as admin without required auth" |
+| **Negative claim** | Asserts an undesired event did not occur within scope | "No unapproved accounts held admin rights in the inspected snapshot" |
+| **Comparative claim** | Evaluates variance against a baseline or criterion | "P1 alert handling latency meets approved targets across test cases" |
 
-**Claim phủ định** như “không tồn tại đường truy cập trái phép” đặc biệt khó hỗ trợ nếu không thể liệt kê đầy đủ mọi đường truy cập. Thường nên đổi thành phát biểu có giới hạn: “trên các giao diện, vai trò và đường truy cập đã liệt kê, phép kiểm thử A–B–C không tìm thấy đường bypass điều kiện phê duyệt”. Đó là kết luận mạnh hơn về **tính trung thực**, dù hẹp hơn về phạm vi.
+**Negative claims** like "no unauthorized access path exists" are especially hard to support unless every access path can be exhaustively enumerated. Usually, reframe them into bounded statements: "across the listed interfaces, roles, and access paths, tests A–B–C found no bypass of approval conditions." That yields a stronger conclusion in **honesty**, even though narrower in scope.
 
-Không phải leaf claim nào cũng có một file chứng minh trực tiếp. Có thể phải dùng nhiều evidence item và phép kiểm tra tổng hợp; quan trọng là **phương pháp suy luận được giải thích và có thể xem lại**.
+Not every leaf claim has a single direct proof file. Multiple evidence items and composite checks may be needed; what matters is that **the inference method is explained and reviewable**.
 
-## 5. Cách viết claim rõ ràng và có thể bác bỏ
+## 5. Writing Clear, Falsifiable Claims
 
-Một mẫu thực dụng:
+A practical template:
 
-> **[Đối tượng/tập population]** **[đạt thuộc tính hoặc đáp ứng yêu cầu]** **[trong môi trường và thời kỳ]**, **[theo tiêu chí/điều kiện đã phê duyệt]**, với **[giới hạn và ngoại lệ được công bố]**.
+> **[Subject/population]** **[achieves property or meets requirement]** **[in environment and timeframe]**, **[per approved criteria/conditions]**, subject to **[disclosed limitations and exceptions]**.
 
-Ví dụ chưa tốt:
+Weak example:
 
-> “Backup an toàn và đáng tin cậy.”
+> "Backups are secure and reliable."
 
-Ví dụ được giới hạn tốt hơn:
+Better-scoped example:
 
-> “Với các cơ sở dữ liệu giao dịch nằm trong BIA phiên bản được duyệt, quy trình restore từ vault độc lập có thể khôi phục một trạng thái nhất quán đáp ứng RPO tối đa 15 phút và RTO tối đa 2 giờ trong các kịch bản failover đã diễn tập, đồng thời hạn chế quyền xóa backup theo thiết kế được kiểm tra.”
+> "For transactional databases listed in the approved BIA version, restoration from the isolated vault recovers a consistent state meeting a maximum 15-minute RPO and 2-hour RTO in rehearsed failover scenarios, while restricting backup deletion privileges per the verified design."
 
-Câu thứ hai vẫn phải được hỗ trợ bằng **các phép thử đúng quy mô và đúng kịch bản**, chứ không được coi là sự thật chỉ vì viết đủ dài.
+The second statement still requires **properly scaled and scenario-matched tests**—it is not true simply because it sounds thorough.
 
-### 5.1. Sáu câu hỏi trước khi chấp nhận một claim
+### 5.1. Six Questions Before Accepting a Claim
 
-1. **Subject:** đang nói về dịch vụ, bản build, tenant, tập tài sản, quy trình hay con người nào?
-2. **Property:** thuộc tính bảo mật hoặc tiêu chí nào muốn khẳng định?
-3. **Boundary:** cái gì nằm ngoài phạm vi? Có environment, region, loại tài khoản hoặc thứ tư không?
-4. **Time:** claim đúng tại thời điểm nào, trong kỳ nào, hay liên tục dưới điều kiện nào?
-5. **Condition:** giả định vận hành, threat model, cấu hình và version nào phải giữ?
-6. **Verification:** bằng chứng nào có thể làm claim mạnh hơn, và phản ví dụ nào sẽ khiến claim bị từ chối?
+1. **Subject:** which service, build, tenant, asset set, process, or people are covered?
+2. **Property:** which security property or criterion is being asserted?
+3. **Boundary:** what is excluded? Any specific environments, regions, account types, or third parties?
+4. **Time:** is the claim valid at a point in time, over a period, or continuously under given conditions?
+5. **Condition:** which operational assumptions, threat models, configurations, and versions must hold?
+6. **Verification:** what evidence would strengthen the claim, and what counterexample would refute it?
 
-Một claim có giá trị phải **có khả năng bị bác bỏ bằng dữ liệu phù hợp**. Nếu mọi kết quả kiểm thử đều được diễn giải là hỗ trợ claim, đây không phải tiêu chí bảo đảm tốt.
+A valuable claim must be **falsifiable with appropriate data**. If every test outcome gets interpreted as supporting the claim, the assurance criterion is poorly defined.
 
-### 5.2. Tránh bốn kiểu phát biểu quá mức
+### 5.2. Avoiding Four Overstated Claim Patterns
 
-| Phát biểu yếu | Vấn đề | Cách cải thiện |
+| Weak statement | Problem | Improved framing |
 |---|---|---|
-| “Hệ thống hoàn toàn an toàn.” | Không giới hạn threat, time hoặc scope | Ghi mục tiêu và rủi ro cụ thể, giới hạn môi trường |
-| “100% thiết bị được bảo vệ.” | Không biết population và định nghĩa bảo vệ | Dẫn danh mục tài sản đã đối chiếu và kiểm soát áp dụng |
-| “Dữ liệu không thể bị mất.” | Không xét lỗi chung, sai dữ liệu, ransomware, RPO | Diễn đạt năng lực khôi phục theo kịch bản đã kiểm thử |
-| “Nhà cung cấp compliant.” | Không biết dịch vụ, nghĩa vụ, kỳ hay evidence | Claim riêng về phần trách nhiệm và bằng chứng của engagement |
+| "The system is completely secure." | Unbounded threats, time, and scope | Specify objectives, concrete risks, and environment boundaries |
+| "100% of devices are protected." | Undefined population and protection definition | Reference reconciled asset inventory and applied controls |
+| "Data can never be lost." | Ignores common failures, corruption, ransomware, RPO | Express recovery capability for tested scenarios |
+| "The vendor is compliant." | Omits service, obligations, period, and evidence | Claim specific responsibilities and engagement evidence |
 
-## 6. Claim có định danh và trạng thái riêng
+## 6. Claims Have Distinct Identifiers and Statuses
 
-Để theo dõi xuyên suốt các kỳ, mỗi claim nên có metadata tối thiểu:
+To track across periods, each claim should have minimal metadata:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `claim_id` | Định danh ổn định, không phụ thuộc tên hiển thị |
-| `statement` | Nội dung phát biểu có thể kiểm tra |
-| `claim_type` | Top-level, intermediate, leaf, conditional... |
-| `scope_ref` | Tài sản, môi trường, population và ranh giới |
-| `time_window` | Thời kỳ hoặc mốc đánh giá |
-| `objective_refs` | Rủi ro, yêu cầu và mục tiêu liên quan |
-| `parent_claims`, `child_claims` | Liên kết cấu trúc lập luận |
-| `argument_ref` | Lý do dùng subclaims/evidence để hỗ trợ |
-| `assumption_refs`, `context_refs` | Điều kiện và ngữ cảnh |
-| `evidence_refs`, `test_refs` | Bằng chứng và phương pháp kiểm chứng |
-| `owner`, `reviewer` | Người chịu trách nhiệm và người đánh giá |
-| `status`, `confidence` | Trạng thái hỗ trợ và mức tin cậy kèm căn cứ |
-| `version`, `effective_at`, `last_reviewed` | Quản lý thay đổi và hiệu lực |
-| `defeaters`, `open_findings` | Phản chứng, sai lệch và giới hạn chưa giải quyết |
+| `claim_id` | Stable identifier independent of display title |
+| `statement` | Testable assertion text |
+| `claim_type` | Top-level, intermediate, leaf, conditional, etc. |
+| `scope_ref` | Assets, environment, population, and boundaries |
+| `time_window` | Assessment period or point in time |
+| `objective_refs` | Linked risks, requirements, and objectives |
+| `parent_claims`, `child_claims` | Argument hierarchy links |
+| `argument_ref` | Rationale connecting subclaims/evidence for support |
+| `assumption_refs`, `context_refs` | Conditions and context |
+| `evidence_refs`, `test_refs` | Evidence and verification methods |
+| `owner`, `reviewer` | Accountable owner and assessor |
+| `status`, `confidence` | Support status and justified confidence level |
+| `version`, `effective_at`, `last_reviewed` | Change and validity tracking |
+| `defeaters`, `open_findings` | Counterevidence, discrepancies, and unresolved limits |
 
-Có thể có những trạng thái như **draft, under review, supported, partially supported, unsupported, inconclusive, superseded**. Đây là ví dụ về danh mục quản trị, không phải bộ trạng thái bắt buộc trong mọi notation.
+Possible statuses include **draft, under review, supported, partially supported, unsupported, inconclusive, superseded**. These are governance taxonomy examples, not mandatory states across every notation.
 
-**`supported` không nghĩa “đúng vĩnh viễn”**; nó nghĩa là có sự hỗ trợ phù hợp với scope, thời điểm và chất lượng evidence đã đánh giá. Nếu môi trường thay đổi hoặc chứng cứ hết hiệu lực, trạng thái phải được rà soát.
+**`supported` does not mean "permanently true"**; it means adequate support exists for the assessed scope, timestamp, and evidence quality. If the environment changes or evidence expires, the status must be revisited.
 
-## 7. Context: điều kiện để hiểu đúng câu khẳng định
+## 7. Context: Conditions for Interpreting the Assertion Correctly
 
-**Context** cung cấp thuật ngữ, phạm vi, mô tả hệ thống, mối đe dọa và quyết định thiết kế cần thiết để hiểu claim. Một claim “MFA đã bật” có thể rất khác nhau tùy:
+**Context** supplies terminology, scope, system descriptions, threats, and design decisions needed to understand a claim. A claim "MFA is enabled" can mean very different things depending on:
 
-- Tenant nào và role nào là production privileged?
-- “Bật MFA” nghĩa là có cấu hình hay **thực sự enforce** trên các đường đăng nhập?
-- Định nghĩa human, service, emergency identities?
-- Login qua console, CLI, API, SSO, token cũ và đường bypass?
-- Kỳ nào, với phiên bản IdP và policy nào?
-- MFA là một yếu tố bổ sung hay một chính sách mạnh hơn với phương thức cụ thể?
-- Kiểm soát nhằm đáp ứng requirement nào và threat model nào?
+- Which tenant and which roles count as production privileged?
+- Does "MFA enabled" mean configured or **actually enforced** across login paths?
+- How are human, service, and emergency identities defined?
+- Console, CLI, API, SSO logins, legacy tokens, and bypass paths?
+- Which period, IdP version, and policy version?
+- Is MFA just an added factor or a stronger policy specifying particular methods?
+- Which requirement and threat model is the control addressing?
 
-Context nên dẫn tới **tài liệu phiên bản xác định** như system boundary, asset inventory, identity model, danh mục privileged roles và security requirement. Không dùng một “bối cảnh chung chung” để hợp thức hóa thiếu bằng chứng.
+Context should point to **versioned authoritative artifacts** such as system boundaries, asset inventories, identity models, privileged-role catalogs, and security requirements. Never use a "generic context" to excuse missing evidence.
 
-### 7.1. Giới hạn của system boundary
+### 7.1. System Boundary Limits
 
-Ví dụ claim được viết cho **production tenant A**, nhưng một nhân sự có thể truy cập production qua tenant B hoặc tài khoản vendor. Nếu context không đưa những đường đó vào, claim có thể đúng trong một phần rất hẹp nhưng không hỗ trợ mục tiêu kinh doanh rộng hơn.
+For instance, a claim may cover **production tenant A**, yet staff can reach production via tenant B or a vendor account. If context omits those paths, the claim might hold in a narrow slice without supporting the broader business objective.
 
-Phải ghi rõ **những đường hoặc tài sản ngoài scope** và có phân tích về tác động của các phần bị loại trừ. Một ngoại lệ phạm vi chưa được quản trị không tự biến thành chấp nhận rủi ro.
+Explicitly document **out-of-scope paths or assets** and analyze the impact of exclusions. An ungoverned scope exclusion does not automatically become risk acceptance.
 
-## 8. Assumption và justification: không phải bằng chứng
+## 8. Assumptions and Justifications: Not Evidence
 
-**Assumption** là điều được xem như đúng để xây dựng lập luận, nhưng có thể cần kiểm tra, giám sát hoặc được một bên khác bảo đảm. **Justification** giải thích vì sao một chiến lược lập luận hoặc phân rã được chọn là phù hợp.
+An **Assumption** is something treated as true to construct an argument, though it may need checking, monitoring, or assurance from another party. A **Justification** explains why a chosen argument strategy or decomposition is appropriate.
 
-Ví dụ:
+Example:
 
-- **Context:** “Các tài khoản privileged được định nghĩa trong role catalog phiên bản 4.”
-- **Assumption:** “Danh mục role catalog phản ánh các quyền quản trị có hiệu lực trong production.”
-- **Justification:** “Đánh giá qua các đường truy cập xác thực, cấp quyền và audit vì ba khía cạnh này giải quyết các bước khác nhau của rủi ro lạm dụng đặc quyền.”
-- **Evidence:** “So sánh role catalog với IAM export và các quyền kế thừa; có log xác nhận của kỳ.”
+- **Context:** "Privileged accounts are defined in role catalog version 4."
+- **Assumption:** "The role catalog reflects effective administrative privileges in production."
+- **Justification:** "Evaluated across authentication, privilege granting, and auditing paths because these three dimensions address distinct stages of privilege-abuse risk."
+- **Evidence:** "Comparison of role catalog against IAM export and inherited permissions; period verification logs."
 
-Nếu role catalog không đầy đủ thì **assumption không còn đứng vững**, kéo theo độ tin cậy của claim. Không coi một giả định chưa được kiểm chứng là leaf claim đã có bằng chứng.
+If the role catalog is incomplete, **the assumption fails**, dragging down confidence in the claim. Never treat an unverified assumption as an evidenced leaf claim.
 
-Một bảng kiểm soát giả định:
+An assumption tracking table:
 
-| Assumption | Owner | Cách xác minh | Khi bị vi phạm |
+| Assumption | Owner | Verification method | When violated |
 |---|---|---|---|
-| Danh mục privileged identities đầy đủ | IAM owner | Đối chiếu role inventory, group membership và cloud audit | Mở rộng population, thử lại claim |
-| Log trọng yếu không bị mất | Logging owner | Kiểm tra coverage, ingest lag, dropped events | Kết quả operational claim có thể inconclusive |
-| Cấu hình thử tương đương production | SRE/Test owner | So sánh version, topology, policy và data paths | Giới hạn suy diễn từ test |
-| Nhà cung cấp giữ đúng cam kết log | Vendor manager | Xem phạm vi hợp đồng/báo cáo, test export | Mở finding và đánh giá control bù |
+| Privileged identity catalog is complete | IAM owner | Reconcile role inventory, group memberships, and cloud audit | Expand population, re-test claim |
+| Critical logs are not dropped | Logging owner | Check coverage, ingest lag, dropped events | Operational claims may turn inconclusive |
+| Test config matches production | SRE/Test owner | Compare versions, topology, policies, and data paths | Restrict inference from tests |
+| Vendor honors log commitments | Vendor manager | Review contract/report scope, test exports | Open finding and evaluate compensating controls |
 
-Assumption ảnh hưởng mạnh phải có người chịu trách nhiệm và **điều kiện giám sát**, nhất là đối với claim duy trì dài hạn.
+High-impact assumptions need an accountable owner and **monitoring conditions**, especially for long-lived claims.
 
-## 9. Phân rã top-level claim thành subclaim
+## 9. Decomposing Top-Level Claims into Subclaims
 
-Phân rã giúp biến một mục tiêu lớn thành các phần có thể kiểm tra. Tuy nhiên **phân rã sai tạo ảo giác bảo đảm**.
+Decomposition turns a large goal into testable pieces. However, **flawed decomposition creates an illusion of assurance**.
 
-Chẳng hạn top-level claim:
+Consider the top-level claim:
 
-> “Hệ thống xử lý đơn hàng bảo đảm khả năng phục hồi an toàn theo mục tiêu đã phê duyệt.”
+> "The order processing system ensures secure resilience per approved objectives."
 
-Có thể phân theo các điều kiện cần:
+It may be split into necessary conditions:
 
-- **C1:** Các dữ liệu cần thiết và phụ thuộc đã được xác định từ BIA.
-- **C2:** Có các điểm khôi phục đủ mới và có khả năng restore nhất quán.
-- **C3:** Hạ tầng, IAM, key, network và cấu hình có thể phục hồi trong giới hạn RTO.
-- **C4:** Bản sao khôi phục được bảo vệ khỏi những nguyên nhân lỗi hoặc tấn công nằm trong threat model.
-- **C5:** Hoạt động nghiệp vụ và monitoring được xác minh trước khi nhận traffic.
-- **C6:** Có quy trình xử lý sai lệch, ngoại lệ và kết quả diễn tập chưa đạt.
+- **C1:** Required data and dependencies are identified from the BIA.
+- **C2:** Sufficiently fresh recovery points exist and restore consistently.
+- **C3:** Infrastructure, IAM, keys, network, and configuration recover within RTO.
+- **C4:** Restored copies are protected from threat-model failure modes or attacks.
+- **C5:** Business operations and monitoring are verified prior to taking traffic.
+- **C6:** Processes exist to handle deviations, exceptions, and failed drill results.
 
-Phải giải thích **vì sao những subclaim này là đủ** cho top-level claim theo threat model và scope. Nếu toàn bộ claim chỉ phân thành “database chạy” và “ứng dụng chạy”, có thể bỏ qua quyền IAM, dữ liệu queue, đối soát thanh toán và điều kiện an toàn.
+You must explain **why these subclaims are sufficient** for the top-level claim under the threat model and scope. Splitting solely into "database up" and "application up" can miss IAM permissions, queue data, payment reconciliation, and security preconditions.
 
-### 9.1. AND và OR không thể dùng tùy ý
+### 9.1. AND and OR Cannot Be Used Arbitrarily
 
-- **AND decomposition:** tất cả subclaim bắt buộc phải được hỗ trợ để hỗ trợ claim gốc.
-- **OR / alternative argument:** có ít nhất một chiến lược phù hợp trong **các điều kiện được định rõ** có thể hỗ trợ claim.
-- **Conditional branch:** một nhánh chỉ áp dụng khi có tình huống cụ thể, ví dụ emergency access; cần chứng minh trường hợp thuộc nhánh và điều kiện của nhánh.
+- **AND decomposition:** every subclaim must be supported to support the parent claim.
+- **OR / alternative argument:** at least one suitable strategy under **explicitly defined conditions** can support the claim.
+- **Conditional branch:** a branch applies only in specific situations, e.g., emergency access; you must prove cases fall under that branch and satisfy its conditions.
 
-Ví dụ, “một đăng nhập được bảo vệ bằng MFA **hoặc** bằng mã OTP không được kiểm tra” không phải là hai lựa chọn ngang nhau. Việc dùng OR phải dựa trên **nghĩa vụ cho phép phương án thay thế** và lập luận vì sao lựa chọn đó đủ.
+For example, "login is protected by MFA **or** by an unverified OTP code" are not equivalent options. Using OR requires **an obligation permitting alternatives** and an argument proving sufficiency.
 
-### 9.2. Kiểm tra tính đầy đủ và độc lập
+### 9.2. Checking Sufficiency and Independence
 
-Khi review decomposition, hỏi:
+When reviewing a decomposition, ask:
 
-1. Có đủ **mọi đường thực thi** và đối tượng thuộc population?
-2. Có bỏ qua trường hợp hiếm nhưng hậu quả lớn như break-glass hay workload identity?
-3. Subclaim có thực sự độc lập hay cả ba cùng dựa vào một giả định chưa được kiểm chứng?
-4. Có claim nào chỉ lặp lại câu top-level bằng từ khác?
-5. Evidence dùng cho các nhánh có phải cùng một nguồn và cùng một điểm mù?
-6. Có thể chỉ ra một phản ví dụ khiến top-level sai dù các nhánh hiện tại vẫn “pass” không?
+1. Are **all execution paths** and in-scope subjects covered?
+2. Are rare but high-impact cases like break-glass or workload identities omitted?
+3. Are subclaims genuinely independent, or do all three rest on one unverified assumption?
+4. Does any subclaim merely rephrase the top-level claim in different words?
+5. Do evidence items across branches share one source and one blind spot?
+6. Can you construct a counterexample making the top claim false even if every current branch "passes"?
 
-Nếu tìm được phản ví dụ, cần **sửa decomposition hoặc thu hẹp top-level claim** thay vì ẩn điểm yếu.
+If a counterexample exists, **fix the decomposition or narrow the top-level claim** instead of masking the weakness.
 
-## 10. Cấu trúc Goal Structuring Notation (GSN) ở mức nhập môn
+## 10. Introductory Goal Structuring Notation (GSN) Structure
 
-**Goal Structuring Notation (GSN)** là một cách biểu diễn có cấu trúc cho lập luận assurance. Trong GSN, một **Goal** thường chứa phát biểu claim cần được hỗ trợ; **Strategy** giải thích cách phân rã; **Context**, **Assumption** và **Justification** cung cấp nền và cơ sở; **Solution** tham chiếu bằng chứng hỗ trợ. Cấu trúc ký hiệu GSN giúp xem được claim nào chưa được hỗ trợ hoặc còn giả định.
+**Goal Structuring Notation (GSN)** is a structured way to depict assurance arguments. In GSN, a **Goal** typically holds the claim needing support; a **Strategy** explains the decomposition; **Context**, **Assumption**, and **Justification** supply background and rationale; **Solution** references supporting evidence. GSN notation helps reveal which claims remain unsupported or rely on assumptions.
 
-| Thành phần GSN | Vai trò | Ví dụ |
+| GSN element | Role | Example |
 |---|---|---|
-| **Goal (G)** | Phát biểu cần hỗ trợ | `G0`: Quyền admin được kiểm soát |
-| **Strategy (S)** | Lập luận về cách chia hoặc giải quyết Goal | `S0`: Phân theo danh tính, cấp quyền và giám sát |
-| **Context (C)** | Định nghĩa/ranh giới giúp hiểu Goal | `C0`: Tenant và role catalog |
-| **Assumption (A)** | Điều được giả định để lập luận có hiệu lực | `A0`: Danh mục role đầy đủ |
-| **Justification (J)** | Lý do chọn Strategy hoặc tiêu chí | `J0`: Các nhánh bao phủ chuỗi lạm dụng đặc quyền đã mô hình |
-| **Solution (Sn)** | Bằng chứng hoặc kết quả xác minh | `Sn1`: IAM export và test |
+| **Goal (G)** | Statement needing support | `G0`: Admin privileges are controlled |
+| **Strategy (S)** | Reasoning on how to split or address a Goal | `S0`: Split across identity, granting, and monitoring |
+| **Context (C)** | Definitions/boundaries clarifying a Goal | `C0`: Tenants and role catalog |
+| **Assumption (A)** | Condition assumed for the argument to hold | `A0`: Role catalog is complete |
+| **Justification (J)** | Rationale for selecting a Strategy or criterion | `J0`: Branches cover modeled privilege-abuse chain |
+| **Solution (Sn)** | Evidence or verification result | `Sn1`: IAM export and tests |
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```text
 G0: Privileged access control objective is satisfied in defined scope
@@ -269,276 +269,276 @@ G0: Privileged access control objective is satisfied in defined scope
       supportedBy Sn3: log coverage and response exercises
 ```
 
-Đây là **mã giả mô tả cấu trúc**, không phải file GSN có thể nhập trực tiếp vào một công cụ. Trong notation đầy đủ, các loại nút và quan hệ phải tuân theo quy tắc riêng. Không gắn nhãn `Solution` cho một lời khẳng định không có dữ liệu: **Solution phải tham chiếu evidence cụ thể và khả năng xem lại kết quả**.
+This is **structural pseudocode**, not a GSN file ready for tool import. In full notation, node types and links follow strict syntactic rules. Never attach a `Solution` label to an unbacked assertion: **a Solution must reference concrete evidence and reviewable results**.
 
-### 10.1. Claim chưa có bằng chứng
+### 10.1. Claims Without Evidence Yet
 
-Có thể tạm ghi claim là **undeveloped / unsubstantiated** trong giai đoạn thiết kế, nhưng phải hiển thị rõ và có kế hoạch kiểm tra. Không lấp khoảng trống bằng câu “theo thông lệ ngành” nếu đây không phải là bằng chứng thích hợp với hệ thống thực tế.
+A claim may temporarily be marked **undeveloped / unsubstantiated** during design, but it must remain visible with a verification plan. Never paper over gaps with "per industry best practice" if that is not valid evidence for the actual system.
 
-## 11. Argument: bằng chứng không tự nhảy thành kết luận
+## 11. Argument: Evidence Does Not Leap to a Conclusion on Its Own
 
-**Argument** là lý do có cấu trúc giúp người đánh giá thấy vì sao các bằng chứng đã chọn hỗ trợ claim. Nó phải liên kết giữa requirement, các giả định về dữ liệu, phương pháp kiểm tra và kết quả.
+An **Argument** is the structured rationale showing evaluators why selected evidence supports a claim. It must bridge requirements, data assumptions, testing methods, and observed results.
 
-Ví dụ:
+Example:
 
-> “Trong kỳ đã định, chúng tôi xác định tập tất cả lần cấp quyền privileged từ audit log nguồn. Mỗi lần cấp quyền thuộc nhóm thông thường được đối chiếu với một approval hợp lệ có thời điểm trước grant; các trường hợp emergency được kiểm tra theo quy trình riêng. Population được đối chiếu với inventory của cloud và IdP; vì vậy kết quả test trên tập đã xác nhận hỗ trợ claim kiểm soát cấp quyền trong phạm vi này.”
+> "During the defined period, we extracted the population of all privileged grants from source audit logs. Each standard grant was matched against a valid approval timestamped before the grant; emergency grants were inspected under a separate workflow. The population was reconciled with cloud and IdP inventories; therefore, test results across the verified set support the privilege-grant control claim within this scope."
 
-Người review cần thẩm định **các bước suy luận**:
+Reviewers must scrutinize **the inference steps**:
 
-- IAM audit log có nhìn thấy mọi đường cấp quyền hoặc còn API bypass?
-- Approval có thể bị tạo hậu kiểm hoặc sửa timestamp?
-- Các role được xem là privileged có đầy đủ không?
-- Trường hợp emergency có định nghĩa, thẩm quyền, expiry và hậu kiểm?
-- Có các sự kiện thiếu ID, log trễ hoặc nhập trùng làm lệch kết quả?
-- Những gì nằm ngoài scope có làm top-level claim thành quá mức?
+- Does the IAM audit log capture every grant path, or are there API bypasses?
+- Can approvals be backdated or have timestamps altered?
+- Is the list of roles classified as privileged complete?
+- Do emergency cases have clear definitions, authority, expiry, and post-event review?
+- Could missing IDs, delayed logs, or duplicate records skew results?
+- Do out-of-scope exclusions render the top-level claim overstated?
 
-Lập luận phải giải thích vì sao dữ liệu đủ, không chỉ kể tên các file nộp.
+The argument must explain why the data suffices, not merely list submitted filenames.
 
-### 11.1. Tránh lập luận vòng tròn
+### 11.1. Avoiding Circular Reasoning
 
-Ví dụ vòng tròn:
+Circular example:
 
-- “Hệ thống an toàn vì đã pass security assessment.”
-- “Security assessment đạt vì hệ thống được đội vận hành xác nhận an toàn.”
+- "The system is secure because it passed the security assessment."
+- "The security assessment passed because the operations team confirmed the system is secure."
 
-Không có bằng chứng độc lập nào về kết quả cần kiểm tra. Cần nối tới **các thử nghiệm thực tế, phương pháp đánh giá được định nghĩa và dữ liệu từ nguồn đáng tin**, với kết quả có thể tái hiện.
+No independent evidence validates the underlying target property. Arguments must connect to **actual tests, defined assessment methods, and data from trustworthy sources**, with reproducible results.
 
-### 11.2. Tránh suy luận từ vắng mặt tín hiệu
+### 11.2. Avoiding Inference from Absence of Signals
 
-“Không có incident P1 nào được phát hiện” **không chứng minh** “không có sự cố P1”. Có thể thiếu telemetry, rule không hoạt động hoặc SOC bỏ sót alert. Nếu muốn hỗ trợ claim về detection, cần kiểm tra **độ phủ, health của nguồn log, rule testing, escalation và những giới hạn của threat coverage**.
+"No P1 incidents were detected" **does not prove** "no P1 incidents occurred." Telemetry may be missing, rules inactive, or SOC alerts missed. To support detection claims, inspect **coverage, log source health, rule testing, escalation, and threat-coverage limits**.
 
-## 12. Evidence có đủ để hỗ trợ claim không?
+## 12. Is the Evidence Enough to Support the Claim?
 
-Có nhiều loại evidence:
+Many evidence types exist:
 
-| Loại | Ví dụ | Giới hạn thường gặp |
+| Type | Examples | Common limitations |
 |---|---|---|
-| **Design artifact** | Threat model, policy, kiến trúc, procedure | Cho thấy dự định, chưa xác nhận thực tế |
-| **Configuration artifact** | Policy export, IaC, IAM roles, SIEM rule | Có thể chỉ phản ánh một thời điểm |
-| **Operational record** | Audit log, approval, ticket, backup runs, triage cases | Phải xác minh population, timeframe và provenance |
-| **Test result** | Integration test, restore exercise, adversary simulation | Chỉ hỗ trợ scope và điều kiện đã thử |
-| **Review / independent assessment** | Audit finding, test review, vendor assessment | Cần xem phạm vi, kỳ, phương pháp và các giới hạn |
-| **Observation/interview** | Quan sát vận hành, phỏng vấn owner | Có thể thiếu bằng chứng lịch sử và độ bao phủ |
-| **Metrics** | Coverage, detection latency, RPO/RTO attainment | Mẫu số, cách tính và chất lượng nguồn quyết định giá trị |
+| **Design artifact** | Threat model, policy, architecture, procedure | Shows intent, not actual runtime state |
+| **Configuration artifact** | Policy export, IaC, IAM roles, SIEM rules | May reflect only a single point in time |
+| **Operational record** | Audit logs, approvals, tickets, backup runs, triage cases | Must verify population, timeframe, and provenance |
+| **Test result** | Integration tests, restore drills, adversary simulation | Supports only tested scope and conditions |
+| **Review / independent assessment** | Audit findings, test reviews, vendor assessments | Must inspect scope, period, method, and caveats |
+| **Observation/interview** | Operational observation, owner interviews | May lack historical proof and breadth |
+| **Metrics** | Coverage, detection latency, RPO/RTO attainment | Denominator, calculation, and source quality govern validity |
 
-Một evidence item mạnh cần **relevant, complete, accurate, timely, reliable, traceable** và được bảo vệ phù hợp. Cần biết: ai tạo, hệ thống nào, lúc nào, lọc thế nào, phạm vi có đủ, file có thay đổi và có thể kiểm chứng bản ghi gốc không.
+A strong evidence item must be **relevant, complete, accurate, timely, reliable, traceable**, and appropriately protected. You need to know who generated it, from which system, when, with what filters, whether scope is full, whether the file was altered, and whether source records can be verified.
 
-Một chữ ký số hoặc hash sau xuất giúp đánh giá **tính toàn vẹn của file từ thời điểm ghi nhận**, nhưng **không tự chứng minh nguồn tạo hay kết quả truy vấn ban đầu đúng**. Cần kết hợp nguồn có thẩm quyền, phương pháp lấy, audit trail và phép kiểm tra ngược.
+A post-export digital signature or hash checks **file integrity from the time recorded**, yet **does not prove the originating source or query logic was right**. Combine authoritative sources, extraction methods, audit trails, and cross-checks.
 
-### 12.1. Thiết kế evidence theo claim, không ngược lại
+### 12.1. Design Evidence Around the Claim, Not Vice Versa
 
-Sai lầm thường gặp là có sẵn một screenshot và viết claim phù hợp screenshot đó. Cách tốt hơn:
+A common mistake is grabbing an existing screenshot and tailoring a claim to fit it. A better workflow:
 
-1. Xác định claim và tiêu chí có thể bác bỏ.
-2. Liệt kê population, scope, kỳ và nguồn dữ liệu cần có.
-3. Thiết kế test để kiểm tra cả trường hợp đạt và trường hợp sai.
-4. Thu evidence theo data contract, lưu query/filter và phiên bản.
-5. Phân tích kết quả, ghi bất định và điều chỉnh status claim.
-6. Nếu không thể lấy đủ bằng chứng, giữ **inconclusive** hoặc thu hẹp claim với giải thích minh bạch.
+1. Define the claim and falsifiable criteria.
+2. List required population, scope, period, and data sources.
+3. Design tests checking both passing and failing/negative conditions.
+4. Collect evidence under a data contract, preserving queries/filters and versions.
+5. Analyze outcomes, record uncertainty, and adjust claim status.
+6. If sufficient evidence cannot be obtained, keep **inconclusive** or narrow the claim transparently.
 
-## 13. Population, sampling và độ phủ của claim
+## 13. Population, Sampling, and Claim Coverage
 
-Một claim có từ **“mọi”**, **“không có”** hoặc **“liên tục”** đặt yêu cầu mạnh về **tính đầy đủ của tập quan sát**.
+Claims containing **"all"**, **"none"**, or **"continuous"** impose strict demands on **completeness of the observed set**.
 
-Ví dụ: “Mọi tài khoản admin production đều nằm trong chính sách xác thực được duyệt.” Phải xác định:
+Example: "All production admin accounts fall under the approved authentication policy." You must establish:
 
-- Toàn bộ tài khoản hiện có và **đã từng có quyền admin trong kỳ**.
-- Vai trò trực tiếp, quyền kế thừa qua nhóm, quyền tạm thời, cross-account/tenant và break-glass.
-- Human, non-human, service, external identities.
-- Các đường truy cập console, API, CLI, federation và token lâu đời.
-- Nguồn IAM authoritative, giới hạn export, paging và các trường thiếu.
+- Every current account and **any account that held admin privileges during the period**.
+- Direct roles, group-inherited privileges, temporary elevation, cross-account/tenant, and break-glass accounts.
+- Human, non-human, service, and external identities.
+- Console, API, CLI, federation, and long-lived token paths.
+- Authoritative IAM sources, export limits, pagination, and missing fields.
 
-Nếu danh sách reviewer chỉ gồm 50 người dùng đăng nhập SSO nhưng có thêm 8 service identities và 2 tài khoản khẩn, claim cho **mọi danh tính** chưa được xác minh.
+If the reviewer's list covers 50 SSO users while omitting 8 service identities and 2 emergency accounts, the claim for **all identities** is unverified.
 
-### 13.1. Minh họa kết quả nhiều trạng thái
+### 13.1. Illustrating Multi-State Outcomes
 
-Một population đã đối chiếu có **64 danh tính** từng có quyền đặc quyền: **57 human, 6 workload identities, 1 break-glass**. Sau khi áp dụng **các tiêu chí kiểm soát tương ứng từng loại**, kết quả ví dụ:
+A reconciled population contains **64 identities** that held privileged access: **57 human, 6 workload identities, 1 break-glass**. Applying **controls corresponding to each identity type**, illustrative results:
 
-| Loại | Population | Đủ bằng chứng đạt | Sai lệch xác thực | Chưa đủ bằng chứng |
+| Type | Population | Sufficient pass evidence | Verified discrepancy | Insufficient evidence |
 |---|---:|---:|---:|---:|
 | Human | 57 | 56 | 1 | 0 |
 | Workload identities | 6 | 5 | 0 | 1 |
 | Break-glass | 1 | 1 | 0 | 0 |
-| **Tổng** | **64** | **62** | **1** | **1** |
+| **Total** | **64** | **62** | **1** | **1** |
 
-Trong ví dụ có **62/64 = 96,875%** đối tượng được đánh giá đạt tiêu chí tương ứng. Đây là **tỷ lệ mô tả**, không có nghĩa “claim mọi danh tính đáp ứng yêu cầu” đã đúng: một trường hợp **fail** và một trường hợp **inconclusive** phải được xử lý riêng. Nếu mục tiêu nguồn bắt buộc mọi trường hợp, không có cơ sở chuyển 96,875% thành kết luận tuân thủ.
+In this example, **62/64 = 96.875%** of evaluated subjects met their respective criteria. That is a **descriptive rate**—it does not mean "the claim that all identities comply" is true: one **fail** and one **inconclusive** case must be handled individually. If the source objective mandates every subject, 96.875% cannot be converted into a compliant conclusion.
 
-Lưu ý: **MFA dành cho người dùng** và **kiểm soát xác thực cho workload identity** có thể khác về kỹ thuật. Claim top-level phải mô tả mục tiêu quản lý truy cập đặc quyền theo loại định danh, tránh áp một phép thử MFA người dùng lên mọi loại tài khoản.
+Note: **Human MFA** and **workload-identity authentication controls** differ technically. The top-level claim must frame privileged access governance by identity class rather than forcing a human MFA test onto non-human accounts.
 
-### 13.2. Khi dùng sampling
+### 13.2. When Using Sampling
 
-Kiểm tra theo mẫu có thể là công cụ assurance hữu ích nếu:
+Sampling can be a valuable assurance tool when:
 
-- Population đã được xác nhận đủ theo nguồn phù hợp.
-- Phương pháp chọn mẫu được công bố: ngẫu nhiên, theo rủi ro, phân tầng hoặc hỗn hợp.
-- Có tiêu chí sai lệch, độ bao phủ, giới hạn và cách suy diễn tương ứng.
-- Các trường hợp rủi ro cao như break-glass, thay đổi policy và ngoại lệ được xét thích hợp.
+- The population has been validated as complete from an appropriate source.
+- The sampling method is disclosed: random, risk-based, stratified, or hybrid.
+- Error tolerances, coverage, limits, and inference rules are defined.
+- High-risk items such as break-glass, policy changes, and exceptions are examined appropriately.
 
-**Pass 20 mẫu không chứng minh tất cả 20.000 giao dịch đều pass.** Không nên khẳng định tuyệt đối nếu chỉ dựa trên mẫu; nếu dùng phương pháp thống kê, phải nêu rõ các giả định về chọn mẫu và độ tin cậy, không tự tạo tỷ lệ đảm bảo.
+**Passing 20 samples does not prove all 20,000 transactions passed.** Never assert absolutes from samples alone; when using statistical methods, state sampling assumptions and confidence bounds explicitly without inventing assurance percentages.
 
-## 14. Defeaters, counterevidence và vấn đề chưa giải quyết
+## 14. Defeaters, Counterevidence, and Unresolved Issues
 
-Trong thực hành assurance, **defeater** là một lý do hoặc bằng chứng có khả năng làm suy yếu/bác bỏ lập luận đang hỗ trợ claim. Defeater có thể là phản ví dụ thật, một giả định bị sai hoặc giới hạn quan sát làm giảm độ tin cậy.
+In assurance practice, a **defeater** is a reason or piece of evidence capable of weakening or refuting the argument supporting a claim. A defeater can be an actual counterexample, a falsified assumption, or an observation boundary that degrades confidence.
 
-Ví dụ claim “backup đủ để phục hồi sau ransomware” có các defeater:
+Example: the claim "backups suffice to recover from ransomware" faces these defeaters:
 
-| Defeater | Rủi ro cho claim | Kiểm chứng/biện pháp |
+| Defeater | Risk to claim | Verification/mitigation |
 |---|---|---|
-| Kho backup cùng quyền admin production | Kẻ tấn công có thể xóa cả bản sao | Xác minh IAM, phân tách control plane, thử từ chối xóa |
-| Backup mới chứa mã độc hoặc dữ liệu bị sửa | Restore có thể tái nhiễm | Chọn điểm sạch, test trong môi trường cô lập |
-| Không còn quyền giải mã khi IAM/KMS chính hỏng | Bản sao còn nhưng không dùng được | Test key recovery và break-glass đúng thẩm quyền |
-| Không phục hồi được hệ thống phụ thuộc | Dữ liệu restore xong nhưng dịch vụ chưa hoạt động | End-to-end DR exercise và dependency validation |
-| Không có test ở quy mô production | RTO tuyên bố chưa đáng tin | Diễn tập có tải/khối lượng tương đương hoặc ghi giới hạn |
+| Backup vault shares production admin permissions | Attacker could delete backup copies too | Verify IAM, separate control planes, test delete denial |
+| Recent backups contain malware or altered data | Restore could reinfect environment | Select clean recovery point, test in isolated environment |
+| Decryption keys unavailable when primary IAM/KMS fails | Copies exist yet remain unusable | Test key recovery and authorized break-glass |
+| Dependent systems fail to recover | Data restores, yet service remains down | End-to-end DR exercise and dependency validation |
+| No testing at production scale | Claimed RTO unreliable | Exercise under representative load/volume or state limit |
 
-Phải phân biệt:
+Distinguish:
 
-- **Counterevidence:** chứng cứ thực cho thấy một trường hợp sai.
-- **Potential defeater:** kịch bản hợp lý có thể phá lập luận, chưa được kiểm tra đủ.
-- **Open question:** thông tin chưa có để quyết định.
-- **Residual risk:** rủi ro còn lại đã biết sau kiểm soát và phản hồi của tổ chức.
+- **Counterevidence:** actual evidence demonstrating a failing case.
+- **Potential defeater:** plausible scenario that could break the argument, not yet sufficiently tested.
+- **Open question:** information missing to decide.
+- **Residual risk:** known remaining risk after controls and organizational response.
 
-Không phải potential defeater nào cũng làm claim sai ngay, nhưng claim không nên được báo ở mức mạnh khi **defeater quan trọng chưa được xử lý hoặc đánh giá**. Cần gắn owner, thời hạn và tác động lên kết luận.
+Not every potential defeater immediately invalidates a claim, yet a claim should not be reported strongly while **material defeaters remain unaddressed or unassessed**. Assign owners, deadlines, and impact on conclusions.
 
-## 15. Confidence: mức tin cậy của kết luận được hiểu thế nào?
+## 15. Confidence: How Should Conclusion Confidence Be Interpreted?
 
-**Confidence** trong assurance thường thể hiện mức tin tưởng đối với claim dựa trên chất lượng lập luận và evidence. Không nên coi nhãn `high`, `medium`, `low` là xác suất toán học nếu chưa có phương pháp định lượng hợp lệ.
+**Confidence** in assurance usually reflects the degree of trust in a claim based on argument quality and evidence. Do not treat labels like `high`, `medium`, or `low` as mathematical probabilities without a valid quantitative methodology.
 
-Có thể cân nhắc các chiều:
+Consider these dimensions:
 
-1. **Evidence quality:** nguồn, thời điểm, completeness, khả năng tái lập.
-2. **Argument strength:** cách suy luận có đầy đủ, không vòng tròn, không bỏ qua điều kiện cần?
-3. **Coverage:** có đầy đủ tài sản, dữ liệu, quyền và đường thực thi thuộc scope?
-4. **Validation diversity:** test cấu hình, thử vận hành và kiểm tra độc lập có bổ sung cho nhau?
-5. **Outstanding defeaters:** điểm phản chứng hoặc giả định chưa xác minh có tác động nào?
-6. **Change/freshness:** dữ liệu và kết luận còn phù hợp với hệ thống hiện hành không?
+1. **Evidence quality:** source, timestamp, completeness, reproducibility.
+2. **Argument strength:** is reasoning complete, non-circular, and inclusive of necessary conditions?
+3. **Coverage:** are all in-scope assets, data, permissions, and execution paths included?
+4. **Validation diversity:** do config checks, operational tests, and independent reviews reinforce each other?
+5. **Outstanding defeaters:** what impact do counterevidence or unverified assumptions carry?
+6. **Change/freshness:** do data and conclusions still match the current system?
 
-Ví dụ đánh giá định tính:
+Illustrative qualitative rating:
 
-| Mức mô tả | Điều kiện minh họa |
+| Descriptive level | Illustrative conditions |
 |---|---|
-| **Higher confidence** | Scope rõ, population được đối chiếu, test bao phủ điều kiện trọng yếu, evidence đáng tin, không còn defeater lớn chưa xử lý |
-| **Moderate confidence** | Evidence hỗ trợ phần lớn nhưng còn giả định/giới hạn không trọng yếu hoặc chưa test một số biến thể |
-| **Lower confidence** | Scope thiếu, dữ liệu nguồn không tin cậy, test hẹp hoặc các defeater quan trọng chưa giải quyết |
-| **No basis to conclude** | Không có evidence hoặc argument hợp lệ cho thuộc tính được tuyên bố |
+| **Higher confidence** | Clear scope, reconciled population, tests cover critical conditions, trustworthy evidence, no unresolved major defeaters |
+| **Moderate confidence** | Evidence supports most parts, with non-critical assumptions/limits or untested minor variants |
+| **Lower confidence** | Incomplete scope, unreliable source data, narrow testing, or unresolved material defeaters |
+| **No basis to conclude** | No valid evidence or argument for the asserted property |
 
-Các nhãn là khung diễn giải học thuật. Tổ chức cần định nghĩa thang đánh giá riêng nếu muốn dùng trong báo cáo. Một claim có evidence chất lượng cao trong **scope hẹp** không nên bị diễn đạt thành có confidence cao cho **scope rộng hơn**.
+These labels are an educational framework; organizations must define their own scales if used in reporting. High-quality evidence within a **narrow scope** must never be phrased as high confidence for a **broader scope**.
 
-## 16. Ví dụ hoàn chỉnh: assurance case cho privileged access
+## 16. Complete Example: Assurance Case for Privileged Access
 
-Giả định một công ty đánh giá tenant production A trong kỳ **01/09/2026–30/11/2026 UTC**. Mục tiêu là kiểm soát nguy cơ lạm dụng đặc quyền trên hệ thống danh tính và cloud resources.
+Suppose a company evaluates production tenant A over **2026-09-01–2026-11-30 UTC**. The goal is controlling privilege-abuse risk across identity systems and cloud resources.
 
-### 16.1. Top-level claim
+### 16.1. Top-Level Claim
 
-**G0 — Phát biểu:**
+**G0 — Statement:**
 
-> “Trong tenant production A và kỳ đã định, các hoạt động cấp và sử dụng quyền quản trị thuộc phạm vi kiểm soát được xác thực, phê duyệt, ghi nhận và xử lý ngoại lệ theo các yêu cầu được phê duyệt.”
+> "Within production tenant A and the stated period, in-scope administrative privilege grants and usage were authenticated, approved, logged, and handled for exceptions in accordance with approved requirements."
 
-**Context:** role catalog, tenant IDs, chính sách access control, phân loại danh tính, điều kiện khẩn cấp, các đường truy cập thuộc phạm vi.
+**Context:** role catalog, tenant IDs, access control policy, identity classifications, emergency conditions, in-scope access paths.
 
-**Assumption trọng yếu:** IAM grant log và privileged-role inventory đủ để xác định population. Assumption này cần **kiểm tra**, không chấp nhận bằng lời khẳng định của owner.
+**Material assumption:** IAM grant logs and the privileged-role inventory suffice to establish the population. This assumption requires **verification**, not mere assertion by the owner.
 
-### 16.2. Các subclaim
+### 16.2. Subclaims
 
-| ID | Subclaim | Evidence chính | Defeater trọng yếu |
+| ID | Subclaim | Primary evidence | Key defeater |
 |---|---|---|---|
-| **G1** | Các danh tính con người có quyền admin được áp dụng xác thực theo chính sách | IdP policy export, role mapping, test login | Một đường API/SSO bypass enforcement |
-| **G2** | Các workload identity và emergency accounts có kiểm soát tương ứng | Inventory, credential policy, expiry, break-glass tests | Shared credential không có owner |
-| **G3** | Mỗi grant thông thường có phê duyệt hợp lệ trước grant | IAM grant population, approval workflow, timestamp test | Grant trực tiếp ngoài workflow |
-| **G4** | Hoạt động quản trị và thay đổi quyền được ghi log đủ để điều tra | Log coverage, collection health, historical retrieval test | Mất nguồn log hoặc đổi schema |
-| **G5** | Các sai lệch và ngoại lệ được phát hiện, giao owner và xử lý | Exception register, case/ticket, test escalation | Alert bị tắt, case bị đóng không có xử lý |
+| **G1** | Human admin identities enforce policy-compliant authentication | IdP policy export, role mapping, login tests | An API/SSO path bypassing enforcement |
+| **G2** | Workload identities and emergency accounts have commensurate controls | Inventory, credential policy, expiry, break-glass tests | Unowned shared credentials |
+| **G3** | Every normal grant has valid prior approval | IAM grant population, approval workflow, timestamp tests | Direct grants outside workflow |
+| **G4** | Admin activity and permission changes are logged sufficiently for investigation | Log coverage, collection health, historical retrieval tests | Missing log sources or schema drift |
+| **G5** | Deviations and exceptions are detected, assigned, and handled | Exception register, cases/tickets, escalation tests | Disabled alerts, cases closed without remediation |
 
-**Argument:** G0 chỉ được hỗ trợ nếu G1–G5 được hỗ trợ **theo đúng các điều kiện áp dụng**, và việc phân rã được chứng minh đủ với threat model đang xét. Không có claim G6 về xâm nhập vật lý hoặc tính an toàn mọi thư viện phần mềm: những rủi ro đó không được bao phủ bởi G0 này.
+**Argument:** G0 is supported only if G1–G5 are supported **under their applicable conditions**, and the decomposition is shown sufficient for the threat model. There is no G6 claim covering physical intrusion or all software libraries: those risks lie outside this G0.
 
-### 16.3. Kịch bản thử
+### 16.3. Test Scenarios
 
-- **Positive:** cấp một grant admin được phê duyệt hợp lệ; log và workflow khớp; kết quả pass.
-- **Negative:** mô phỏng cấp quyền không có approval trong môi trường cho phép; kiểm soát preventive từ chối hoặc detective tạo alert theo tiêu chí đã duyệt.
-- **Boundary:** approval có sau grant; chỉ được phép theo emergency flow nếu đáp ứng điều kiện cụ thể.
-- **Coverage:** đối chiếu tất cả role assignments và historical changes, không chỉ người dùng hiện còn admin.
-- **Outage:** log collector lỗi hoặc mất quyền; hệ thống phải thể hiện telemetry gap và claim liên quan không thể được suy diễn là pass.
-- **Emergency:** kích hoạt tài khoản break-glass có audit và hậu kiểm theo quy trình.
+- **Positive:** provision a validly approved admin grant; logs and workflow align; passes.
+- **Negative:** simulate an unapproved privilege grant in an authorized environment; preventive control blocks or detective control alerts per approved criteria.
+- **Boundary:** approval arrives after grant; allowed only via emergency flow when specific criteria hold.
+- **Coverage:** reconcile all role assignments and historical changes, not just users who currently remain admins.
+- **Outage:** log collector fails or loses permissions; system must surface telemetry gaps and related claims must not default to pass.
+- **Emergency:** activate break-glass account with full audit and post-use review per procedure.
 
-### 16.4. Kết luận đúng khi có sai lệch
+### 16.4. Proper Conclusion When Discrepancies Exist
 
-Giả sử có **1 grant không có phê duyệt**, một nhánh non-human chưa có evidence đầy đủ và hai lần log forwarding bị lỗi chưa được đánh giá tác động. Không được ghi “G0 pass vì 98% trường hợp đúng”.
+Suppose there is **1 unapproved grant**, one non-human branch lacks complete evidence, and two log-forwarding failures have no impact assessment. Do not write "G0 passes because 98% of cases complied."
 
-Kết luận thích hợp là: **G3 không đạt** trong những điều kiện đã kiểm tra; **G2 chưa đủ bằng chứng** ở một phần population; **G4 cần đánh giá tác động của log gap**; do đó **G0 chưa được hỗ trợ đầy đủ**. Mỗi điểm được gắn finding/assurance limitation, owner và kế hoạch thử lại. Có thể nêu các phần đã được hỗ trợ, nhưng không thay đổi tiêu chí G0 để che sai lệch.
+The proper conclusion is: **G3 failed** under tested conditions; **G2 lacks sufficient evidence** for part of the population; **G4 requires a log-gap impact assessment**; therefore **G0 is not fully supported**. Each point gets a finding/assurance limitation, an owner, and a retest plan. Supported parts may be noted, without altering G0 criteria to disguise discrepancies.
 
-## 17. Ví dụ thứ hai: claim về khả năng phục hồi an toàn
+## 17. Second Example: Claim for Secure Recovery Capability
 
-Một dịch vụ đặt hàng có **RPO yêu cầu = 5 phút**, **RTO yêu cầu = 2 giờ**. Claim top-level:
+An ordering service has **required RPO = 5 minutes**, **required RTO = 2 hours**. Top-level claim:
 
-> “Dữ liệu và chức năng xử lý đơn của dịch vụ có thể khôi phục an toàn trong giới hạn RPO/RTO đã phê duyệt đối với các kịch bản gián đoạn nằm trong phạm vi DR.”
+> "Service order data and processing functions can recover securely within approved RPO/RTO limits for disruption scenarios inside the DR scope."
 
-Bốn subclaim có thể là:
+Four subclaims might be:
 
-1. **Dữ liệu đúng:** backup/transaction log có thể phục hồi một trạng thái nghiệp vụ nhất quán, trong giới hạn RPO.
-2. **Thời gian đúng:** môi trường và dịch vụ đạt chức năng nghiệp vụ cần thiết trong giới hạn RTO.
-3. **An toàn:** IAM, secret, key, logging và kiểm tra nguồn dữ liệu tin cậy được thực hiện trước khi mở traffic.
-4. **Vận hành:** runbook, owner, capacity và cơ chế phối hợp có thể dùng khi production hoặc account chính mất.
+1. **Correct data:** backups/transaction logs restore a consistent business state within RPO.
+2. **Correct timing:** environment and service regain essential business functions within RTO.
+3. **Security:** IAM, secrets, keys, logging, and trusted data-source checks complete before opening traffic.
+4. **Operations:** runbooks, owners, capacity, and coordination mechanisms work when the primary production environment or account is lost.
 
-Trong diễn tập giả định: mất dịch vụ lúc **10:00 UTC**, trạng thái dữ liệu nhất quán mới nhất là **09:52 UTC**, dịch vụ xử lý đơn đầy đủ lúc **11:40 UTC**.
+In a hypothetical drill: outage begins at **10:00 UTC**, latest consistent data point is **09:52 UTC**, full order processing returns at **11:40 UTC**.
 
-- **RPO thực tế = 8 phút**, không đáp ứng yêu cầu 5 phút.
-- **RTO thực tế = 1 giờ 40 phút**, đáp ứng yêu cầu 2 giờ.
-- Nếu chỉ test restore database, chưa thử IAM/logging hoặc đối soát, claim an toàn và chức năng nghiệp vụ cũng **chưa có đầy đủ bằng chứng**.
+- **Actual RPO = 8 minutes**, failing the 5-minute requirement.
+- **Actual RTO = 1 hour 40 minutes**, meeting the 2-hour requirement.
+- If only database restore was tested without IAM/logging or reconciliation, security and business-function claims also **lack sufficient evidence**.
 
-Đánh giá đúng là **chưa hỗ trợ top-level claim**. Kết quả “backup success”, “database started” hoặc “RTO đạt” không thay thế các điều kiện còn lại.
+The proper evaluation is **top-level claim not supported**. Results like "backup succeeded," "database started," or "RTO met" do not substitute for remaining conditions.
 
-## 18. Claim về liên tục giám sát và tính hiệu lực theo thời gian
+## 18. Claims About Continuous Monitoring and Validity Over Time
 
-Một claim **point-in-time** có thể đúng trong một snapshot. Claim **continuous** hoặc **period-of-time** mạnh hơn nhiều:
+A **point-in-time** claim may hold for one snapshot. **Continuous** or **period-of-time** claims are much stronger:
 
-- **Point-in-time:** “Tại 12:00 UTC ngày T, các storage bucket thuộc population đã xác minh có bật mã hóa theo chính sách.”
-- **Period-of-time:** “Trong quý, không có thời gian nào bucket thuộc scope bị tắt mã hóa trái chính sách.”
-- **Ongoing capability:** “Hệ thống giám sát phát hiện và xử lý drift theo giới hạn được quy định.”
+- **Point-in-time:** "At 12:00 UTC on date T, storage buckets in the verified population had encryption enabled per policy."
+- **Period-of-time:** "During the quarter, at no point did in-scope buckets have encryption disabled in violation of policy."
+- **Ongoing capability:** "Monitoring detects and handles drift within specified thresholds."
 
-Các phát biểu cần những bằng chứng khác nhau. Screenshot tại ngày T không đủ chứng minh mọi giây trong quý, trong khi snapshot hiện tại và log thay đổi có thể cùng hỗ trợ kỳ đánh giá nếu **độ phủ và tính đáng tin của log** đã được kiểm tra.
+These assertions require different evidence. A screenshot on day T cannot prove every second of the quarter, whereas a current snapshot plus change logs can jointly support a period assessment if **log coverage and reliability** have been verified.
 
-Khi dùng automated assurance, cần xác định:
+When using automated assurance, determine:
 
-- Chu kỳ quét và khoảng trễ quan sát.
-- Các tài sản xuất hiện rồi biến mất giữa hai lần quét.
-- Missing data, API timeout, schema drift hoặc token hết quyền.
-- Cách tính các khoảng không quan sát được: thường là `unknown`, không phải `pass`.
-- Khả năng sửa evaluator, tắt rule, thay scope hoặc thêm ngoại lệ.
-- Cách version hóa kết luận khi policy, IaC hoặc threat model thay đổi.
+- Scan interval and observation latency.
+- Ephemeral assets appearing and disappearing between scans.
+- Missing data, API timeouts, schema drift, or expired tokens.
+- How unobservable intervals are counted: typically `unknown`, not `pass`.
+- Ability to alter evaluators, disable rules, change scope, or add exceptions.
+- How conclusions are versioned when policies, IaC, or threat models change.
 
-Một dashboard báo “compliant = 100%” có thể chỉ nói về **tập assets được scanner quét thành công**. Phải xem **mẫu số và chất lượng nguồn** trước khi nâng thành claim toàn hệ thống.
+A dashboard reporting "compliant = 100%" may cover only **assets the scanner successfully reached**. Inspect **the denominator and source quality** before elevating it to a system-wide claim.
 
-## 19. Assurance case là một hồ sơ sống: phiên bản và thay đổi
+## 19. An Assurance Case Is a Living Record: Versioning and Change
 
-Claim không tồn tại ngoài thời gian. Những thay đổi cần review có thể gồm:
+Claims do not exist outside time. Triggers requiring review include:
 
-| Trigger | Tác động lên claim |
+| Trigger | Impact on claim |
 |---|---|
-| Bản phát hành phần mềm mới | Phạm vi cấu hình, API, threat model hoặc test có thể thay đổi |
-| Thêm region/cloud account/tenant | Population và các đường truy cập mới chưa có evidence |
-| Đổi IAM/IdP, quản lý key hoặc backup vendor | Assumption, shared responsibility và cơ chế kiểm chứng thay đổi |
-| Policy/requirement mới | Tiêu chí chấp nhận hoặc thời điểm hiệu lực khác trước |
-| Sự cố bảo mật thực tế | Có thể cung cấp counterevidence hoặc làm giả định vô hiệu |
-| Kiểm thử phát hiện false negative | Leaf claim về detection phải xem lại |
-| Thay logging/retention | Không còn evidence lịch sử hoặc mất khả năng truy xuất |
-| Finding được khắc phục | Cần chạy retest, không chỉ gắn ticket `done` |
-| Evidence hết kỳ hoặc bị thay thế | Kết luận có thể trở thành stale hoặc inconclusive |
+| New software release | Config scope, APIs, threat model, or tests may change |
+| Added region/cloud account/tenant | New population and access paths lack evidence |
+| Changed IAM/IdP, key management, or backup vendor | Assumptions, shared responsibility, and verification mechanisms change |
+| New policy/requirement | Acceptance criteria or effective dates shift |
+| Real security incident | May produce counterevidence or invalidate assumptions |
+| Testing reveals false negative | Detection leaf claim must be revisited |
+| Logging/retention change | Historical evidence lost or traceability broken |
+| Finding remediated | Requires retest, not merely marking a ticket `done` |
+| Evidence expired or superseded | Conclusion may turn stale or inconclusive |
 
-Cần lưu **claim version**, **argument version**, **evidence IDs**, **assessment date**, **system baseline**, **người review** và **các thay đổi điều kiện**. Không sửa ngược claim cũ cho giống kết luận mới mà mất dấu vết.
+Retain **claim version**, **argument version**, **evidence IDs**, **assessment date**, **system baseline**, **reviewer**, and **condition changes**. Never retroactively edit an old claim to match a new outcome and erase the trail.
 
-### 19.1. Baseline cho kỳ đánh giá
+### 19.1. Baseline for an Assessment Period
 
-Khi báo cáo kết luận của quý III/2026, cần giữ:
+When reporting Q3/2026 conclusions, preserve:
 
-- Statement và requirement có hiệu lực trong quý.
-- Asset/identity population theo kỳ và giả định tương ứng.
-- Phiên bản policy/control và những thay đổi trong kỳ.
-- Test method, input/output, kết quả và evidence references.
-- Findings hoặc limitations tồn tại ở thời điểm kết luận.
+- Statements and requirements effective during the quarter.
+- Asset/identity population for the period and corresponding assumptions.
+- Policy/control versions and in-period changes.
+- Test methods, inputs/outputs, results, and evidence references.
+- Findings or limitations existing at conclusion time.
 
-Bản cấu hình tháng 11 không đủ chứng minh môi trường đã như vậy trong tháng 9. Tương tự, thay đổi requirement có hiệu lực tháng 12 không tự động được dùng để đánh giá lại hành vi tháng 9 nếu không có căn cứ áp dụng hồi tố.
+A November configuration snapshot does not prove the environment matched it in September. Likewise, a requirement change effective in December cannot automatically re-grade September behavior without grounds for retroactive application.
 
-## 20. Mẫu claim có cấu trúc bằng YAML
+## 20. Structured Claim Template in YAML
 
-Ví dụ sau là **hồ sơ học tập**, không phải cấu hình nhập trực tiếp cho GSN, SACM, công cụ GRC hay tiêu chuẩn bắt buộc. Những ID, ngày và tiêu chí đều giả định.
+The following example is a **learning record**, not a direct import format for GSN, SACM, GRC tools, or any mandatory standard. IDs, dates, and criteria are hypothetical.
 
 ```yaml
 assurance_case_id: AC-PRIV-001
@@ -610,86 +610,86 @@ review:
     - "Privileged role catalog coverage pending validation"
 ```
 
-Điểm đáng lưu ý:
+Key takeaways:
 
-- `G0` không được gắn `supported` khi một subclaim cần thiết không đạt hoặc còn bất định quan trọng.
-- Các `EV-...` chỉ là **reference**; trong hệ thống thực phải trỏ tới evidence có nguồn, kỳ, scope, owner và bảo vệ thích hợp.
-- `Assumption A1` chưa được xác minh nên **không thể âm thầm dùng như sự thật**.
-- `status` của claim phản ánh đánh giá, **không phải kết quả build/test tự động**.
-- `reviewer` nên có mức độc lập phù hợp với yêu cầu của chương trình assurance.
+- `G0` must not be labeled `supported` when a required subclaim fails or has major uncertainty.
+- `EV-...` entries are **references** only; in production systems they must point to evidence with source, period, scope, owner, and appropriate protection.
+- `Assumption A1` is unverified and **cannot silently be treated as fact**.
+- Claim `status` reflects an assessment judgment, **not an automated build/test outcome**.
+- `reviewer` should have independence commensurate with the assurance program's requirements.
 
-## 21. Đánh giá một claim: quy trình kiểm tra 8 bước
+## 21. Evaluating a Claim: 8-Step Review Process
 
-Một người review có thể dùng quy trình sau:
+A reviewer can apply the following workflow:
 
-1. **Đọc phát biểu:** chính xác hệ thống, thuộc tính, phạm vi, thời kỳ và mức độ bảo đảm nào được tuyên bố?
-2. **Kiểm tra căn cứ:** requirement, risk assessment và threat model nào đặt ra claim? Phiên bản và hiệu lực đúng không?
-3. **Đọc context/assumptions:** thuật ngữ, phạm vi, các giả định quan trọng có được xác minh hay quản lý?
-4. **Review decomposition:** subclaims có đủ, không trùng lặp hình thức, không bỏ qua đường thực thi hoặc điều kiện cần?
-5. **Review argument:** vì sao subclaims và evidence được coi là hỗ trợ claim? Có lập luận vòng tròn hoặc suy diễn quá mức?
-6. **Kiểm tra evidence:** đúng nguồn, kỳ, population, kỹ thuật thu thập, metadata, kết quả và tính toàn vẹn?
-7. **Tìm counterevidence:** sai lệch, defect, incidents, test thất bại, thiếu log, ngoại lệ hoặc phản ví dụ làm yếu claim?
-8. **Kết luận và quyết định:** supported/partially supported/unsupported/inconclusive trong scope nào; finding, owner, deadline và retest ra sao?
+1. **Read the statement:** precisely which system, property, scope, timeframe, and assurance level are claimed?
+2. **Check grounding:** which requirement, risk assessment, and threat model motivate the claim? Are versions and validity accurate?
+3. **Inspect context/assumptions:** are terms, scope, and critical assumptions verified or governed?
+4. **Review decomposition:** are subclaims sufficient, non-redundant in form, and inclusive of all execution paths and necessary conditions?
+5. **Review argument:** why are subclaims and evidence taken to support the claim? Any circular reasoning or over-inference?
+6. **Inspect evidence:** right sources, period, population, collection method, metadata, outcomes, and integrity?
+7. **Seek counterevidence:** discrepancies, defects, incidents, failed tests, log gaps, exceptions, or counterexamples weakening the claim?
+8. **Conclude and decide:** supported/partially supported/unsupported/inconclusive in what scope; findings, owners, deadlines, and retest plans?
 
-### 21.1. Bộ kiểm thử để đánh giá sức bền của claim
+### 21.1. Stress-Test Suite for Claim Robustness
 
-| Test review | Cách làm | Kết quả mong đợi |
+| Review test | Method | Expected outcome |
 |---|---|---|
-| **Boundary test** | Thêm một tenant/asset ngoài scope và xem kết luận có tự mở rộng | Claim vẫn giới hạn theo scope, hoặc phải đánh giá mới |
-| **Population test** | Tìm tài khoản/quyền được tạo rồi thu hồi giữa kỳ | Không bỏ qua lịch sử vì snapshot cuối kỳ |
-| **Negative test** | Mô phỏng violation có kiểm soát | Control/test phát hiện hoặc chỉ ra gap rõ |
-| **Missing evidence test** | Cho collector mất log hoặc export bị cắt trang | Claim chuyển thành inconclusive ở phần bị ảnh hưởng |
-| **Assumption invalidation** | Giả lập role catalog sai hoặc lỗ hổng inventory | Lập luận bị yêu cầu xem lại, không tự pass |
-| **Defeater review** | Nêu một đường bypass khả dĩ | Có test hoặc giới hạn rõ, owner xử lý |
-| **Freshness test** | Đổi policy/version sau ngày test | Evidence cũ không tự chứng minh phiên bản mới |
-| **Independent reproducibility** | Reviewer khác thực hiện lại query/test với input và manifest | Có thể đạt kết quả tương ứng hoặc giải thích chênh lệch |
+| **Boundary test** | Add an out-of-scope tenant/asset and see if conclusion silently expands | Claim stays bounded to scope or triggers reassessment |
+| **Population test** | Look for accounts/privileges created and revoked mid-period | History not missed due to end-of-period snapshot |
+| **Negative test** | Simulate a controlled violation | Control/test detects it or exposes clear gap |
+| **Missing evidence test** | Drop collector logs or truncate export pagination | Claim turns inconclusive on affected portion |
+| **Assumption invalidation** | Simulate a flawed role catalog or inventory hole | Argument flagged for review rather than passing automatically |
+| **Defeater review** | Propose a plausible bypass path | Either tested, explicitly excluded, or assigned owner |
+| **Freshness test** | Change policy/version after test date | Old evidence does not auto-certify new version |
+| **Independent reproducibility** | Another reviewer re-runs query/test from inputs and manifest | Reproduces matching result or explains discrepancy |
 
-## 22. Những sai lầm thường gặp khi viết claim
+## 22. Common Pitfalls When Writing Claims
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Pitfall | Consequence | Remedy |
 |---|---|---|
-| Claim “100% an toàn” không có ranh giới | Không thể bác bỏ hoặc kiểm tra | Ghi mục tiêu, scope, threat và kỳ |
-| Sao chép requirement rồi đánh dấu “met” | Kết luận không có test | Phân biệt yêu cầu và nhận định đã được chứng minh |
-| Chia G0 thành các mục quá chung | Lỗ hổng giữa các subclaim | Phân tích đường tấn công/phụ thuộc và điều kiện cần |
-| Lấy screenshot làm evidence cho “mọi” trường hợp | Không chứng minh population hoặc lịch sử | Dùng nguồn có thẩm quyền, log và đối chiếu |
-| Lấy chính assumption làm bằng chứng | Lập luận vòng tròn | Kiểm tra assumption hoặc giới hạn kết luận |
-| Không xét phản chứng và ngoại lệ | Phát hiện thất bại bị che | Ghi defeaters, open findings và impact |
-| Chỉ test happy path | Bỏ qua lỗi, bypass và trường hợp ranh giới | Test negative, outage, boundary, emergency |
-| Coi tool xanh nghĩa là toàn hệ thống đạt | Tool có scope/độ trễ/điểm mù | Kiểm tra coverage, scanner health và data contract |
-| Nói “compliant” thay cho claim có phạm vi | Vượt nội dung nghĩa vụ và bằng chứng | Dẫn requirement và đánh giá từng điều kiện |
-| Coi risk acceptance là evidence đạt nghĩa vụ | Báo cáo sai trạng thái tuân thủ | Tách residual risk khỏi compliance conclusion |
-| Không quản lý version và hiệu lực | Kỳ đánh giá không thể tái hiện | Baseline statement, evidence và test theo thời kỳ |
-| Sửa claim cho giống kết quả test | Che gap hoặc hạ yêu cầu không phê duyệt | Review thay đổi và giữ dấu vết |
-| Đóng finding chỉ vì ticket đã xong | Chưa biết control có hoạt động đúng | Retest và cập nhật trạng thái claim |
-| Không phân biệt fail và inconclusive | Hoặc kết luận sai, hoặc bỏ qua thiếu evidence | Ghi rõ hai trạng thái và bước xác minh tiếp |
+| "100% secure" claim without boundaries | Unfalsifiable and untestable | Specify objective, scope, threat, and period |
+| Copying a requirement and marking it "met" | Conclusion lacks testing | Distinguish prescriptive requirement from verified assertion |
+| Splitting G0 into overly generic items | Gaps between subclaims | Analyze attack paths/dependencies and necessary conditions |
+| Using a screenshot as evidence for "all" cases | Proves neither population nor history | Use authoritative sources, logs, and reconciliation |
+| Using an assumption as its own evidence | Circular argument | Verify assumption or narrow conclusion |
+| Ignoring counterevidence and exceptions | Failures stay hidden | Record defeaters, open findings, and impact |
+| Testing only the happy path | Misses errors, bypasses, and boundary cases | Test negative, outage, boundary, and emergency cases |
+| Treating green tool output as full-system compliance | Tools have scope/latency/blind spots | Check coverage, scanner health, and data contracts |
+| Saying "compliant" instead of scoped claims | Overreaches obligations and evidence | Cite requirements and evaluate every condition |
+| Treating risk acceptance as compliance evidence | Misreports compliance status | Separate residual risk from compliance conclusions |
+| Failing to version and track validity | Assessment period cannot be reproduced | Baseline statements, evidence, and tests per period |
+| Rewriting claims to match test results | Masks gaps or weakens requirements unapproved | Review changes and preserve audit trail |
+| Closing findings because tickets are done | Unclear if control actually works | Retest and update claim status |
+| Conflating fail and inconclusive | Either wrong judgment or ignored missing evidence | Record both statuses clearly with next verification steps |
 
-## 23. Bài thực hành: lập assurance case cho log và incident triage
+## 23. Practice Lab: Building an Assurance Case for Logging and Incident Triage
 
-**Bối cảnh giả định:** nền tảng học trực tuyến có API production, tài khoản quản trị và kho log tập trung. Chính sách nội bộ yêu cầu các thay đổi đặc quyền phải được ghi lại; cảnh báo liên quan phải được triage theo mức ưu tiên và thời gian được duyệt. Hệ thống có SIEM, nhưng một số máy chủ mới có thể chưa gắn collector.
+**Hypothetical scenario:** an online learning platform runs a production API, administrative accounts, and a centralized log repository. Internal policy mandates logging privileged changes; related alerts must be triaged per approved priority and SLA. The system runs a SIEM, though some new servers may not have collectors attached yet.
 
-Hãy thiết kế assurance case ở mức claim:
+Design the assurance case at the claim level:
 
-1. Viết **G0** về khả năng ghi nhận và xử lý hoạt động privileged theo yêu cầu đã duyệt; nêu **tenant, môi trường, tập tài sản và kỳ**.
-2. Liệt kê các context: role catalog, nguồn log, định nghĩa severity, lịch trực, workflow phê duyệt và threat model.
-3. Đưa ra **ít nhất ba subclaim** cho coverage telemetry, logic detection và xử lý alert/case. Giải thích tại sao là các điều kiện cần và điều gì chưa được bao phủ.
-4. Viết **một assumption trọng yếu** và kế hoạch xác minh độc lập, ví dụ tính đầy đủ của danh mục host.
-5. Với mỗi subclaim, nêu **test, population, nguồn evidence, tiêu chí pass/fail/inconclusive và thời kỳ**.
-6. Tạo hai tình huống *negative*: một host không gửi log và một alert P1 bị mất đường escalation. Mô tả chúng ảnh hưởng đến claim nào.
-7. Nêu **một counterexample** có thể khiến tất cả các subclaim đã viết đều pass nhưng G0 vẫn không được hỗ trợ; bổ sung hoặc điều chỉnh cấu trúc.
-8. Thiết kế manifest bằng chứng gồm claim ID, test ID, evidence ID, query, thời gian xuất, source và kết quả.
-9. Giả sử 50 host thuộc population, 47 host gửi log đúng, 2 host thiếu collector và 1 host chưa xác minh. Tính tỷ lệ quan sát được, phân biệt fail và inconclusive và đưa ra kết luận phù hợp cho G0.
-10. Thiết kế workflow khắc phục, owner và retest sau khi bật collector trên hai host và xác nhận host còn lại.
+1. Write **G0** covering the ability to record and handle privileged activities per approved requirements; state **tenants, environment, asset set, and period**.
+2. List contexts: role catalog, log sources, severity definitions, on-call schedule, approval workflow, and threat model.
+3. Propose **at least three subclaims** for telemetry coverage, detection logic, and alert/case handling. Explain why they are necessary conditions and what remains out of scope.
+4. State **one critical assumption** and an independent verification plan, e.g., host inventory completeness.
+5. For each subclaim, specify **tests, population, evidence source, pass/fail/inconclusive criteria, and period**.
+6. Create two *negative* scenarios: one host stops sending logs and one P1 alert loses escalation routing. Describe which claims they affect.
+7. Give **one counterexample** where every written subclaim passes yet G0 remains unsupported; adjust or extend the structure.
+8. Design an evidence manifest containing claim ID, test ID, evidence ID, query, export time, source, and result.
+9. Suppose 50 hosts are in population: 47 send logs properly, 2 lack collectors, and 1 is unverified. Compute observed rate, separate fail from inconclusive, and formulate the proper conclusion for G0.
+10. Design the remediation workflow, ownership, and retest after enabling collectors on the two hosts and verifying the remaining one.
 
-**Gợi ý đánh giá:** trong giả định ở câu 9, **47/50 = 94%** host có bằng chứng đạt điều kiện gửi log; hai host không gửi log là **sai lệch**, một host **chưa đủ bằng chứng**. Nếu G0 đòi hỏi toàn bộ host trong scope phải được giám sát, claim **chưa được hỗ trợ đầy đủ**. Không biến tỷ lệ 94% thành `pass` chỉ vì chưa có incident nào.
+**Grading hint:** in item 9, **47/50 = 94%** of hosts have evidence of meeting log forwarding; two non-sending hosts represent a **discrepancy**, and one host has **insufficient evidence**. If G0 mandates all in-scope hosts be monitored, the claim is **not fully supported**. Never turn 94% into `pass` simply because no incident occurred.
 
-**Tiêu chí đạt:** G0 đủ rõ để bị bác bỏ, các subclaim và lập luận không vòng tròn, từng leaf claim có cách kiểm tra và nguồn evidence, các giả định/defeater được quản trị, kết luận thể hiện phạm vi và giới hạn trung thực.
+**Passing criteria:** G0 is specific enough to be falsifiable, subclaims and arguments are non-circular, each leaf claim has a verification method and evidence source, assumptions/defeaters are governed, and conclusions accurately express scope and limitations.
 
-## 24. Tóm tắt
+## 24. Summary
 
-Claim là **phát biểu kết luận cần chứng minh** của assurance case. Giá trị của claim đến từ **tính chính xác của phạm vi**, **lập luận phân rã hợp lý**, **bằng chứng đáng tin**, **đánh giá phản chứng** và **khả năng cập nhật khi môi trường thay đổi**.
+A claim is the **assertive conclusion requiring proof** in an assurance case. Its value comes from **scope precision**, **sound decomposition reasoning**, **trustworthy evidence**, **defeater evaluation**, and **maintainability as the environment evolves**.
 
-Chuỗi ghi nhớ:
+Memory chain:
 
-**Mục tiêu bảo mật → claim được giới hạn → context/assumptions → strategy và subclaims → evidence/test → đánh giá defeaters → kết luận có điều kiện → remediation/retest.**
+**Security objective → bounded claim → context/assumptions → strategy and subclaims → evidence/tests → defeater assessment → conditional conclusion → remediation/retest.**
 
-Trong **SECURITY_SECURITY_ASSURANCE**, mục tiêu không phải tạo nhiều nhãn “compliant” hoặc “secure”, mà là đưa ra **kết luận có thể kiểm tra lại**: điều gì đã được hỗ trợ, trong điều kiện nào, bằng chứng nào hỗ trợ, điều gì còn chưa biết và ai sẽ chịu trách nhiệm khắc phục.
+In **SECURITY_SECURITY_ASSURANCE**, the goal is not generating numerous "compliant" or "secure" badges, but delivering **inspectable conclusions**: what is supported, under which conditions, by which evidence, what remains unknown, and who is accountable for remediation.

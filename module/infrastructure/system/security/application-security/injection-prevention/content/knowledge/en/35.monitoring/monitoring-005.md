@@ -1,103 +1,103 @@
-# Template evaluation alert: giám sát và cảnh báo khi nội dung bị diễn giải như template
+# Template evaluation alert: monitoring and alerting when content is interpreted as a template
 
-Trong các nền tảng web, email, báo cáo, CMS và hệ thống tạo tài liệu, template engine là một thành phần hợp pháp: ứng dụng nạp một **template được kiểm soát**, đưa vào các **giá trị dữ liệu**, rồi render thành HTML, text hoặc PDF. Rủi ro xuất hiện khi chuỗi chưa tin cậy bị chuyển từ **dữ liệu** thành **template source**, hoặc khi template được phép truy cập helper, object và capability vượt quá nhu cầu nghiệp vụ.
+In web, email, reporting, CMS, and document-generation platforms, template engines are legitimate components: an application loads a **controlled template**, supplies **data values**, and renders HTML, text, or PDF output. Risk arises when an untrusted string shifts from **data** to **template source**, or when a template can access helpers, objects, and capabilities beyond business needs.
 
-**Template evaluation alert** là cơ chế **thu thập tín hiệu, phát hiện bất thường và cảnh báo** khi ứng dụng thực thi hoặc cố gắng diễn giải template trong bối cảnh không đúng chính sách. Nó có thể hỗ trợ phát hiện **Server-Side Template Injection (SSTI)**, hành vi compile template không được cho phép, lỗi sandbox, helper/capability trái phép hoặc thay đổi bất thường về tần suất render. Tuy nhiên, cảnh báo **không phải** biện pháp ngăn injection duy nhất: chính sách tạo và render template, phân quyền, giới hạn sandbox và thiết kế data/template boundary mới là lớp phòng vệ gốc.
+A **Template evaluation alert** is a mechanism for **collecting signals, detecting anomalies, and alerting** when an application evaluates or attempts to interpret a template out of policy. It helps detect **Server-Side Template Injection (SSTI)**, unauthorized template compilation, sandbox violations, forbidden helper/capability access, or abnormal render frequency shifts. However, alerting is **not** the sole injection prevention measure: template creation/rendering policies, authorization, sandbox boundaries, and strict data/template separation are the root defenses.
 
-Bài thuộc chương **Monitoring** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Mối liên hệ với chủ đề injection là: dữ liệu chưa tin cậy có thể bị một engine diễn giải thành **cú pháp template** thay vì văn bản; giám sát tại ranh giới này giúp đội vận hành biết *có thể đã xảy ra hành vi nào*, *ảnh hưởng phạm vi nào* và *cần phản ứng ra sao*, nhưng không thay thế việc tham số hóa truy vấn, output encoding, kiểm tra quyền hoặc sandbox theo ngữ cảnh.
+This lesson belongs to the **Monitoring** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. Its connection to injection is that untrusted data can be interpreted by an engine as **template syntax** rather than text; monitoring at this boundary tells operations *what behavior may have occurred*, *what scope was affected*, and *how to respond*, without replacing query parameterization, output encoding, authorization checks, or context-aware sandboxes.
 
-> **Nguyên tắc trọng tâm:** Không phát cảnh báo chỉ vì một request chứa ký tự giống template delimiter. Cảnh báo có giá trị khi đo được **quyết định hoặc hành vi tại template-evaluation boundary**, đối chiếu nguồn template với chính sách và gắn với endpoint, tenant, caller, engine, version và mức độ tin cậy — mà **không thu thập raw secrets, template source hay dữ liệu người dùng quá mức**.
+> **Core principle:** Do not fire alerts merely because a request contains characters resembling template delimiters. Alerts carry value when measuring **decisions or actions at the template-evaluation boundary**, checking template provenance against policy, and linking endpoint, tenant, caller, engine, version, and confidence—**without excessively collecting raw secrets, template sources, or user data**.
 
-Các đoạn mã và event bên dưới phục vụ thiết kế phòng vệ trong hệ thống do đội phát triển sở hữu. Tên miền ví dụ sử dụng **example.invalid** và mọi ID đều là giả định.
+Code snippets and events below support defensive design in systems owned by your engineering team. Example domains use **example.invalid**, and all IDs are hypothetical.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt **template source**, **template data**, **compile/parse**, **render/evaluate** và **output serialization**.
-- Hiểu vì sao một lần render template hợp pháp không tự là dấu hiệu SSTI.
-- Xác định vị trí thu thập telemetry đủ tin cậy trong request pipeline, service, workers và template engine adapters.
-- Xây dựng **trusted template registry** và chính sách ai được phép tạo, sửa, compile hoặc render template.
-- Thiết kế structured security event cho **template_evaluation_allowed/blocked/failed/suspicious**.
-- Sử dụng signal từ template provenance, dynamic compilation, sandbox violations, helper access, policy decisions, spikes, unexpected engine versions và resource budgets.
-- Phân biệt **preventive blocking**, **detective alerting** và **forensic evidence**.
-- Đề xuất ngưỡng, mức severity, enrichment, correlation, suppression và giảm false positives.
-- Không nhầm validation error, template syntax error, HTML escaping và WAF pattern với xác nhận exploitation.
-- Viết wrapper minh họa quanh template render và instrument an toàn với logger/metrics/tracing.
-- Hiểu hướng instrument trong Jinja2, Nunjucks, Handlebars, Thymeleaf hoặc các engine khác mà không giả định có chung một API.
-- Thiết kế alert rules, dashboard, incident runbook và kiểm thử kiểm soát nguồn template.
-- Bảo vệ dữ liệu trong logs, traces, exception messages, output artifacts, email và báo cáo.
-- Đo hiệu quả phát hiện bằng coverage, latency, false positive rate, noisy tenants và replay tests.
+- Distinguish **template source**, **template data**, **compile/parse**, **render/evaluate**, and **output serialization**.
+- Understand why a legitimate template render is not inherently a sign of SSTI.
+- Identify reliable telemetry collection points across request pipelines, services, workers, and template engine adapters.
+- Build a **trusted template registry** and policies governing who may create, edit, compile, or render templates.
+- Design structured security events for **template_evaluation_allowed/blocked/failed/suspicious**.
+- Leverage signals from template provenance, dynamic compilation, sandbox violations, helper access, policy decisions, spikes, unexpected engine versions, and resource budgets.
+- Distinguish **preventive blocking**, **detective alerting**, and **forensic evidence**.
+- Propose thresholds, severity levels, enrichment, correlation, suppression, and false-positive reduction.
+- Avoid confusing validation errors, template syntax errors, HTML escaping, and WAF patterns with confirmed exploitation.
+- Write an illustrative wrapper around template rendering and safely instrument it with loggers/metrics/tracing.
+- Understand instrumentation patterns in Jinja2, Nunjucks, Handlebars, Thymeleaf, or other engines without assuming a shared API.
+- Design alert rules, dashboards, incident runbooks, and tests for template source controls.
+- Protect data across logs, traces, exception messages, output artifacts, emails, and reports.
+- Measure detection effectiveness via coverage, latency, false-positive rates, noisy tenants, and replay tests.
 
-## 2. Template evaluation là gì?
+## 2. What is template evaluation?
 
-### 2.1. Vòng đời template hợp pháp
+### 2.1. Legitimate template lifecycle
 
-Một hệ thống email có thể có template:
+An email system may have a template:
 
 ~~~text
-Chào {{ customer_name }},
-Đơn hàng {{ order_number }} đã được ghi nhận.
+Hello {{ customer_name }},
+Order {{ order_number }} has been received.
 ~~~
 
-Ứng dụng lưu template do **đội sản phẩm** phê duyệt, sau đó render với **customer_name** và **order_number** là dữ liệu.
+The application stores templates approved by the **product team**, then renders them with **customer_name** and **order_number** as data.
 
 ~~~mermaid
 flowchart LR
-  A["Template source<br/>được phê duyệt"] --> C["Compile / parse"]
-  C --> D["Template đã biên dịch"]
-  B["Typed data values<br/>từ request/DB"] --> E["Render"]
+  A["Approved<br/>template source"] --> C["Compile / parse"]
+  C --> D["Compiled template"]
+  B["Typed data values<br/>from request/DB"] --> E["Render"]
   D --> E
   E --> F["Output text/HTML/PDF"]
-  F --> G["Output encoding / sanitizer<br/>theo context"]
+  F --> G["Output encoding / sanitizer<br/>per context"]
 ~~~
 
-Trong luồng này, nhiều lần render là bình thường, có thể tới hàng triệu lần một ngày. **Không nên alert cho mọi render**. Có thể dùng metrics tổng hợp cho baseline và chỉ tạo security event khi có policy deviation.
+In this flow, high render volume is normal—potentially millions of renders per day. **Do not alert on every render**. Use aggregated metrics for baselines and emit security events only on policy deviations.
 
 ### 2.2. Data vs template source
 
-| Thuộc tính | Template source | Template data |
-| --- | --- | --- |
-| Bản chất | Nội dung chứa cú pháp điều khiển engine | Giá trị được chèn vào template |
-| Quyền tạo/sửa | Code owner, publisher hoặc tính năng editor được phân quyền | Request/DB/partner data theo nghiệp vụ |
-| Xử lý | Parse/compile/evaluate theo engine | Bind như value, escape/output encode theo sink |
-| Bảo mật trọng tâm | Provenance, helper/capability allowlist, sandbox | Validation, authorization, taint, output encoding |
-| Rủi ro chính | Biến untrusted text thành biểu thức có quyền | Bị hiểu nhầm là template source hoặc raw HTML |
-| Telemetry hữu ích | Template ID/version/hash, trust tier, compile policy | Type, source category; tránh raw values |
+| Property | Template source | Template data |
+|---|---|---|
+| Nature | Content containing engine control syntax | Values interpolated into a template |
+| Create/edit rights | Code owner, publisher, or authorized editor feature | Request/DB/partner data per business logic |
+| Processing | Parsed/compiled/evaluated by engine | Bound as values; escaped/output-encoded per sink |
+| Core security focus | Provenance, helper/capability allowlist, sandbox | Validation, authorization, taint, output encoding |
+| Primary risk | Turning untrusted text into privileged expressions | Misinterpreted as template source or raw HTML |
+| Useful telemetry | Template ID/version/hash, trust tier, compile policy | Type, source category; avoid raw values |
 
-Một lỗi thiết kế điển hình là đưa nội dung request vào hàm **compileString** hoặc **renderFromString** cho mọi user, dù họ chỉ muốn hiển thị lời nhắn. Đó là sự thay đổi quyền từ **data** sang **program-like template language**.
+A classic design flaw is passing request content into **compileString** or **renderFromString** for arbitrary users who only intended to display a message. That shifts privileges from **data** to a **program-like template language**.
 
-### 2.3. Compile khác render, evaluate khác output encoding
+### 2.3. Compile vs render, evaluate vs output encoding
 
-- **Compile/parse**: engine diễn giải source thành cấu trúc trung gian như AST hoặc compiled template.
-- **Render/evaluate**: engine dùng template và context để tạo output; biểu thức có thể được đánh giá.
-- **HTML escaping/output encoding**: đưa output vào HTML text, attribute, URL hoặc JS context mà không biến data thành mã.
-- **Sanitize**: áp chính sách cho HTML/rich text được phép, không phải sandbox cho mọi template engine.
+- **Compile/parse**: engine interprets source into an intermediate form such as an AST or compiled template.
+- **Render/evaluate**: engine combines the template and context to produce output; expressions may execute.
+- **HTML escaping/output encoding**: placing output into HTML text, attribute, URL, or JS contexts without turning data into code.
+- **Sanitize**: enforcing a policy on permitted HTML/rich text, not a general sandbox for template engines.
 
-Một ứng dụng có thể compile template một lần tại deploy rồi render nhiều lần; một ứng dụng khác compile ở từng request. **Tần suất compile nên được baseline theo kiến trúc**, không dùng một ngưỡng cố định cho mọi hệ thống.
+One application compiles templates once at deploy and renders many times; another compiles per request. **Baseline compile frequency according to architecture**, rather than using one fixed threshold across all systems.
 
-### 2.4. Template evaluation luôn nguy hiểm?
+### 2.4. Is template evaluation always dangerous?
 
-Không. Render một template đáng tin với data đã validate/escape là một thao tác bình thường.
+No. Rendering a trusted template with validated/escaped data is normal operation.
 
-Nguy cơ SSTI phụ thuộc:
+SSTI risk depends on:
 
-1. Input chưa tin có đi vào vị trí **template source** không?
-2. Engine có đánh giá biểu thức/helper trong source không?
-3. Template có quyền truy cập objects, methods, files, network hoặc command APIs không?
-4. Source có được phê duyệt và bị giới hạn theo tenant, role, namespace không?
-5. Một parser/renderer downstream có diễn giải lại output không?
-6. Có giới hạn thời gian, memory, output size và sandbox không?
+1. Does untrusted input reach a **template source** position?
+2. Does the engine evaluate expressions/helpers within source?
+3. Can templates access objects, methods, files, network, or command APIs?
+4. Is source approved and scoped by tenant, role, and namespace?
+5. Does a downstream parser/renderer reinterpret the output?
+6. Are timeouts, memory, output sizes, and sandboxes enforced?
 
-Sự xuất hiện của hai dấu ngoặc nhọn trong text không đủ trả lời những câu hỏi trên.
+Seeing double curly braces in text is not enough to answer those questions.
 
-## 3. Threat model cho giám sát template evaluation
+## 3. Threat model for monitoring template evaluation
 
 ~~~mermaid
 flowchart TD
   U["Client / partner / webhook / stored user text"] --> A["Input validation"]
   A --> B["Business service + authorization"]
-  B --> C{"Template provenance<br/>được xác thực?"}
+  B --> C{"Template provenance<br/>verified?"}
   R["Trusted template registry<br/>ID, version, owner, policy"] --> C
   C -->|Allowed| D["Engine adapter / render boundary"]
   C -->|Denied| X["Block + security decision event"]
@@ -108,161 +108,161 @@ flowchart TD
   T --> M["Metric / trace / event stream"]
   M --> Q["Detection rules + correlation"]
   Q --> S["Alert + triage + response"]
-  Z["Raw source / context / secrets"] -. "Không tự động log" .-> T
+  Z["Raw source / context / secrets"] -. "Never log automatically" .-> T
 ~~~
 
-### 3.1. Những gì attacker có thể kiểm soát
+### 3.1. What attackers may control
 
-- Form field, comment, ticket, profile text.
-- CMS rich text, email subject/body, report title.
-- Search filters hoặc user-defined variables.
-- Webhook payload và partner imports.
-- Các bản ghi đã lưu trong database.
-- Tệp tải lên chứa template-like content.
-- URL/query/header nếu service vô tình dùng như template source.
-- Tên template hoặc đường dẫn được client truyền vào.
-- Một template editor được cấp quyền hạn chế, nếu sản phẩm hỗ trợ.
+- Form fields, comments, tickets, profile text.
+- CMS rich text, email subjects/bodies, report titles.
+- Search filters or user-defined variables.
+- Webhook payloads and partner imports.
+- Records persisted in databases.
+- Uploaded files containing template-like content.
+- URLs/queries/headers if services accidentally pass them as template source.
+- Template names or paths supplied by clients.
+- A restricted template editor, if supported by the product.
 
-Một actor có thể là user hợp lệ nhưng chỉ có quyền nhập data, không có quyền tạo template. **Monitoring phải nắm rõ entitlement**, không chỉ có thông tin authenticated/unauthenticated.
+An actor may be a legitimate user authorized to submit data, yet unauthorized to author templates. **Monitoring must understand entitlements**, not merely authenticated vs unauthenticated status.
 
-### 3.2. Những gì engine có thể chạm tới
+### 3.2. What the engine can touch
 
-Theo thư viện/cấu hình, template evaluation có thể tác động:
+Depending on library and configuration, template evaluation can reach:
 
-- Helpers và filters được đăng ký.
-- Models và object properties.
+- Registered helpers and filters.
+- Models and object properties.
 - Environment-specific globals.
 - Filesystem/URL/resource loaders.
-- Database/session references do ứng dụng truyền vào.
-- HTTP clients hoặc runtime objects nếu cấu hình quá rộng.
+- App-passed database/session references.
+- HTTP clients or runtime objects if configured too broadly.
 - Template includes/imports/partials.
-- Resource usage, CPU/memory/output size.
-- HTML/URL/script output parser.
+- Resource consumption, CPU/memory/output size.
+- HTML/URL/script output parsers.
 
-**Không mặc định engine nào cũng cho truy cập tất cả những capability này.** Threat model cần kiểm tra chính API và sandbox đang triển khai.
+**Do not assume every engine exposes all these capabilities.** Threat models must inspect the exact API and sandbox deployed.
 
-### 3.3. Ba kết quả khác nhau
+### 3.3. Three distinct outcomes
 
-| Trạng thái | Ý nghĩa | Hành động thông thường |
-| --- | --- | --- |
-| **Allowed render** | Render được phép, kết thúc đúng | Metrics baseline, có thể trace sampling |
-| **Blocked evaluation** | Chính sách ngăn compile/render vì provenance, quyền hoặc capability | Structured security event, alert theo mức rủi ro |
-| **Unexpected failure/violation** | Engine exception, sandbox/budget hit hoặc policy drift | Chẩn đoán, correlation và alert khi có evidence |
+| Status | Meaning | Typical action |
+|---|---|---|
+| **Allowed render** | Permitted render completing normally | Baseline metrics, optional trace sampling |
+| **Blocked evaluation** | Policy stopped compile/render due to provenance, authz, or capability | Structured security event, alert per risk level |
+| **Unexpected failure/violation** | Engine exception, sandbox/budget hit, or policy drift | Diagnostics, correlation, and alert when evidence supports |
 
-Một lỗi syntax trong template do chính developer viết có thể là **quality incident**, không nhất thiết là security incident. Một lần **untrusted source bị chính sách chặn** có thể là security signal đáng kể dù chưa có code nào được đánh giá.
+A syntax error in a developer-authored template is likely a **quality incident**, not necessarily a security incident. An **untrusted source blocked by policy** can be a notable security signal even though zero code evaluated.
 
-### 3.4. Không nên xác nhận “đã khai thác thành công” từ một pattern
+### 3.4. Never confirm “successful exploitation” from a single pattern
 
-- User có thể nhập cú pháp giống template như nội dung tài liệu học lập trình.
-- Security scanner được phép có thể gửi probe.
-- Email template editor hợp lệ có thể chứa các placeholders.
-- Text đã được escape có thể chứa delimiters.
-- Compiler có thể báo syntax errors từ source không thuộc user.
-- Template engine có thể ghi warning khi thiếu một biến bình thường.
+- Users may input template-like syntax as programming tutorial text.
+- Authorized security scanners may send probes.
+- Legitimate email template editors naturally contain placeholders.
+- Escaped text can still contain delimiters.
+- Compilers can report syntax errors from non-user sources.
+- Template engines may log warnings when routine variables are missing.
 
-Vì vậy một rule dựa trên **delimiters** chỉ nên là tín hiệu phụ trợ với confidence thấp, trừ khi kết hợp evidence từ **render boundary**.
+Therefore, **delimiter-based** rules should remain low-confidence supporting signals unless combined with evidence from the **render boundary**.
 
-## 4. Xác định scope giám sát: inventory trước khi viết alert
+## 4. Defining monitoring scope: inventory before writing alerts
 
-### 4.1. Danh mục các đường render
+### 4.1. Inventory of render paths
 
-Một inventory hữu ích:
+A useful inventory:
 
-| Workload | Nguồn template | Quyền được phép | Renderer/sink | Monitoring cần có |
-| --- | --- | --- | --- | --- |
-| Trang web server-rendered | Bundled template từ code | Đội phát triển | HTML | Engine version, render failures |
-| Email giao dịch | Template registry được phê duyệt | Publisher có quyền | HTML/text email | Template ID/version, renderer, sender tenant |
-| CMS template editor | Template do tenant author tạo | Editor của tenant, policy hạn chế | HTML | Publish/compile decisions, sandbox, budget |
-| Báo cáo/PDF | Trusted report template | Report service | HTML→PDF | Render/outbound assets, resource limits |
-| Notifications | Code-defined template | Notification service | Text/HTML | Unexpected source changes |
-| User-created dashboard | DSL/AST đã kiểm soát | Tenant owner theo role | Dashboard | Grammar violations, AST validation |
-| Background replay | Versioned template từ queue | Worker service | Nhiều sink | Provenance/tenant context propagation |
-| Migration/legacy imports | Dữ liệu chuyển đổi | Migration role riêng | DB/store | Unexpected compile, policy exceptions |
+| Workload | Template source | Permitted roles | Renderer/sink | Required monitoring |
+|---|---|---|---|---|
+| Server-rendered web pages | Bundled code templates | Engineering team | HTML | Engine version, render failures |
+| Transactional emails | Approved template registry | Authorized publishers | HTML/text email | Template ID/version, renderer, sender tenant |
+| CMS template editor | Tenant-author templates | Tenant editors, restricted policy | HTML | Publish/compile decisions, sandbox, budgets |
+| Reports/PDF | Trusted report templates | Report service | HTML→PDF | Render/outbound assets, resource limits |
+| Notifications | Code-defined templates | Notification service | Text/HTML | Unexpected source changes |
+| User-created dashboards | Controlled DSL/AST | Tenant owners per role | Dashboard | Grammar violations, AST validation |
+| Background replays | Versioned queue templates | Worker service | Multiple sinks | Provenance/tenant context propagation |
+| Migrations/legacy imports | Converted data | Dedicated migration role | DB/store | Unexpected compile, policy exceptions |
 
-Không instrument chỉ HTTP controller nếu template engine thực sự được gọi trong queue worker, cron hoặc batch export.
+Do not instrument only HTTP controllers when template engines actually execute inside queue workers, cron jobs, or batch exports.
 
-### 4.2. Cơ sở xác định “được phép”
+### 4.2. Basis for determining “allowed”
 
-Một allowlist đáng tin nên bao gồm:
+A trustworthy allowlist includes:
 
-- Engine identifier và version family.
-- Template ID, version hoặc content digest đã đăng ký.
+- Engine identifier and version family.
+- Registered template ID, version, or content digest.
 - Source origin: bundled, registry, reviewed tenant editor, external.
-- Tenant/project/owner và quyền publish/render.
+- Tenant/project/owner and publish/render permissions.
 - Allowed operations: compile, render, preview, publish, export.
-- Trusted helper/filter list và include/import policy.
+- Trusted helper/filter list and include/import policy.
 - Max render time, recursion/depth, output size.
 - Sink: HTML, text, email, PDF, JSON.
-- Có sandbox/capability restrictions phù hợp.
-- Trạng thái policy: active, deprecated, revoked.
+- Appropriate sandbox/capability restrictions.
+- Policy state: active, deprecated, revoked.
 
-**Allowlist theo tên file string không tự đủ**, vì file có thể bị thay đổi hoặc path resolver thay đổi; dùng version/digest/provenance và quyền storage phù hợp.
+**Filename-string allowlists alone are insufficient**, because files can be modified or path resolvers altered; use versions/digests/provenance and strict storage permissions.
 
-### 4.3. “Không có dynamic templates” là một giả định cần chứng minh
+### 4.3. “We have no dynamic templates” is an assumption that must be proven
 
-Một sản phẩm có thể nói “chúng tôi không cho người dùng viết templates”, nhưng code vẫn có:
+A product may claim “we don't let users write templates”, yet code still contains:
 
-- Render HTML email từ DB string.
-- Format notification bằng interpolation helper.
-- Theme/configuration file được parse như template.
-- CMS preview API.
-- Report builder dùng expression syntax.
-- Error page render dynamic fragment.
-- Một dependency render from string mặc định.
+- Rendering HTML emails from DB strings.
+- Formatting notifications via interpolation helpers.
+- Theme/config files parsed as templates.
+- CMS preview APIs.
+- Report builders using expression syntax.
+- Error pages rendering dynamic fragments.
+- Dependencies calling render-from-string by default.
 
-Chỉ có inventory và runtime telemetry mới cho thấy tất cả đường thực thi.
+Only inventories and runtime telemetry reveal all actual execution paths.
 
-## 5. Event taxonomy và signal hierarchy
+## 5. Event taxonomy and signal hierarchy
 
-Đặt tên event theo **điều đã quan sát**, không khẳng định quá mức.
+Name events after **what was observed**, without overstating certainty.
 
-| Event | Ý nghĩa | Mức khuyến nghị |
-| --- | --- | --- |
-| **template.compile.allowed** | Compile từ source được phép | Baseline/metric |
-| **template.render.allowed** | Render template đúng policy | Baseline/metric |
-| **template.compile.denied** | Chính sách từ chối nguồn/capability | Security decision |
-| **template.render.denied** | Không đủ quyền render template | Security decision |
-| **template.sandbox.violation** | Sandbox/engine report vi phạm policy | High-confidence signal nếu sensor tin cậy |
-| **template.helper.denied** | Cố sử dụng helper/filter không được phép | Medium/high tùy editor/engine |
-| **template.include.denied** | Include/import vượt allowlist | Medium/high tùy provenance |
-| **template.budget.exceeded** | Vượt thời gian/output/complexity | Reliability; security nếu có context |
-| **template.syntax.failed** | Parser/compile lỗi cú pháp | Operational, chỉ nâng khi correlated |
-| **template.render.failed** | Render bất ngờ ném exception | Operational, điều tra nếu có security signal |
-| **template.source.changed** | Template version/hash thay ngoài workflow | Integrity, thường high |
-| **template.policy.changed** | Policy/sandbox/helper registry đổi | Audit/security change |
-| **template.engine.changed** | Engine/plugin version thay | Change management |
-| **template.evaluation.suspicious** | Kết quả rule correlation | Alert decision, không phải raw engine event |
+| Event | Meaning | Recommended level |
+|---|---|---|
+| **template.compile.allowed** | Compiled from permitted source | Baseline/metric |
+| **template.render.allowed** | Rendered template within policy | Baseline/metric |
+| **template.compile.denied** | Policy rejected source/capability | Security decision |
+| **template.render.denied** | Insufficient rights to render template | Security decision |
+| **template.sandbox.violation** | Sandbox/engine reported policy violation | High-confidence signal if sensor is trusted |
+| **template.helper.denied** | Attempted disallowed helper/filter | Medium/high depending on editor/engine |
+| **template.include.denied** | Include/import outside allowlist | Medium/high depending on provenance |
+| **template.budget.exceeded** | Exceeded time/output/complexity | Reliability; security with context |
+| **template.syntax.failed** | Parser/compile syntax error | Operational; escalate only when correlated |
+| **template.render.failed** | Render threw unexpected exception | Operational; investigate if security signals exist |
+| **template.source.changed** | Template version/hash changed out-of-workflow | Integrity, typically high |
+| **template.policy.changed** | Policy/sandbox/helper registry changed | Audit/security change |
+| **template.engine.changed** | Engine/plugin version changed | Change management |
+| **template.evaluation.suspicious** | Correlation rule outcome | Alert decision, not a raw engine event |
 
-### 5.1. Sự kiện quan sát và kết luận phải tách
+### 5.1. Observations and conclusions must stay separate
 
-Một **syntax.failed** event là sự kiện kỹ thuật. Một **evaluation.suspicious** là kết luận của detection engine dựa trên evidence và policy. Không ghi mọi syntax error thành “SSTI attack successful”.
+A **syntax.failed** event is a technical event. An **evaluation.suspicious** event is a detection engine conclusion based on evidence and policy. Never log every syntax error as “SSTI attack successful”.
 
-### 5.2. Dữ liệu có thể tin cậy đến mức nào?
+### 5.2. How trustworthy is the data?
 
-Ưu tiên theo thứ tự:
+Rank signals in order of reliability:
 
-1. **Chính sách chặn ngay ở compile/render boundary**, có provenance và role.
-2. **Sandbox/helper/loader denied event** do engine adapter đã kiểm soát phát ra.
-3. **Thay đổi template source trái workflow**, có version/digest verification.
-4. **Mẫu tần suất bất thường của syntax/validation failures** theo route/actor/tenant.
-5. **WAF hoặc regex delimiter pattern** — chỉ là heuristics ngữ cảnh thấp.
+1. **Policy blocks right at the compile/render boundary**, with provenance and roles.
+2. **Sandbox/helper/loader denied events** emitted by a controlled engine adapter.
+3. **Out-of-workflow template source changes**, with version/digest verification.
+4. **Abnormal frequency patterns of syntax/validation failures** by route/actor/tenant.
+5. **WAF or delimiter regex patterns** — low-context heuristics only.
 
-Một pattern có thể hợp lệ trong tài liệu hướng dẫn về template engine. Tín hiệu quan trọng là **nó có được biên dịch như template source không**.
+A pattern can appear legitimately in template engine documentation. What matters is **whether it was compiled as template source**.
 
-### 5.3. Phân loại severity dựa trên rủi ro, không chỉ volume
+### 5.3. Severity classification based on risk, not volume alone
 
-- **Critical/High:** Một compile attempt từ untrusted source bị policy chặn tại endpoint vốn không hỗ trợ user templates, hoặc sandbox runtime chạm capability đặc quyền; xác minh instrumentation đáng tin.
-- **High/Medium:** Source digest của template production đổi ngoài pipeline phê duyệt; helper policy bị nới bất thường.
-- **Medium:** Burst nhiều compile failures kèm nguồn user-controlled được xác định.
-- **Low/Informational:** Một syntax error khi tenant editor preview template mới; render warning ở template mới deploy.
+- **Critical/High:** A compile attempt from an untrusted source blocked by policy on an endpoint without user-template support, or a runtime sandbox hitting privileged capabilities; verify instrumentation trustworthiness.
+- **High/Medium:** Production template source digest changed outside the approval pipeline; helper policy abnormally relaxed.
+- **Medium:** Burst of compile failures tied to a confirmed user-controlled source.
+- **Low/Informational:** Single syntax error during tenant editor preview; render warning on a newly deployed template.
 
-Severity cuối cùng còn tùy data sensitivity, exposure, khả năng bị ảnh hưởng và các tín hiệu bổ sung.
+Final severity also depends on data sensitivity, exposure, potential blast radius, and corroborating signals.
 
-## 6. Structured telemetry: log gì và không log gì?
+## 6. Structured telemetry: what to log and what not to log
 
-### 6.1. Event schema tối thiểu nhưng đủ điều tra
+### 6.1. Minimal yet investigable event schema
 
-Ví dụ một event khi source không được phép đưa vào compile boundary:
+Example event when an unauthorized source reaches the compile boundary:
 
 ~~~json
 {
@@ -292,63 +292,63 @@ Ví dụ một event khi source không được phép đưa vào compile boundar
 }
 ~~~
 
-Đây là schema *minh họa*, không phải định dạng bắt buộc. Giá trị **tenantRef** và **principalKind** chỉ nên được ghi ở kênh có quyền; không tự trả toàn bộ event cho end user. Engine version phải được xác định từ runtime hoặc release metadata, không tin metadata do client cung cấp.
+This is an *illustrative* schema, not a mandatory format. **tenantRef** and **principalKind** belong only in authorized channels; never return full internal events to end users. Engine version must come from runtime or release metadata, never client-supplied metadata.
 
-### 6.2. Bảng fields và mức độ nhạy cảm
+### 6.2. Field table and sensitivity levels
 
-| Field | Cần để làm gì | Rủi ro/chính sách |
-| --- | --- | --- |
-| **eventType** | Rule matching | Enum ổn định, server-owned |
-| **eventId** | Dedup/correlation | ID không mang secret |
-| **timestamp** | Thứ tự và cửa sổ phát hiện | Clock sync |
-| **service/environment** | Định tuyến owner/runbook | Không lộ topology ra public |
-| **routeId / jobType** | Scope workload | Template route ID, không raw URL |
-| **operation / outcome** | Compile, render, preview, block | Enum, không lấy từ request |
-| **reasonCode** | Machine-readable detection reason | Allowlist; không raw error.message |
-| **engine / engineVersion** | Xác định policy và regression | Từ deployment |
-| **templateId/version** | Tìm template có liên quan | ID registry; tránh user content |
-| **sourceClass/trustTier** | Phân biệt trusted/untrusted | Được xác thực từ provenance |
-| **principalKind** | Role category | Không dùng raw email |
-| **tenantRef** | Isolation và investigation | RBAC, retention, masking nếu cần |
-| **requestId/traceId** | Tra log/traces | Opaque, có thể công khai ID đơn |
-| **duration/outputBytes** | Phát hiện abuse/resource exhaustion | Bounded numeric measurements |
-| **policyId** | Biết rule set đang áp dụng | Internal version |
-| **stack/exception** | Debug sâu khi thật sự cần | Chỉ internal channel, redact |
-| **template source / context** | Thường không cần cho detection | Không capture mặc định |
+| Field | Purpose | Risk/policy |
+|---|---|---|
+| **eventType** | Rule matching | Stable enum, server-owned |
+| **eventId** | Dedup/correlation | ID carrying no secrets |
+| **timestamp** | Ordering and detection window | Clock sync |
+| **service/environment** | Owner/runbook routing | Do not expose topology publicly |
+| **routeId / jobType** | Workload scope | Route template ID, not raw URL |
+| **operation / outcome** | Compile, render, preview, block | Enum, never from request |
+| **reasonCode** | Machine-readable detection reason | Allowlist; not raw error.message |
+| **engine / engineVersion** | Policy and regression identification | From deployment |
+| **templateId/version** | Locate related template | Registry ID; avoid user content |
+| **sourceClass/trustTier** | Separate trusted/untrusted | Verified from provenance |
+| **principalKind** | Role category | Do not use raw emails |
+| **tenantRef** | Isolation and investigation | RBAC, retention, masking if needed |
+| **requestId/traceId** | Log/trace lookup | Opaque; single ID safe to share |
+| **duration/outputBytes** | Detect abuse/resource exhaustion | Bounded numeric measurements |
+| **policyId** | Identify active rule set | Internal version |
+| **stack/exception** | Deep debugging when truly needed | Internal channel only, redacted |
+| **template source / context** | Rarely needed for detection | Do not capture by default |
 
-### 6.3. Không log raw template source
+### 6.3. Do not log raw template source
 
-Một template có thể chứa:
+A template can contain:
 
-- Nội dung email riêng tư.
-- Hồ sơ khách hàng, đơn hàng, số tiền, địa chỉ.
-- API key vô tình embedded trong source.
-- Tài liệu nội bộ hoặc intellectual property.
-- Helper names hoặc query logic nhạy cảm.
-- Chuỗi do attacker tạo có ký tự CRLF, markup hay log injection.
-- Dữ liệu tenant B nằm trong một render context bị nhầm scope.
+- Private email content.
+- Customer records, orders, monetary amounts, addresses.
+- API keys accidentally embedded in source.
+- Internal documentation or intellectual property.
+- Sensitive helper names or query logic.
+- Attacker-crafted CRLF, markup, or log-injection strings.
+- Tenant B's data inside a mis-scoped render context.
 
-Do đó **không ghi full source vào event log chỉ để giúp xác định có cú pháp template không**. Phần lớn detection có thể dùng **templateId/version, policy decision, sourceClass, reason code và bounded counters**.
+Therefore, **never log full source into event logs just to check for template syntax**. Most detections work fine with **templateId/version, policy decisions, sourceClass, reason codes, and bounded counters**.
 
-Nếu cần evidence, dùng quy trình thu thập riêng có phê duyệt, mã hóa, RBAC, retention và chỉ lưu payload cần thiết. Không để mọi kỹ sư có quyền xem metrics cũng nhìn thấy source template.
+If evidence is required, use a separate approved collection flow with encryption, RBAC, retention, and minimal payload capture. Never let everyone with metrics access view raw template sources.
 
-### 6.4. Hash, HMAC và fingerprint
+### 6.4. Hashes, HMACs, and fingerprints
 
-Hash một template có thể giúp biết source thay đổi, nhưng:
+Hashing a template detects source changes, but:
 
-- Raw SHA-256 của template có entropy thấp có thể cho phép xác nhận bằng dictionary nếu attacker biết tập template ứng viên.
-- Hash không chứng minh nội dung an toàn hoặc publisher có quyền.
-- Một digest khớp registry chỉ có ích nếu registry được bảo vệ khỏi ghi trái phép.
-- Hash raw source và hash normalized source có semantics khác nhau.
-- Đừng đưa digest của private template vào public error response.
+- Raw SHA-256 of a low-entropy template lets anyone with the log verify candidate templates via dictionary checks.
+- A hash proves neither content safety nor publisher authorization.
+- Matching a registry digest is only meaningful if the registry is protected from unauthorized writes.
+- Hashing raw source vs normalized source carries different semantics.
+- Never put private template digests in public error responses.
 
-Với nhu cầu correlation riêng tư, có thể dùng **keyed HMAC** do server sở hữu, xoay khóa theo policy, không log key. Khi cần integrity verification, digest và nguồn phát hành phải được bảo vệ bởi workflow ký/phê duyệt đáng tin.
+For private correlation needs, use a server-owned **keyed HMAC**, rotate keys per policy, and never log the key. For integrity verification, digests and origins must be protected by trusted signing/approval workflows.
 
-Không dùng fingerprint làm thay thế tenant authorization hoặc template source review.
+Never use fingerprints as a substitute for tenant authorization or template source review.
 
-### 6.5. Không log toàn bộ render context
+### 6.5. Do not log full render contexts
 
-Một context hợp pháp có thể chứa:
+A legitimate context can contain:
 
 ~~~json
 {
@@ -359,22 +359,22 @@ Một context hợp pháp có thể chứa:
 }
 ~~~
 
-Monitoring thường chỉ cần **contextSchemaId**, số keys/size đã giới hạn và error category. Không dump context để xác định một helper đã thất bại. Nếu phải debug trường hợp cụ thể, dùng redacted test fixture hoặc evidence channel tách biệt, có audit.
+Monitoring typically needs only **contextSchemaId**, bounded key count/size, and error category. Do not dump contexts to diagnose why a helper failed. For targeted debugging, use redacted test fixtures or a separate audited evidence channel.
 
-### 6.6. Structured logging chống log injection và cardinality blow-up
+### 6.6. Structured logging against log injection and cardinality blow-up
 
-Một event không nên có key tự động tạo từ raw template expression hoặc exception message.
+Events must never derive keys dynamically from raw template expressions or exception messages.
 
-Sai về thiết kế:
+Poor design:
 
 ~~~javascript
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 metrics.increment("template_error", {
   expression: rawUserValue
 });
 ~~~
 
-Đúng hướng:
+Proper direction:
 
 ~~~javascript
 metrics.increment("template_evaluation_events_total", {
@@ -386,72 +386,72 @@ metrics.increment("template_evaluation_events_total", {
 });
 ~~~
 
-Metrics labels nên gồm enums/route templates có số giá trị hữu hạn. **Không** đưa raw template ID nếu số lượng template không giới hạn, requestId, user email, raw path, SQL, source hash hoặc exception message vào Prometheus labels.
+Metric labels should use finite enums/route templates. **Never** put unbounded raw template IDs, `requestId`, user emails, raw paths, SQL, source hashes, or exception messages into Prometheus labels.
 
 ### 6.7. Event taxonomy versioning
 
-Khi thay đổi schema:
+When evolving schemas:
 
-- Có **schemaVersion**.
-- Giữ backward compatibility hoặc migrate detection rules.
-- Định nghĩa enum additions.
-- Không đổi nghĩa một reasonCode cũ mà không version.
-- Kiểm thử parser/collector behavior với null hoặc missing fields.
-- Phân biệt unavailable telemetry với thực sự không có vi phạm.
-- Ghi deployment release để xác định regressions.
+- Include **schemaVersion**.
+- Maintain backward compatibility or migrate detection rules.
+- Explicitly define enum additions.
+- Never change the meaning of an existing `reasonCode` without versioning.
+- Test parser/collector behavior on null or missing fields.
+- Distinguish unavailable telemetry from genuine absence of violations.
+- Record deployment releases to isolate regressions.
 
-## 7. Instrumentation đúng điểm: từ nơi ra quyết định
+## 7. Instrumenting at the right point: where decisions happen
 
-### 7.1. Tại sao không chỉ giám sát HTTP request?
+### 7.1. Why not monitor only HTTP requests?
 
-Một request có thể chứa text giống template nhưng vẫn được lưu và hiển thị như plain text — an toàn về template evaluation. Ngược lại, một worker có thể lấy stored text từ DB rồi compile thành template mà không có request nào mang dấu hiệu bất thường tại thời điểm đó.
+A request may carry template-like text yet be stored and displayed as plain text—safe from template evaluation. Conversely, a worker may read stored text from the DB and compile it as a template with zero suspicious HTTP requests occurring at that moment.
 
-Nên đặt instrumentation tại:
+Place instrumentation at:
 
-- **Source acquisition:** template được lấy từ registry hay raw user data?
-- **Authorization/publish:** caller có quyền chọn hoặc tạo template này không?
-- **Compile/parse:** API nào thực sự nhận template source?
-- **Render:** compiled template ID nào được render, với context class nào?
-- **Helper/loader boundaries:** include/import và capability nào được phép?
-- **Resource budget:** thời gian/CPU, output bytes, depth giới hạn.
-- **Output sink:** HTML/email/PDF/JSON có escaping/sanitization theo policy không?
-- **Async handoff:** queue jobs có giữ template provenance và tenant scope không?
+- **Source acquisition:** was the template fetched from a registry or raw user data?
+- **Authorization/publish:** is the caller permitted to select or author this template?
+- **Compile/parse:** which API actually receives template source?
+- **Render:** which compiled template ID renders, with which context class?
+- **Helper/loader boundaries:** which includes/imports and capabilities are allowed?
+- **Resource budgets:** execution time/CPU, output bytes, depth limits.
+- **Output sinks:** do HTML/email/PDF/JSON sinks enforce policy escaping/sanitization?
+- **Async handoffs:** do queue jobs preserve template provenance and tenant scope?
 
-### 7.2. Điểm instrument phù hợp nhất
+### 7.2. Ideal instrumentation point
 
-Một **central template service/adapter** có thể là nơi:
+A **central template service/adapter** is where you can:
 
-1. Nhận template reference dạng ID/version.
-2. Authorize principal, tenant và operation.
-3. Resolve source từ registry.
-4. Xác minh nguồn và version/digest.
-5. Chọn engine, sandbox và helper allowlist.
-6. Compile hoặc lấy cached compiled template đã tin cậy.
-7. Render với typed/bounded context.
-8. Emit bounded metrics và high-signal events.
-9. Encode/sanitize khi đưa output vào sink có yêu cầu.
-10. Trả data hoặc internal error classification phù hợp.
+1. Accept a template reference by ID/version.
+2. Authorize principal, tenant, and operation.
+3. Resolve source from the registry.
+4. Verify origin and version/digest.
+5. Select engine, sandbox, and helper allowlist.
+6. Compile or retrieve a trusted cached compiled template.
+7. Render with a typed/bounded context.
+8. Emit bounded metrics and high-signal events.
+9. Encode/sanitize when handing output to required sinks.
+10. Return data or appropriate internal error classifications.
 
-Điều này thường đáng tin hơn **regex trong một web middleware**, vì adapter biết thật sự có đánh giá template hay không.
+This is far more reliable than **regexes in web middleware**, because the adapter knows whether template evaluation actually occurred.
 
-### 7.3. Những code paths có thể bỏ qua adapter
+### 7.3. Code paths that can bypass the adapter
 
-- Legacy direct calls từ controllers.
-- Internal cron script tự gọi engine.
-- CMS preview implementation.
-- Email service do vendor SDK render.
-- Worker chạy phiên bản cũ.
-- Report builder plug-in.
-- Import từ files/DB.
-- Dynamic include/loaders.
-- Code path dùng raw render-from-string method.
-- Framework rendering implicit trong HTML error pages.
+- Legacy direct calls from controllers.
+- Internal cron scripts invoking the engine directly.
+- CMS preview implementations.
+- Email services rendered by vendor SDKs.
+- Workers running stale code versions.
+- Report-builder plug-ins.
+- File/DB imports.
+- Dynamic includes/loaders.
+- Code paths invoking raw render-from-string methods.
+- Implicit framework rendering on HTML error pages.
 
-Một phần của monitoring chính là **đếm bypass paths** và hướng refactor tất cả template-evaluation entry points qua một abstraction có kiểm soát.
+Part of monitoring is **counting bypass paths** and refactoring all template-evaluation entry points behind one controlled abstraction.
 
-### 7.4. Compile và render instrumentation không đếm trùng
+### 7.4. Instrumenting compile and render without double counting
 
-Một render có thể tái sử dụng compiled template. Nếu log mỗi render là “compile attempt”, alert sẽ nhiễu. Nên có **operation** riêng:
+One render can reuse a cached compiled template. Logging every render as a “compile attempt” creates alert noise. Use distinct **operations**:
 
 ~~~text
 template.resolve
@@ -463,11 +463,11 @@ template.publish
 template.preview
 ~~~
 
-Tùy engine, không phải mọi callback đều lộ API hook chính thức. Instrument những điểm có thể quan sát tin cậy; không tuyên bố có visibility đầy đủ khi chưa đo coverage.
+Depending on the engine, not every callback exposes an official hook API. Instrument points that are reliably observable; never claim full visibility without measuring coverage.
 
-## 8. Mẫu TypeScript: policy gate và telemetry quanh template adapter
+## 8. TypeScript pattern: policy gate and telemetry around a template adapter
 
-Đây là **mã minh họa kiến trúc**, không ràng buộc một template engine cụ thể. Nó chủ động **không triển khai parse/compile raw source do caller đưa vào**.
+This is an **architectural illustration**, independent of any specific template engine. It intentionally **does not implement parsing/compiling raw caller-supplied source**.
 
 ~~~typescript
 type SourceClass =
@@ -484,8 +484,8 @@ type Reason =
   | "render_failed";
 
 interface AuthorizedContext {
-  principalRef: string;  // từ authenticated authorization layer
-  tenantRef: string;     // đã xác minh membership
+  principalRef: string;  // from authenticated authorization layer
+  tenantRef: string;     // verified membership
   requestId: string;     // server-generated
 }
 
@@ -495,8 +495,8 @@ interface TemplateRecord {
   tenantRef: string | null;
   sourceClass: SourceClass;
   active: boolean;
-  engine: "nunjucks";   // chỉ minh họa
-  source: string;        // KHÔNG ghi vào event/log
+  engine: "nunjucks";   // illustrative only
+  source: string;        // NEVER log into events/logs
 }
 
 interface TemplateEvent {
@@ -522,8 +522,8 @@ interface Dependencies {
     values: Record<string, unknown>
   ): Promise<string>;
 
-  // Các hàm này phải no-throw/bounded.
-  // Nếu telemetry down, quyết định deny không thay đổi.
+  // These functions must be no-throw/bounded.
+  // If telemetry is down, deny decisions must remain unchanged.
   tryEmitEvent(event: TemplateEvent): void;
   tryMetric(
     metric: string, labels: Record<string, string>
@@ -543,7 +543,7 @@ async function renderByAuthorizedTemplateRef(
   version: number,
   values: Record<string, unknown>
 ): Promise<string> {
-  // Template ID/version là reference, không là quyền.
+  // Template ID/version is a reference, not authorization.
   const record = await deps.getTrustedTemplate(
     templateId, version
   );
@@ -580,7 +580,7 @@ async function renderByAuthorizedTemplateRef(
     throw new TemplatePolicyError("template_not_available");
   }
 
-  // reason == allowed => record đã có và đang active.
+  // reason == allowed => record exists and is active.
   const approved = record!;
 
   try {
@@ -588,7 +588,7 @@ async function renderByAuthorizedTemplateRef(
       approved, values
     );
 
-    // Normal render chỉ tính metric, không bắn alert mọi request.
+    // Normal renders increment metrics only; do not fire alerts per request.
     deps.tryMetric("template_render_total", {
       engine: approved.engine,
       outcome: "allowed"
@@ -602,56 +602,56 @@ async function renderByAuthorizedTemplateRef(
       reasonCode: "render_failed"
     });
 
-    // Public mapper biến code thành 5xx/4xx phù hợp;
-    // không gửi raw error.message hoặc stack cho caller.
+    // Public mapper translates code to appropriate 5xx/4xx;
+    // never return raw error.message or stack to callers.
     throw new TemplatePolicyError("render_unavailable");
   }
 }
 ~~~
 
-### 8.1. Vì sao ví dụ không nhận raw template source từ HTTP?
+### 8.1. Why does the example not accept raw template source over HTTP?
 
-API nhận **templateId + version** do caller chọn rồi registry và authz kiểm chứng. Việc truyền raw string vào compile/render engine sẽ cần một use case khác: **một editor cấp phép**, có sandbox và schema riêng. Không mở đường raw source trong endpoint thông thường chỉ vì engine có render-from-string API.
+The API accepts a caller-chosen **templateId + version**, which the registry and authz verify. Passing raw strings into a compile/render engine belongs to a distinct use case: **an authorized editor** with dedicated sandboxing and schemas. Never expose raw source on normal endpoints merely because the engine has a render-from-string API.
 
-### 8.2. SourceClass là provenance, không phải lời tự khai
+### 8.2. `SourceClass` is provenance, not a self-declaration
 
-**sourceClass** trong record phải được tạo bởi trusted registry hoặc deployment workflow. Nếu user tạo JSON với **sourceClass: "bundled"**, server không được tin trường ấy như quyền phê duyệt.
+`sourceClass` in the record must come from a trusted registry or deployment workflow. If a user posts JSON with `sourceClass: "bundled"`, the server must never trust that field as approval.
 
-**reviewed_tenant_template** cũng chưa đủ nếu thiếu author/publish permission, tenant owner, immutable version, sandbox và revocation. Code trên chỉ minh họa *một phần* policy.
+`reviewed_tenant_template` is also insufficient without author/publish permissions, tenant ownership, immutable versioning, sandboxing, and revocation. The code above illustrates only *part* of the policy.
 
-### 8.3. Monitoring và authorization là hai lớp
+### 8.3. Monitoring and authorization are two distinct layers
 
-Hàm **tryEmitEvent** ghi nhận denial, nhưng bảo mật đến từ việc **không gọi renderTrusted khi policy fail**. Nếu telemetry down, service vẫn phải deny. Tránh coi “đã ghi cảnh báo” là bằng chứng ngăn evaluation.
+`tryEmitEvent` records denials, yet security comes from **not calling `renderTrusted` when policy fails**. If telemetry goes down, the service must still deny. Never equate “alert logged” with proof evaluation was prevented.
 
-### 8.4. Giới hạn của ví dụ
+### 8.4. Limitations of the example
 
-- Chưa thực thi per-action principal permissions ngoài tenant scope.
-- Chưa enforce helper/include/capability allowlists.
-- Chưa giới hạn render time, recursion, output bytes và context depth.
-- Chưa chứng minh record source integrity từ registry.
-- Chưa kiểm soát HTML/URL/JS output sinks.
-- Chưa có error classification theo syntax, sandbox hay timeout.
-- Chưa có compile/cache/worker orchestration.
-- Chưa có multi-engine policy.
-- Không triển khai một **sandbox thực tế** chỉ bằng type union.
-- TypeScript **non-null assertion** không là runtime security mechanism.
+- Does not yet enforce per-action principal permissions beyond tenant scope.
+- Does not yet enforce helper/include/capability allowlists.
+- Does not yet bound render time, recursion, output bytes, or context depth.
+- Does not yet verify record source integrity from the registry.
+- Does not yet guard HTML/URL/JS output sinks.
+- Lacks error classification across syntax, sandbox, or timeout.
+- Lacks compile/cache/worker orchestration.
+- Lacks multi-engine policies.
+- Does not implement an **actual sandbox** via type unions alone.
+- TypeScript **non-null assertions** are not a runtime security mechanism.
 
-Production cần bổ sung những lớp này và test với engine thật.
+Production requires adding these layers and testing against the real engine.
 
-### 8.5. Nếu telemetry hỏng?
+### 8.5. What if telemetry fails?
 
-- **Preventive policy gate** vẫn phải hoạt động khi event pipeline down.
-- Với các deny decisions cần audit nghiêm ngặt, cân nhắc local durable bounded queue; không bỏ kiểm tra quyền để giúp event ghi thành công.
-- Metrics cho render bình thường có thể sample/drop khi pipeline nghẽn.
-- Cảnh báo riêng khi sensor bất ngờ im lặng.
-- Không tự retry render đã tạo side effect chỉ vì logging lỗi.
-- Không ghi raw data sang fallback stdout không được kiểm soát.
+- **Preventive policy gates** must continue operating when event pipelines fail.
+- For deny decisions requiring strict audit trails, consider a local durable bounded queue; never bypass authorization to ensure event logging succeeds.
+- Metrics for routine renders can be sampled/dropped under pipeline congestion.
+- Fire a separate alert when sensors go unexpectedly silent.
+- Never auto-retry renders that already had side effects simply because logging failed.
+- Never dump raw data to uncontrolled fallback stdout.
 
-## 9. Python/Jinja2: instrumentation ở điểm render, không log context
+## 9. Python/Jinja2: instrumenting at render without logging context
 
-Jinja2 phổ biến cho HTML/email/text templates. Một wrapper có thể đo thời gian render và bắt các loại lỗi đã biết. Tuy nhiên, **Jinja2 thông thường không tự là sandbox đầy đủ**, và template source do người dùng kiểm soát là một use case nguy hiểm cần sandbox/capability policy riêng.
+Jinja2 is widely used for HTML/email/text templates. Wrappers can time rendering and catch known error types. However, **standard Jinja2 is not a complete sandbox on its own**, and user-controlled template sources require dedicated sandboxing/capability policies.
 
-### 9.1. Ví dụ registry-only Jinja2 renderer
+### 9.1. Registry-only Jinja2 renderer example
 
 ~~~python
 import logging
@@ -665,11 +665,11 @@ from jinja2.exceptions import (
 
 logger = logging.getLogger("template.monitor")
 
-# Registry ví dụ: source do server/deployment sở hữu.
+# Example registry: source owned by server/deployment.
 TRUSTED_TEMPLATES = {
     "order_receipt_v1": (
-        "Xin chào {{ customer_name }}. "
-        "Đơn {{ order_number }} đã được ghi nhận."
+        "Hello {{ customer_name }}. "
+        "Order {{ order_number }} has been received."
     )
 }
 
@@ -689,7 +689,7 @@ def render_approved_template(
     meta: RenderContext,
     values: dict,
 ) -> str:
-    # Template name là immutable registry ref, không là path.
+    # Template name is an immutable registry ref, not a path.
     if meta.template_id not in TRUSTED_TEMPLATES:
         logger.warning(
             "template.render.denied requestId=%s reason=%s",
@@ -717,8 +717,8 @@ def render_approved_template(
         return result
 
     except (TemplateError, TemplateNotFound):
-        # Không log raw template source, context hoặc traceback
-        # trong structured detection event.
+        # Never log raw template source, context, or traceback
+        # in structured detection events.
         logger.warning(
             "template.render.failed requestId=%s templateId=%s reason=%s",
             meta.request_id,
@@ -728,112 +728,112 @@ def render_approved_template(
         raise RuntimeError("Template unavailable") from None
 ~~~
 
-### 9.2. Mẫu này bảo đảm gì?
+### 9.2. What does this pattern guarantee?
 
-- Chỉ gọi **get_template** bằng ID nằm trong registry cố định.
-- Không đưa user text thành **from_string** template source.
-- Không log raw context values.
-- Có event riêng cho unknown ID và render failure.
-- Đo duration bằng **monotonic clock**.
+- Calls `get_template` only with IDs in a fixed registry.
+- Never passes user text into `from_string` as template source.
+- Never logs raw context values.
+- Emits distinct events for unknown IDs and render failures.
+- Measures duration with a **monotonic clock**.
 
-### 9.3. Mẫu này *không* bảo đảm gì?
+### 9.3. What does this pattern *not* guarantee?
 
-- **autoescape=True** là HTML output escaping, không là template sandbox chống arbitrary expression evaluation.
-- Code chưa kiểm tra per-user/tenant authorization: **RenderContext.tenant_ref** là một metadata example, phải được cấp và xác minh bởi authz layer.
-- **StrictUndefined** làm lỗi khi biến thiếu, không chặn mọi SSTI.
-- **DictLoader** chỉ an toàn với source registry được bảo vệ; nếu nguồn dict thay thành user-controlled thì trust assumption mất.
-- Catch **TemplateError** không bắt mọi runtime exception; generic unexpected failures vẫn cần central error boundary.
-- Logger text example cần adapter structured fields và privacy/retention trong production.
-- Output HTML nếu dùng ở JS/attribute/URL/HTML-rich-text sinks vẫn cần policy đúng context.
-- Với tenant-authored templates thực sự, cần sandbox và isolation mạnh hơn cùng workflow phê duyệt.
+- `autoescape=True` is HTML output escaping, not a template sandbox against arbitrary expression evaluation.
+- The code does not verify per-user/tenant authorization: `RenderContext.tenant_ref` is example metadata that must be supplied and verified by an authz layer.
+- `StrictUndefined` errors on missing variables; it does not block all SSTI.
+- `DictLoader` is safe only with a protected registry; if the dict source becomes user-controlled, the trust assumption breaks.
+- Catching `TemplateError` does not catch all runtime exceptions; generic failures still need a central error boundary.
+- The text logger example requires a structured-field adapter, privacy controls, and retention in production.
+- HTML output placed into JS/attribute/URL/rich-HTML sinks still needs context-appropriate policies.
+- True tenant-authored templates require stronger sandboxing, isolation, and approval workflows.
 
-### 9.4. Vì sao không gắn syntax error với attacker ngay?
+### 9.4. Why not immediately tie syntax errors to an attacker?
 
-Nếu deploy mới đổi biến **order_number** thành **order_id** nhưng template cũ chưa cập nhật, **StrictUndefined** có thể tạo render failure. Đây là lỗi release compatibility, không phải SSTI. Correlate theo release/templateVersion/contextSchemaId và nguồn source trước khi nâng severity.
+If a new deploy renames `order_number` to `order_id` while an old template remains un-updated, `StrictUndefined` triggers render failures. That is a release compatibility bug, not SSTI. Correlate by release/templateVersion/contextSchemaId and provenance before escalating severity.
 
-### 9.5. Bảo vệ từ phía ứng dụng, không chỉ Jinja engine
+### 9.5. Application-side protection beyond the Jinja engine
 
-Một template trusted có thể render đúng nhưng caller A chọn template của tenant B. Vì thế cần:
+A trusted template can render accurately while caller A chooses tenant B's template. Therefore, enforce:
 
-- Tenant authorization khi resolve template reference.
-- Data scoping cho values.
-- Kiểm tra template active/revoked.
-- Output encoding theo HTML/email sink.
-- Không đưa DB client, filesystem access hoặc secrets vào template context.
-- Budget cho workload và logging không chứa nội dung nhạy cảm.
+- Tenant authorization when resolving template references.
+- Data scoping on context values.
+- Checks that the template is active/unrevoked.
+- Output encoding matching HTML/email sinks.
+- Keeping DB clients, filesystem access, or secrets out of template contexts.
+- Workload budgets and logging free of sensitive contents.
 
-## 10. Các engine và hook điểm giám sát thường gặp
+## 10. Common engines and monitoring hook points
 
-Không có một callback/exception taxonomy chung cho mọi template engine. Instrumentation tốt nhất dựa trên adapter thuộc sở hữu ứng dụng và hook chính thức của engine/framework.
+There is no universal callback/exception taxonomy across template engines. Effective instrumentation rests on app-owned adapters and official engine/framework hooks.
 
-| Engine / nhóm | Điểm cần kiểm tra | Lưu ý |
-| --- | --- | --- |
-| **Jinja2 / Flask** | Environment loader, get_template, render, undefined/sandbox failures | Autoescape không là sandbox; Flask context globals cần review |
-| **Nunjucks / Node** | Environment, load/compile/render paths, custom filters/globals | Không mặc định custom globals an toàn nếu user-authored templates |
-| **Handlebars / Node** | Precompiled templates, helper registry, partials, runtime render | Helper allowlist và prototype access policies tùy version |
-| **Twig / PHP** | Loader, sandbox extension/policy, filters/functions | Theo dõi sandbox policy violations và cache changes |
-| **Thymeleaf / Java** | Template resolver, expression evaluation, context objects | Không coi HTML escaping là expression sandbox |
-| **FreeMarker / Java** | Configuration, template loader, object wrapper, method exposure | Quyền truy cập Java objects cần cấu hình cực chặt |
-| **Velocity / Java** | Engine configuration, context, directives, class/introspection | Tách trusted templates khỏi data; quyền context |
-| **Liquid / Ruby và các triển khai khác** | Tag/filter registry, parsing, drop objects, quotas | “Limited grammar” không tự loại bỏ cost/authorization issues |
-| **Django Templates** | Template loaders, filters/tags, render methods | Tách template source và request data |
-| **Mustache-like engines** | Logic-limited syntax, custom callbacks/partials | Lợi ích hạn chế expression không thay quyền helper/loader |
-| **React server render + CMS** | Server components, raw HTML injection points, template/editor paths | Không mặc định JSX expression là arbitrary template source |
-| **AI/LLM prompt templates** | Prompt source ownership, variable interpolation, tool access | Prompt injection có threat model khác; không coi prompt text là executable OS template |
+| Engine / family | Points to inspect | Notes |
+|---|---|---|
+| **Jinja2 / Flask** | Environment loader, `get_template`, `render`, undefined/sandbox failures | Autoescape is not a sandbox; Flask context globals need review |
+| **Nunjucks / Node** | Environment, load/compile/render paths, custom filters/globals | Do not assume custom globals are safe for user-authored templates |
+| **Handlebars / Node** | Precompiled templates, helper registry, partials, runtime render | Helper allowlists and prototype access policies vary by version |
+| **Twig / PHP** | Loader, sandbox extension/policy, filters/functions | Track sandbox policy violations and cache changes |
+| **Thymeleaf / Java** | Template resolver, expression evaluation, context objects | Never treat HTML escaping as an expression sandbox |
+| **FreeMarker / Java** | Configuration, template loader, object wrapper, method exposure | Java object access requires very strict configuration |
+| **Velocity / Java** | Engine configuration, context, directives, class/introspection | Separate trusted templates from data; restrict context privileges |
+| **Liquid / Ruby and peers** | Tag/filter registry, parsing, drop objects, quotas | “Limited grammar” does not eliminate cost/authorization issues |
+| **Django Templates** | Template loaders, filters/tags, render methods | Separate template source and request data |
+| **Mustache-like engines** | Logic-limited syntax, custom callbacks/partials | Restricted expressions do not replace helper/loader permissions |
+| **React server render + CMS** | Server components, raw HTML injection points, template/editor paths | Do not equate JSX expressions with arbitrary template sources |
+| **AI/LLM prompt templates** | Prompt source ownership, variable interpolation, tool access | Prompt injection has a different threat model; do not treat prompt text as an OS template |
 
-### 10.1. Không gọi “sandbox violation” nếu engine không phát được tín hiệu ấy
+### 10.1. Never report “sandbox violation” if the engine cannot emit that signal
 
-Một engine không có sandbox hooks đáng tin có thể chỉ phát **render.failed**, **policy.denied** ở adapter, hoặc metric resource budget. Không tự suy rằng mọi exception từ engine đều là sandbox violation.
+An engine without reliable sandbox hooks may only emit `render.failed`, adapter `policy.denied`, or resource-budget metrics. Never assume every engine exception is a sandbox violation.
 
 ### 10.2. Precompiled templates
 
-Nếu build pipeline precompile templates:
+If the build pipeline precompiles templates:
 
-- CI/build sign/approve artifact;
-- Runtime chỉ render compiled artifact trusted;
-- Alert khi runtime cố compile raw source ngoài allowlist;
-- Cảnh báo khi artifact version/digest không khớp registry;
-- Khi rollout, cho phép compile tại deploy/bootstrap theo policy riêng;
-- Đừng alert nhầm cold-start compile do chính engine cache behavior nếu có dự kiến.
+- CI/build signs/approves artifacts;
+- Runtime renders only trusted compiled artifacts;
+- Alert if runtime attempts to compile raw source outside the allowlist;
+- Alert if artifact version/digest mismatches the registry;
+- During rollouts, allow deploy/bootstrap compilation under a dedicated policy;
+- Avoid false alerts on expected cold-start engine cache compilation.
 
-### 10.3. User-editable templates có policy khác
+### 10.3. User-editable templates require a different policy
 
-Một SaaS có thể có legitimate “email template editor”. Khi đó compile từ text của tenant admin **là tính năng**. Các biện pháp cần có:
+A SaaS may legitimately provide an “email template editor”. Here, compiling tenant-admin text **is a feature**. Safeguards needed:
 
-- Authorize editor vs renderer.
-- Dùng dedicated engine configuration/sandbox.
-- Chỉ cấp data schema hạn chế.
-- Filter/helper allowlist.
-- Không expose runtime objects, filesystem/network/DB connections.
-- Compile preview trong isolated worker nếu rủi ro cao.
-- Giới hạn thời gian, memory, output và include depth.
-- Versioned publish/approval.
+- Authorize editors vs renderers.
+- Use a dedicated engine configuration/sandbox.
+- Provide only a restricted data schema.
+- Allowlist filters/helpers.
+- Never expose runtime objects, filesystem/network/DB connections.
+- Compile previews in isolated workers if risk is high.
+- Cap execution time, memory, output size, and include depth.
+- Versioned publish/approval workflows.
 - Cross-tenant data access tests.
-- Detect denied helper/include attempts thay vì đánh dấu mọi compile là tấn công.
+- Detect denied helper/include attempts instead of flagging every compile as an attack.
 
-### 10.4. Sandboxing là phần của defense in depth
+### 10.4. Sandboxing as part of defense in depth
 
-Sandbox thư viện có thể có escape bugs hoặc thiếu ranh giới OS/network. Với template author chưa tin, cần cân nhắc:
+Library sandboxes can suffer escape bugs or lack OS/network boundaries. For untrusted template authors, consider:
 
-- Process/container isolation đúng threat model;
-- Runtime credentials tối thiểu;
-- Không có outbound network ngoài nhu cầu;
-- Read-only filesystem và resource quotas;
-- Restricted data context;
-- Patch/update libraries;
-- Audit helper/capability changes;
-- Isolation giữa tenants và workers;
-- Kill switch/safe fallback.
+- Process/container isolation matching the threat model;
+- Minimal runtime credentials;
+- No outbound network beyond explicit needs;
+- Read-only filesystems and resource quotas;
+- Restricted data contexts;
+- Library patching/updates;
+- Auditing helper/capability changes;
+- Isolation across tenants and workers;
+- Kill switches/safe fallbacks.
 
-Đừng dựa duy nhất vào parser regex “cấm dấu ngoặc” hoặc source code scanning để khẳng định sandbox an toàn.
+Never rely solely on regexes “banning curly braces” or source scanning to declare a sandbox safe.
 
-## 11. Detection rules: từ raw event đến alert có giá trị
+## 11. Detection rules: from raw events to valuable alerts
 
-### 11.1. Rule một: untrusted source đến compile boundary
+### 11.1. Rule one: untrusted source reaches compile boundary
 
-Nếu một endpoint **không được phép** compile template do user cung cấp, thì sự kiện **template.compile.denied / untrusted_template_source** có confidence cao hơn việc request body có delimiter.
+If an endpoint is **not permitted** to compile user-supplied templates, a `template.compile.denied / untrusted_template_source` event carries far higher confidence than delimiters in a request body.
 
-Rule cơ bản:
+Baseline rule:
 
 ~~~text
 WHEN
@@ -847,11 +847,11 @@ THEN
   attach eventId + requestId
 ~~~
 
-**Phân biệt “attempt được chặn” với “render thành công”.** Rule này ghi nhận đường đi không phù hợp đã tới policy gate. Nó không chứng minh engine đã chạy untrusted source.
+**Distinguish “blocked attempt” from “successful render”.** This rule catches an improper path reaching the policy gate; it does not prove the engine executed untrusted source.
 
-### 11.2. Rule hai: sandbox/helper/loader violation
+### 11.2. Rule two: sandbox/helper/loader violation
 
-Nếu một template editor được phân quyền và sandbox ghi event:
+When an authorized template editor and sandbox emit:
 
 ~~~text
 template.helper.denied
@@ -859,21 +859,21 @@ template.include.denied
 template.sandbox.violation
 ~~~
 
-cần xem:
+check:
 
-- Capability bị từ chối có thể đụng tới dữ liệu/đối tượng nhạy cảm không?
-- SourceClass của template là tenant-authored hay bundled?
-- Template ID/version đã được publish/approve chưa?
-- Đây là preview hay production render?
-- Actor có quyền edit/publish không?
-- Có repeated failures, changes policy hoặc output artifacts liên quan không?
-- Sensor có được cấu hình để phát event đáng tin không?
+- Could the denied capability touch sensitive data or objects?
+- Is the template's `SourceClass` tenant-authored or bundled?
+- Was the template ID/version already published/approved?
+- Is this a preview or production render?
+- Does the actor hold edit/publish rights?
+- Are there repeated failures, policy changes, or related output artifacts?
+- Is the sensor configured to emit trustworthy events?
 
-Một **sandbox.violation** do engine thực sự kiểm soát thường là signal mạnh, nhưng vẫn cần xác minh vì sandbox implementations, config và hook semantics khác nhau.
+A `sandbox.violation` from a genuinely controlled engine is usually a strong signal, yet still needs verification because sandbox implementations, configs, and hook semantics vary.
 
-### 11.3. Rule ba: source integrity drift
+### 11.3. Rule three: source integrity drift
 
-Nếu compiled template production có digest/version không khớp registry:
+If a production compiled template's digest/version mismatches the registry:
 
 ~~~text
 registeredVersion = v12
@@ -881,58 +881,58 @@ registeredDigest  = digest-reviewed
 runtimeDigest     != registeredDigest
 ~~~
 
-có thể là rollout chưa đồng bộ, cache stale/corrupt, build artifact bị thay đổi, registry mutation trái workflow hoặc đường render bypass registry.
+this could be an out-of-sync rollout, stale/corrupt cache, altered build artifact, out-of-workflow registry mutation, or a render path bypassing the registry.
 
-Nên alert **integrity mismatch**, không tự kết luận attacker đã chèn template. Dùng release metadata và deployment timeline để phân loại.
+Alert on **integrity mismatch** rather than immediately concluding an attacker injected a template. Use release metadata and deployment timelines to classify.
 
-### 11.4. Rule bốn: burst template failures
+### 11.4. Rule four: burst template failures
 
-Một đợt syntax errors có thể phát sinh từ scanning hoặc từ bug mới deploy.
+A wave of syntax errors can come from scanning or a newly deployed bug.
 
-Gợi ý tương quan:
+Suggested correlation:
 
 ~~~text
-template.compile.failed rate tăng
+template.compile.failed rate spikes
 AND
 sourceClass == "user_supplied" OR
-route vốn không cho dynamic templates
+route disallows dynamic templates
 AND
-số principals/tenants bị ảnh hưởng thay đổi đáng kể
+affected principal/tenant count shifts noticeably
 AND
-không trùng release known migration/deploy
+does not align with a known migration/deploy release
 ~~~
 
-Không dùng một ngưỡng “10 lỗi/phút” cho mọi hệ thống. Một template editor preview có thể có nhiều syntax errors hợp lệ; một public comment endpoint bình thường không nên compile **bất kỳ** user text nào.
+Avoid a universal “10 errors/minute” threshold across systems. A template editor preview naturally generates many valid syntax errors; a public comment endpoint should never compile **any** user text.
 
-### 11.5. Rule năm: resource budget violations
+### 11.5. Rule five: resource budget violations
 
-Template loops, includes hoặc large output có thể làm CPU/heap/output size tăng. Một alert tốt cần:
+Template loops, includes, or massive outputs can spike CPU/heap/output size. A good alert includes:
 
 - Actual render duration/CPU/output bytes.
-- Configured budget và policy version.
+- Configured budget and policy version.
 - Template trust tier.
 - Engine/worker pool.
 - Request/tenant context.
-- Concurrency và queue lag.
-- Correlation với sandbox denied/helper events.
+- Concurrency and queue lag.
+- Correlation with sandbox-denied/helper events.
 
-Vượt budget **không tự chứng minh injection**. Cũng có thể là mẫu email lớn, một dữ liệu hợp pháp bất thường hoặc regression. Tuy vậy nó có thể làm tăng severity của một source trust violation.
+Exceeding a budget **does not prove injection**. It could be a large email template, unusual legitimate data, or a regression. Still, it raises severity if paired with a source-trust violation.
 
-### 11.6. Rule sáu: unexpected template evaluation in new paths
+### 11.6. Rule six: unexpected template evaluation on new paths
 
-Một endpoint trước đây chỉ lưu plain text nay bắt đầu gọi compile/render sau release. Có thể cần alert khi:
+An endpoint that previously stored plain text starts calling compile/render after a release. Alert when:
 
-- Xuất hiện compile operation ở route chưa trong allowlist.
-- Có template engine mới không nằm inventory.
-- Template renderer được tạo từ dynamic string thay vì registry.
-- Worker/cron mới không có policy instrumentation.
-- Một error page/notification mới sử dụng unsafe render path.
+- Compile operations appear on routes absent from the allowlist.
+- An uninventoried template engine appears.
+- A template renderer builds from dynamic strings instead of the registry.
+- New workers/crons lack policy instrumentation.
+- New error pages/notifications use unsafe render paths.
 
-Hãy gắn event với release version và code owner để phân biệt intentional change có review với drift.
+Link events to release versions and code owners to distinguish reviewed changes from unintended drift.
 
-### 11.7. Trạng thái bị chặn và đã thực thi
+### 11.7. Blocked vs executed states
 
-Cùng một source chưa tin có thể tạo các trạng thái:
+The same untrusted source can lead to distinct states:
 
 ~~~text
 Input data received
@@ -944,16 +944,16 @@ Input data received
   -> output consumed by sink
 ~~~
 
-Không nâng **blocked attempt** thành **confirmed exploitation**. Để xác minh tác động thực tế, cần evidence về đường engine đã chạy và capability/output/side effects; vẫn giữ nguyên nguyên tắc **không log raw dữ liệu nhạy cảm**.
+Never escalate a **blocked attempt** to **confirmed exploitation**. Proving real impact requires evidence the engine ran and touched capabilities/outputs/side effects, while adhering strictly to **not logging sensitive raw data**.
 
-## 12. Thiết kế metric và alert rules
+## 12. Metric and alert rule design
 
 ### 12.1. Metric taxonomy
 
-Một hệ thống Prometheus có thể dùng các tên minh họa:
+A Prometheus setup can use illustrative names:
 
-| Metric | Type | Labels nên giữ ít |
-| --- | --- | --- |
+| Metric | Type | Low-cardinality labels |
+|---|---|---|
 | **template_evaluation_events_total** | Counter | service, route, engine, operation, outcome, reason |
 | **template_render_duration_seconds** | Histogram | service, engine, trust_tier |
 | **template_output_bytes** | Histogram | service, sink, engine |
@@ -965,13 +965,13 @@ Một hệ thống Prometheus có thể dùng các tên minh họa:
 | **template_render_inflight** | Gauge | service, worker_pool |
 | **template_registry_resolution_failures_total** | Counter | service, reason |
 
-Các tên chỉ là đề xuất; hệ thống nên tuân quy ước metrics và unit của tổ chức.
+Names are suggestions; follow organizational metric naming and unit conventions.
 
-**Không thêm tenant ID/user/template ID tùy ý vào tất cả time series**: với rất nhiều tenants/templates sẽ tạo cardinality lớn, thậm chí tăng chi phí hoặc gây outage. Tìm chi tiết theo requestId trong event store có phân quyền.
+**Never put arbitrary tenant IDs, user IDs, or template IDs into every time series**: millions of tenants/templates explode cardinality, inflating cost or causing outages. Look up specifics by `requestId` in an access-controlled event store.
 
-### 12.2. PromQL: alert cho policy denial có confidence cao
+### 12.2. PromQL: alerting on high-confidence policy denials
 
-Ví dụ giả định counter **template_policy_denials_total** với labels **service, route, reason** đã được instrument thật:
+Example assuming `template_policy_denials_total` with labels `service, route, reason` is genuinely instrumented:
 
 ~~~yaml
 groups:
@@ -995,11 +995,11 @@ groups:
           description: "Review template source provenance and request correlation in restricted telemetry."
 ~~~
 
-Các label values trong rule là fixed strings, không copy raw input. Nếu một endpoint có nhiều legit previews, nên lọc theo route/operation/trust tier hoặc dùng rule khác.
+Label values in the rule are fixed strings, never copying raw input. If an endpoint has many legitimate previews, filter by route/operation/trust tier or use a dedicated rule.
 
 ### 12.3. PromQL: burst compile syntax failures
 
-Ví dụ giả định **template_evaluation_events_total** có **operation, outcome, reason**:
+Example assuming `template_evaluation_events_total` has `operation, outcome, reason`:
 
 ~~~yaml
 - alert: TemplateCompileSyntaxFailureBurst
@@ -1020,11 +1020,11 @@ Ví dụ giả định **template_evaluation_events_total** có **operation, out
     summary: "Template compile syntax failures increased"
 ~~~
 
-Đây là một **volume threshold minh họa**, không phải ngưỡng an toàn phổ quát. Giá trị **25**, cửa sổ **10m** và **for: 5m** cần tuning bằng dữ liệu baseline, traffic và SLO của môi trường. Nếu syntax failures đã được ghi bằng reason code khác, phải dùng chính taxonomy thực tế.
+This is an **illustrative volume threshold**, not a universal safe cap. The value **25**, **10m** window, and **for: 5m** require tuning against your baseline, traffic, and SLOs. If syntax failures use a different reason code, match the actual taxonomy.
 
-### 12.4. PromQL: thêm tỷ lệ để tránh báo động giả ở traffic cao
+### 12.4. PromQL: adding ratios to curb false alerts on high traffic
 
-Chỉ count có thể quá nhạy ở service có nhiều lượt preview. Một công thức minh họa:
+Raw counts alone can be too noisy on high-preview services. Illustrative formula:
 
 ~~~promql
 sum by (service, route) (
@@ -1044,46 +1044,46 @@ clamp_min(
 > 0.2
 ~~~
 
-Không dùng ratio đơn độc khi số mẫu rất nhỏ: 1 lỗi / 1 lần compile cho tỷ lệ 100%. Kết hợp **absolute count floor** và request volume/baseline. Cần test PromQL với sample data để tránh vector matching/histogram semantics gây cảnh báo sai.
+Never use ratios alone on tiny sample sizes: 1 failure / 1 compile equals 100%. Pair with an **absolute count floor** and request volume/baselines. Test PromQL with sample data to avoid vector-matching or histogram errors causing false alerts.
 
-### 12.5. Khi nào alert “sensor im lặng”?
+### 12.5. When should a “silent sensor” alert fire?
 
-Nếu một workload chạy liên tục nhưng **template_render_total** mất hẳn sau deploy, có thể instrumentation bị hỏng. Song một cron chạy mỗi tuần im lặng ba mươi phút lại bình thường.
+If a continuous workload loses `template_render_total` completely post-deploy, instrumentation likely broke. Conversely, a weekly cron job staying quiet for thirty minutes is normal.
 
-Cách làm:
+Approach:
 
-- So sánh với traffic/job baseline của cùng workload.
-- Theo dõi pipeline/collector heartbeat.
-- Theo dõi số event bị drop và queue lag.
-- Ghi release/feature flags.
-- Phân biệt idle hợp lệ với visibility gap.
+- Compare against that workload's traffic/job baseline.
+- Monitor pipeline/collector heartbeats.
+- Track dropped event counts and queue lag.
+- Record releases/feature flags.
+- Separate legitimate idleness from visibility gaps.
 
-**Không alert chỉ vì absent một metric vốn có thể hoàn toàn không phát sinh khi system idle.**
+**Never alert purely on `absent()` for a metric that legitimately emits zero events when idle.**
 
-### 12.6. Tách security alerts khỏi operational alerts
+### 12.6. Separate security alerts from operational alerts
 
-Một rule cho **template render failures** thường thuộc SRE/reliability. Một rule cho **untrusted source denied** hoặc **capability violation** thuộc security. Cùng một incident có thể tạo cả hai; cần dedup/correlation để không mở hai mươi tickets về một root cause.
+Rules for **template render failures** normally belong to SRE/reliability. Rules for **untrusted source denied** or **capability violations** belong to security. One incident can fire both; deduplicate/correlate so one root cause does not open twenty tickets.
 
-### 12.7. Ngưỡng theo route/trust tier
+### 12.7. Thresholds by route/trust tier
 
-| Route/trust tier | Baseline | Điều kiện alert gợi ý |
-| --- | --- | --- |
-| Public comment form không có template feature | Không compile | Một compile denial đáng điều tra |
-| Email tenant editor preview | Có nhiều compile/syntax failures | Burst bất thường + policy/capability evidence |
-| Production email render | Render ổn định, ít compile tại request | Unexpected compile hoặc integrity drift |
-| PDF export worker | Render duration có phân phối | Budget hit + queue load hoặc policy anomalies |
-| Deployment/migration | Compile có thể tăng trong window | Baseline theo release, không mute security-deny |
-| Dev/test sandbox | Security scanners và syntax probes dự kiến | Route/env-specific thresholds, không áp trực tiếp prod |
+| Route/trust tier | Baseline | Suggested alert condition |
+|---|---|---|
+| Public comment form without template feature | Zero compiles | Any compile denial warrants investigation |
+| Tenant email editor preview | Frequent compile/syntax failures | Unusual burst + policy/capability evidence |
+| Production email render | Steady renders, rare request-time compiles | Unexpected compile or integrity drift |
+| PDF export worker | Known render duration distribution | Budget hits + queue load or policy anomalies |
+| Deployment/migration | Compile rates may rise in window | Release-aware baseline; never mute security-deny |
+| Dev/test sandbox | Security scanners and syntax probes expected | Route/env-specific thresholds; never apply directly to prod |
 
-### 12.8. Alert phải có owner và runbook
+### 12.8. Alerts require owners and runbooks
 
-Một alert thiếu **đội sở hữu, mức độ khẩn cấp, dashboard liên quan, cách truy eventId/requestId, containment** dễ trở thành nhiễu. Thông điệp nên chứa **đủ metadata cố định** để người trực ca hiểu ngay phải mở đâu, nhưng không chứa user template source hoặc secrets.
+Alerts lacking **owning teams, urgency levels, linked dashboards, `eventId`/`requestId` lookup steps, and containment guidance** quickly become noise. Messages should contain **enough fixed metadata** for responders to know where to look immediately, without embedding user template sources or secrets.
 
-## 13. Correlation và enrichment an toàn
+## 13. Safe correlation and enrichment
 
-### 13.1. Một request có thể sinh nhiều events
+### 13.1. One request can emit multiple events
 
-Một request preview template có thể:
+A template preview request might emit:
 
 ~~~text
 template.source.resolve
@@ -1092,267 +1092,267 @@ http.request.rejected
 rate_limit.signal
 ~~~
 
-Những events này liên quan một policy decision. Detection nên correlate bằng **requestId/traceId** và eventIds thay vì tạo bốn alerts riêng.
+These events belong to a single policy decision. Detection should correlate via `requestId/traceId` and event IDs instead of raising four separate alerts.
 
-### 13.2. Correlate qua nhiều nguồn
+### 13.2. Cross-source correlation
 
-Nguồn có thể gồm:
+Sources may include:
 
 - Template adapter.
-- AuthN/AuthZ service.
+- AuthN/AuthZ services.
 - WAF/edge logs.
 - API gateway.
-- Job queue/worker.
-- Registry/publish audit.
-- Deployment/release system.
+- Job queues/workers.
+- Registry/publish audits.
+- Deployment/release systems.
 - Sandbox/OS resource monitors.
 - Output storage access logs.
 - Central tracing.
 
-Tương quan nên dựa vào **stable source labels và trusted identifiers**, không dùng raw attacker-controlled content làm khóa chính.
+Correlation must rely on **stable source labels and trusted identifiers**, never raw attacker-controlled text as the primary join key.
 
-### 13.3. Correlation fields có tính ràng buộc
+### 13.3. Constraining correlation fields
 
-Một request ID được client gửi trong header không tự đáng tin. Hệ thống có thể chấp nhận distributed trace context theo policy, nhưng cần:
+A client-supplied request ID header is not inherently trustworthy. Systems may accept distributed trace contexts per policy, provided they:
 
 - Normalize charset/length.
-- Chặn collisions hoặc impersonation trong nội bộ nếu có tác động.
-- Không để client quyết định tenantRef/principalRef.
-- Dùng trusted ingress ID cho audit.
-- Không log user-provided trace values như dynamic field names.
-- Có fallback khi trace context thiếu.
+- Prevent internal collisions or impersonation if impactful.
+- Never let clients dictate `tenantRef`/`principalRef`.
+- Use trusted ingress IDs for auditing.
+- Never log user-provided trace values as dynamic field names.
+- Provide fallbacks when trace context is absent.
 
-### 13.4. Kết hợp với change events
+### 13.4. Combining with change events
 
-Một **helper.denied** ngay sau một thay đổi sandbox policy có thể là regression. Một **source.changed** không trùng approved publish/deploy event có thể đáng báo động hơn.
+A `helper.denied` immediately following a sandbox policy change may be a regression. A `source.changed` without an approved publish/deploy event is far more alarming.
 
-Dùng deployment annotations để xác định **khi nào phiên bản mới bắt đầu**, **template registry đổi ra sao**, **ai duyệt** và **policy nào đang active**.
+Use deployment annotations to identify **when new versions started**, **how the template registry changed**, **who approved it**, and **which policy is active**.
 
-### 13.5. Dùng session/principal correlation đúng privacy
+### 13.5. Privacy-compliant session/principal correlation
 
-Một actor có thể liên tục thử nhiều template IDs. Correlation theo principal/tenant giúp đánh giá abuse pattern, nhưng identity/tenant labels cần được giữ trong event store có quyền, không trong metrics labels có high-cardinality. Thực hiện retention, role access và legal/compliance policy.
+An actor might probe many template IDs sequentially. Principal/tenant correlation surfaces abuse patterns, yet identity/tenant labels belong in access-controlled event stores rather than high-cardinality metric labels. Enforce retention, role access, and legal/compliance policies.
 
-### 13.6. Một alert cho từng incident, không cho từng request
+### 13.6. One alert per incident, not per request
 
-Grouping gợi ý:
+Suggested grouping:
 
 ~~~text
 service + route + engine + reason + trust tier
-  trong một time window
+  within a time window
   -> count distinct requests
   -> affected tenant/principal count (internal)
   -> firstSeen/lastSeen
   -> representative eventIds
 ~~~
 
-Không gom những tenants có data sensitivity quá khác nhau vào một ticket thiếu visibility, nhưng cũng không gửi hàng nghìn thông báo tương tự làm người trực ca bỏ qua alert.
+Do not lump tenants with vastly different data sensitivities into an opaque ticket, yet avoid flooding on-call with thousands of identical notifications.
 
-## 14. Dashboard và signal-to-noise
+## 14. Dashboards and signal-to-noise
 
-### 14.1. Tổng quan dashboard
+### 14.1. Dashboard overview
 
-Một dashboard hữu ích cần trả lời:
+A useful dashboard answers:
 
-1. Template evaluation xảy ra ở đâu?
-2. Bao nhiêu lượt allowed, denied, failed?
-3. Engine/template release nào đang hoạt động?
-4. Đường dynamic source nào được chấp nhận hợp lệ?
-5. Mức độ resource budget violations ra sao?
-6. Có drift ở registry/policy hay source integrity không?
-7. Sensor coverage và event-drop rate ra sao?
-8. Alerts có được xử lý đúng hạn?
-9. Có tenant exposure hay data egress chưa được phép không?
-10. Sau fix, các bất biến bảo mật đã được test lại chưa?
+1. Where is template evaluation happening?
+2. How many evaluations were allowed, denied, or failed?
+3. Which engine/template releases are active?
+4. Which dynamic source paths are legitimately permitted?
+5. What is the rate of resource budget violations?
+6. Is there registry/policy drift or source integrity mismatch?
+7. What are sensor coverage and event-drop rates?
+8. Are alerts being triaged on time?
+9. Is there unauthorized tenant exposure or data egress?
+10. After fixes, were security invariants re-tested?
 
-### 14.2. Bố trí dashboard theo nhiệm vụ
+### 14.2. Task-oriented dashboard panels
 
-| Panel | Dữ liệu | Dùng để |
-| --- | --- | --- |
-| Evaluation total | Count/rate by engine/route | Baseline traffic |
-| Policy denials | Count/rate by reason | Detect unexpected paths |
+| Panel | Data | Purpose |
+|---|---|---|
+| Evaluation total | Count/rate by engine/route | Traffic baseline |
+| Policy denials | Count/rate by reason | Spot unexpected paths |
 | Sandbox violations | Count by capability class | Investigate high-confidence cases |
-| Compile vs render | Counters by operation | Phân biệt legitimate render với dynamic compilation |
-| Syntax failures | Ratio, count, route | Phân biệt release bug với probing |
+| Compile vs render | Counters by operation | Separate legitimate renders from dynamic compilation |
+| Syntax failures | Ratio, count, route | Separate release bugs from probing |
 | Render latency | p50/p95/p99 histograms | Detect resource pressure |
-| Output bytes | Histograms by sink | Phát hiện excessive output |
-| Source integrity changes | Registry audit + digest mismatch | Detect unauthorized changes |
+| Output bytes | Histograms by sink | Spot excessive output |
+| Source integrity changes | Registry audit + digest mismatch | Catch unauthorized changes |
 | Policy/engine version | Release metadata | Identify drift |
 | Alert noise | Incidents per route, suppressed | Tuning |
 | Telemetry health | Drops/lag/coverage | Detect blind spots |
 | Response actions | Blocks, quarantines, rollbacks | Verify containment |
 
-### 14.3. Dashboard phải có quyền
+### 14.3. Dashboards must enforce access controls
 
-Một dashboard “Security” có thể hiện event metadata của nhiều tenants. Không chia sẻ link nội bộ chứa tenant references, trace IDs hoặc engine configuration cho khách hàng nếu không có authorization. Đặt retention và export access controls cho dashboards, không chỉ raw logs.
+A “Security” dashboard can display event metadata across multiple tenants. Never share internal links exposing tenant references, trace IDs, or engine configs with customers lacking authorization. Apply retention and export controls to dashboards as well as raw logs.
 
-### 14.4. Bẫy tỷ lệ
+### 14.4. Ratio traps
 
-Nếu có 2 template failures và 10 renders, tỷ lệ 20% có thể rất cao nhưng số mẫu nhỏ. Nếu có 1.000 failures và 10 triệu renders, tỷ lệ thấp nhưng khối lượng xử lý lớn. Cần cả:
+Two failures out of 10 renders is 20%—high percentage, tiny sample. 1,000 failures out of 10 million renders is a tiny percentage yet substantial volume. Evaluate all of:
 
 - Absolute count.
 - Denominator/traffic.
-- Severity của policy reason.
+- Policy reason severity.
 - Trust/source provenance.
 - Affected tenants.
 - Resource impact.
-- Time window và baseline.
+- Time window and baseline.
 
-### 14.5. Không đưa raw expression vào đồ thị
+### 14.5. Never display raw expressions in charts
 
-Một panel “Top template expressions causing failures” với raw user expression tạo rủi ro PII/log injection/high cardinality. Dùng **reasonCode**, **templateId của registry khi bounded**, **engine**, **sourceClass** và **routeId**. Khi cần xem source, mở công cụ evidence được phân quyền.
+A “Top failing template expressions” panel showing raw user expressions risks PII leaks, log injection, and high cardinality. Use `reasonCode`, bounded registry `templateId`, `engine`, `sourceClass`, and `routeId`. To inspect source when needed, open an access-controlled evidence tool.
 
-## 15. False positives, false negatives và detection gaps
+## 15. False positives, false negatives, and detection gaps
 
-### 15.1. Những tình huống dễ báo động giả
+### 15.1. Common false-positive scenarios
 
-- User viết tài liệu hướng dẫn cú pháp template trong CMS.
-- Template editor preview hợp lệ có nhiều lỗi syntax.
-- Security scanner được phê duyệt thử những chuỗi test vô hại.
-- Deploy mới thay context variable khiến trusted template lỗi.
-- Cold-start engine compile lại trusted source.
-- Cache invalidation làm tần suất compile tăng tạm thời.
-- Template chứa escaped delimiters nhưng không được evaluate như source.
-- Một translator/localization file có placeholder syntax.
-- Engine sandbox log một warning không liên quan capability abuse.
-- Worker bị thiếu data context khi upstream latency tăng.
+- Users writing documentation about template syntax inside a CMS.
+- Legitimate template editor previews generating frequent syntax errors.
+- Authorized security scanners sending benign test probes.
+- New deploys renaming context variables and breaking trusted templates.
+- Cold-start engines recompiling trusted sources.
+- Cache invalidation causing temporary compile spikes.
+- Templates holding escaped delimiters that are never evaluated as source.
+- Translator/localization files containing placeholder syntax.
+- Engine sandboxes logging warnings unrelated to capability abuse.
+- Workers missing data contexts during upstream latency spikes.
 
-**Đừng tắt mọi rule sau một false positive.** Bổ sung provenance, role, release và trusted-path context để cải thiện signal.
+**Never disable all rules after one false positive.** Add provenance, role, release, and trusted-path context to sharpen signals.
 
-### 15.2. Những tình huống dễ bỏ sót
+### 15.2. Common false-negative scenarios
 
-- Chỉ giám sát HTTP, không worker/stored-data route.
-- Chỉ tìm delimiters trong body, không instrument render-from-string.
-- Không thấy template engine được gọi qua dependency.
-- Một route legacy bỏ qua central adapter.
-- Security events bị drop khi collector nghẽn.
-- Source đã được persisted từ lâu rồi compile lại hôm nay.
-- Một privileged helper được gọi hợp lệ nhưng scope data sai tenant.
-- Registry bị sửa trái phép nhưng hash baseline cũng bị cập nhật không kiểm soát.
-- Output artifacts chứa dữ liệu ngoài scope nhưng engine không phát lỗi.
-- Admin/support diagnostic path không qua normal policy.
+- Monitoring HTTP only while ignoring worker/stored-data paths.
+- Scanning request bodies for delimiters without instrumenting render-from-string.
+- Missing template engines invoked inside third-party dependencies.
+- Legacy routes bypassing the central adapter.
+- Security events dropped during collector congestion.
+- Source persisted days earlier and compiled today.
+- Privileged helpers invoked validly but scoped to wrong tenant data.
+- Registry modified without authorization alongside uncontrolled baseline hash updates.
+- Output artifacts containing out-of-scope data without triggering engine errors.
+- Admin/support diagnostic paths bypassing normal policy.
 
-### 15.3. Một số rủi ro không thể phát hiện chỉ bằng template events
+### 15.3. Risks template events alone cannot detect
 
-- SQL injection xảy ra sau khi template render.
-- Stored XSS khi output HTML không được encode/sanitize.
-- Cross-tenant leak do data context được tạo sai.
-- Prompt injection trong nội dung retrieved mà không có quyền tool.
-- Credential exposure qua application log.
-- Path traversal trong asset loaders.
-- Race/replay jobs bỏ qua authorization.
-- Supply-chain compromise của engine hoặc plugin.
+- SQL injection occurring after template rendering.
+- Stored XSS when HTML output is unencoded/unsanitized.
+- Cross-tenant leaks from misbuilt data contexts.
+- Prompt injection inside retrieved text without tool privileges.
+- Credential exposure via application logs.
+- Path traversal inside asset loaders.
+- Race/replay jobs bypassing authorization.
+- Supply-chain compromise of the engine or plugins.
 
-Cần kết hợp các kiểm soát và detection riêng; **template evaluation alert không là hệ thống phát hiện mọi injection**.
+Combine separate controls and detections; **template evaluation alerts do not detect every injection family**.
 
-### 15.4. Đo độ phủ detection
+### 15.4. Measuring detection coverage
 
-Các câu hỏi thực dụng:
+Practical questions:
 
-- Có bao nhiêu entry points template được liệt kê trong inventory?
-- Bao nhiêu entry points đi qua adapter có event policy?
-- Có coverage cho source resolve, compile, render, helper/include và sink không?
-- Có test chứng minh deny event được phát trong những đường thật không?
-- Có monitoring khi event pipeline ngừng?
-- Có kiểm tra event schema và version không?
-- Có người phụ trách alert rule và runbook không?
+- How many template entry points are listed in the inventory?
+- How many pass through a policy-enforcing adapter?
+- Is there coverage for source resolve, compile, render, helper/include, and sink?
+- Do tests prove deny events emit across real paths?
+- Is there monitoring for silent event pipeline outages?
+- Are event schemas and versions validated?
+- Are alert rules and runbooks owned?
 
-Không khẳng định “100% coverage” chỉ vì đã instrument một helper nếu nhiều frameworks và direct API calls còn tồn tại.
+Never claim “100% coverage” from instrumenting one helper while frameworks and direct API calls remain unwrapped.
 
-## 16. Alert severity, triage và incident response
+## 16. Alert severity, triage, and incident response
 
-Một cảnh báo chỉ hữu ích khi đội trực ca biết cách xác minh và giảm rủi ro mà không làm lộ template source hoặc gây outage.
+Alerts are valuable only if on-call staff know how to verify and mitigate risk without exposing template sources or causing outages.
 
-### 16.1. Bốn cấp độ điều tra
+### 16.1. Four investigation tiers
 
-| Cấp | Tình huống minh họa | Hành động ban đầu |
-| --- | --- | --- |
-| **Informational** | Một syntax error ở tenant preview | Ghi metric, support docs |
-| **Warning** | Burst compile failures tại endpoint editor | Kiểm tra nguồn, release, traffic |
-| **High** | Untrusted source tới compile gate ở route không hỗ trợ template | Kiểm tra path bypass, policy, actor, scope |
-| **Critical** | Có evidence engine đã thực hiện privileged capability trái phép hoặc rò secrets | Kích hoạt incident response, containment khẩn |
+| Tier | Illustrative scenario | Initial action |
+|---|---|---|
+| **Informational** | Single syntax error in tenant preview | Record metric, support docs |
+| **Warning** | Burst of compile failures on editor endpoint | Inspect source, release, traffic |
+| **High** | Untrusted source hits compile gate on route disallowing templates | Check bypass paths, policy, actor, scope |
+| **Critical** | Evidence engine executed unauthorized privileged capabilities or leaked secrets | Trigger incident response, urgent containment |
 
-Các tên severity không phải chuẩn thống nhất giữa tổ chức. Đặt chúng theo business impact và chính sách incident.
+Severity names vary across organizations; align them with business impact and incident policies.
 
-### 16.2. Runbook đầu tiên khi alert phát ra
+### 16.2. Initial triage runbook
 
-1. **Validate signal:** Event do sensor nào phát? Schema/version có đúng? Có rule bug không?
-2. **Establish scope:** Service, route, engine, template trust tier, affected tenants, release và time window.
-3. **Determine prevention status:** Compile/render bị block hay đã được thực hiện? Có output/side effects không?
-4. **Check authorization:** Ai có quyền edit/publish/render? Template có thuộc tenant hiện hành không?
-5. **Inspect safe metadata:** Request IDs, event IDs, reason codes, version/digest, duration; không paste raw source vào chat.
-6. **Look for correlated evidence:** Source registry changes, sandbox violations, unusual error spikes, worker output.
-7. **Contain if needed:** Disable vulnerable path, revoke template version, block dynamic compile, isolate worker hoặc rollback release.
-8. **Preserve evidence:** Dùng secure incident store với RBAC/retention, không dump secrets vào public issue.
-9. **Fix root cause:** Trusted template source boundary, helper restrictions, output encoding, authorization.
-10. **Verify:** Positive và negative integration tests, telemetry coverage, alert firing, output/side-effect checks.
-11. **Recover:** Rollout có giám sát, xử lý revocation/cache invalidation.
-12. **Review:** Root cause, affected assets, post-incident improvements và alert tuning.
+1. **Validate signal:** Which sensor emitted it? Are schema/version valid? Any rule bug?
+2. **Establish scope:** Service, route, engine, template trust tier, affected tenants, release, and time window.
+3. **Determine prevention status:** Was compile/render blocked or executed? Any outputs/side effects?
+4. **Check authorization:** Who has edit/publish/render rights? Does the template belong to the active tenant?
+5. **Inspect safe metadata:** Request IDs, event IDs, reason codes, versions/digests, duration; never paste raw source into chat.
+6. **Look for correlated evidence:** Source registry changes, sandbox violations, error spikes, worker outputs.
+7. **Contain if needed:** Disable vulnerable paths, revoke template versions, block dynamic compilation, isolate workers, or roll back releases.
+8. **Preserve evidence:** Use a secure incident store with RBAC/retention; never dump secrets into public issues.
+9. **Fix root cause:** Enforce trusted template source boundaries, helper restrictions, output encoding, and authorization.
+10. **Verify:** Positive/negative integration tests, telemetry coverage, alert firing, and output/side-effect checks.
+11. **Recover:** Monitored rollout, revocation handling, cache invalidation.
+12. **Review:** Document root cause, affected assets, post-incident improvements, and alert tuning.
 
-### 16.3. Containment không phụ thuộc alert transport
+### 16.3. Containment must not depend on alert transport
 
-Nếu template policy quyết định deny thì **deny phải diễn ra synchronously ở boundary**. Đừng đợi SIEM nhận event rồi mới ngăn evaluation. Một response public có thể là **template_not_available** với requestId, không cần nói về sandbox capability hoặc engine internals.
+When template policy decides to deny, **the deny must happen synchronously at the boundary**. Never wait for the SIEM to receive an event before stopping evaluation. Public responses can return `template_not_available` with a `requestId`, revealing nothing about sandbox capabilities or engine internals.
 
-### 16.4. Khi nào cần tắt feature?
+### 16.4. When to disable a feature
 
-Nếu có evidence raw untrusted source được compile tại endpoint không có quyền, lựa chọn containment có thể là:
+If evidence shows raw untrusted source compiled on an unauthorized endpoint, containment options include:
 
-- Feature flag tắt preview/render endpoint.
-- Revoke template version.
-- Switch sang precompiled trusted templates.
-- Restrict worker network/filesystem privileges.
-- Thay credentials có thể đã bị exposed theo IR policy.
-- Tạm dừng export/publish nếu dữ liệu nhạy cảm có rủi ro.
+- Feature flag disabling the preview/render endpoint.
+- Revoking the template version.
+- Switching to precompiled trusted templates.
+- Restricting worker network/filesystem privileges.
+- Rotating potentially exposed credentials per IR policy.
+- Pausing exports/publishing if sensitive data is at risk.
 
-Quyết định cần cân nhắc business continuity và quyền điều phối thay đổi. Không tạo **kill switch** mà attacker có thể tự kích qua hàng nghìn harmless syntax failures.
+Decisions must weigh business continuity and change authority. Never build a **kill switch** attackers can trigger via thousands of harmless syntax failures.
 
-### 16.5. Khách hàng cần biết gì?
+### 16.5. What should customers be told?
 
-Nếu xảy ra incident thực sự, communication do incident/privacy/legal process quyết định. Không tự gửi cho người dùng full template source, exception stack, sandbox internal details hoặc dữ liệu tenant khác. Thông báo phải trung thực về điều đã xác minh, không khẳng định exploit chỉ vì thấy delimiter.
+In a confirmed incident, customer communications follow incident/privacy/legal processes. Never send users full template sources, exception stacks, internal sandbox details, or other tenants' data. Communications must stick to verified facts, never claiming exploitation solely from seeing delimiters.
 
-### 16.6. Phân loại benign scanner vs attack-like behavior
+### 16.6. Benign scanners vs attack-like behavior
 
-Một scanner được phép có thể tạo nhiều policy-denied events. Đối chiếu test window, authenticated scanner identity và allowlisted source IP **khi đáng tin**, nhưng không tắt enforcement hoặc toàn bộ telemetry. Có thể suppress *notification* cho window được phê duyệt trong khi vẫn ghi sự kiện.
+Authorized scanners can trigger many policy-denied events. Cross-check test windows, authenticated scanner identities, and allowlisted source IPs **when trustworthy**, without disabling enforcement or telemetry. You may suppress *notifications* for an approved window while continuing to log events.
 
-Không tin duy nhất raw User-Agent “SecurityScanner” do caller tự khai.
+Never trust a raw self-declared `User-Agent: SecurityScanner` header from callers.
 
-## 17. Kiểm thử: không chỉ thấy alert, phải chứng minh boundary đúng
+## 17. Testing: do not just verify alerts, prove the boundary holds
 
-### 17.1. Bốn nhóm kiểm thử
+### 17.1. Four test categories
 
-| Nhóm | Mục tiêu | Minh chứng |
-| --- | --- | --- |
-| **Enforcement** | Source/role sai bị chặn trước engine | Engine mock không được gọi |
-| **Instrumentation** | Quyết định allowed/denied/failed có event đúng | Structured event, reason, requestId |
-| **Detection** | Rules nhận event rồi phát alert như mong đợi | Test rule với time-series fixtures |
-| **Incident response** | Alert đến đúng owner và runbook hữu dụng | Dry-run, time-to-triage, containment |
+| Category | Goal | Evidence |
+|---|---|---|
+| **Enforcement** | Wrong source/role blocked before engine | Engine mock not invoked |
+| **Instrumentation** | Allowed/denied/failed decisions emit proper events | Structured event, reason, requestId |
+| **Detection** | Rules ingest events and fire expected alerts | Rule tests with time-series fixtures |
+| **Incident response** | Alerts reach right owner with usable runbook | Dry-runs, time-to-triage, containment |
 
-Nếu chỉ test rule match một JSON giả mà engine code path có thể bypass adapter, ta chưa chứng minh bảo mật thực tế.
+Testing only that a rule matches a fake JSON event does not prove security if code paths can bypass the adapter.
 
-### 17.2. Fixture mẫu với hai tenants và hai vai trò
+### 17.2. Sample fixture with two tenants and multiple roles
 
 ~~~text
 Tenant A:
-  Viewer A1: được xem rendered result, không được edit template
-  Editor A2: được preview và submit template cho review
-  Publisher A3: có quyền publish approved version
+  Viewer A1: may view rendered results, cannot edit templates
+  Editor A2: may preview and submit templates for review
+  Publisher A3: authorized to publish approved versions
 
 Tenant B:
-  Viewer B1: chỉ được xem dữ liệu B
-  Template B-1: được tạo trong registry của B
+  Viewer B1: may view only B's data
+  Template B-1: created in B's registry
 
 Global service:
   Trusted bundled template T-1
-  Restricted worker role, không BYPASS isolation
+  Restricted worker role, no isolation BYPASS
 
 Unauthorized source:
-  Plain-text message chưa qua review
+  Unreviewed plain-text message
 ~~~
 
-Với mỗi case, test authenticated principal, tenantRef và resource rights. Một template version có registry ID hợp lệ không có nghĩa caller A được dùng template của B.
+For each case, verify authenticated principal, `tenantRef`, and resource permissions. Having a valid registry template version ID does not let caller A use B's template.
 
-### 17.3. Test engine không được gọi khi policy deny
+### 17.3. Testing the engine is not invoked on policy denial
 
-Mẫu pseudocode:
+Pseudocode pattern:
 
 ~~~typescript
 const fakeEngine = {
@@ -1363,8 +1363,8 @@ const fakeEngine = {
   }
 };
 
-// Dựng deps với registry record sourceClass = user_supplied
-// và actor không có quyền.
+// Build deps with registry record sourceClass = user_supplied
+// and unauthorized actor.
 //
 // Assert:
 // - rejected with template_not_available
@@ -1374,14 +1374,14 @@ const fakeEngine = {
 // - event has requestId and no raw source/context
 ~~~
 
-Đây là test quan trọng hơn việc chỉ kiểm tra API trả **403**: business/security side effects có thể xảy ra trước khi lỗi được trả.
+This test matters more than merely asserting the API returned **403**: business/security side effects could occur before the error returns.
 
-### 17.4. Test happy path tránh alert mù
+### 17.4. Happy-path testing to prevent blind alerts
 
-Dùng một bundled template hợp lệ và context nhỏ:
+Use a valid bundled template and small context:
 
 ~~~text
-Template:  "Xin chào {{ customer_name }}"
+Template:  "Hello {{ customer_name }}"
 Context:   customer_name = "Mai & Team"
 Expected:  render completes in approved context
            normal render metric increments
@@ -1389,21 +1389,21 @@ Expected:  render completes in approved context
            output HTML/text uses correct sink encoding
 ~~~
 
-Với HTML source, ampersand cần được output encoding thích hợp; với plain text, không được tự HTML-encode. Kết quả render an toàn theo context không chỉ dựa vào template provenance.
+In HTML sinks, ampersands must be properly output-encoded; in plain text, do not prematurely HTML-encode. Safe rendering depends on context as well as template provenance.
 
-### 17.5. Test malicious-looking text nhưng không phải template source
+### 17.5. Testing malicious-looking text that is not template source
 
-Một user gửi plain text:
+A user submits plain text:
 
 ~~~text
-Hướng dẫn: ký hiệu {{ variable }} trong một số template engines
+Guide: syntax {{ variable }} in some template engines
 ~~~
 
-Nếu ứng dụng chỉ lưu và hiển thị text bằng DOM text API, không có template compile/render từ chuỗi ấy. Alert **không** được xác nhận là SSTI chỉ vì có delimiter. Có thể ghi input-validation metric ở một use case nhất định, nhưng không kết luận exploitation.
+If the app stores and displays it via DOM text APIs, no template compile/render happens on that string. Alerts **must not** confirm SSTI solely because delimiters exist. Input-validation metrics may be recorded where relevant, without concluding exploitation.
 
-### 17.6. Test nguồn stored text
+### 17.6. Testing stored-text paths
 
-Một record được lưu hôm trước có thể tới worker hôm nay và bị dùng làm template source. Test:
+A record saved yesterday can reach a worker today as template source. Test:
 
 ~~~text
 API accepts text field
@@ -1414,37 +1414,37 @@ API accepts text field
   -> event links jobId/requestId/provenance
 ~~~
 
-Không chỉ test HTTP ingress; sự kiện phải được ghi ở **evaluation boundary** thực.
+Do not test HTTP ingress alone; verify events emit at the actual **evaluation boundary**.
 
-### 17.7. Test sandbox/helper denies khi engine hỗ trợ
+### 17.7. Testing sandbox/helper denies where engine supports them
 
-Với một **dummy template feature** trong test env, yêu cầu một capability không nằm trong test allowlist. Engine/sandbox phải:
+Using a **dummy template feature** in a test environment, invoke a capability outside the test allowlist. Engine/sandbox must:
 
-- Chặn evaluation ngoài policy.
-- Emit helper/include/capability class event đúng taxonomy.
-- Không thực hiện file/network/DB side effect.
-- Không log raw template/source/context.
-- Không trả exception stack cho client.
-- Không bị bypass qua partial/include paths.
+- Block out-of-policy evaluation.
+- Emit a taxonomy-compliant helper/include/capability event.
+- Perform zero file/network/DB side effects.
+- Log no raw template/source/context.
+- Return no exception stack to clients.
+- Prevent bypasses via partial/include paths.
 
-Không cần dùng payload có khả năng thực thi lệnh thật; test một helper giả **restrictedHelper** với callback đếm số lần gọi là đủ chứng minh deny gate.
+You do not need real command-execution payloads; testing a fake `restrictedHelper` with an invocation counter suffices to prove the deny gate.
 
-### 17.8. Test telemetry thất bại
+### 17.8. Testing telemetry failures
 
-Giả lập **tryEmitEvent** hoặc metrics backend lỗi:
+Simulate `tryEmitEvent` or metrics backend failures:
 
-- Policy deny vẫn deny.
-- Không gọi engine.
-- Không làm lộ raw exception telemetry.
-- Telemetry drop counter/health check phản ánh gap.
-- Không làm retry render đã có side effects.
-- Không block request quá budget định nghĩa.
+- Policy deny still denies.
+- Engine is not invoked.
+- Raw telemetry exceptions are not leaked.
+- Telemetry drop counters/health checks reflect the gap.
+- Renders with side effects are never retried.
+- Requests are not blocked beyond defined budgets.
 
-Nếu audit policy yêu cầu durable storage trước một thao tác nhạy cảm, thiết kế khác có thể cần transaction/outbox; cần ghi rõ semantics.
+If audit policy mandates durable storage prior to sensitive actions, an outbox/transaction pattern may be needed; document exact semantics.
 
-### 17.9. Test detection rule trên dữ liệu thời gian
+### 17.9. Testing detection rules on time-series data
 
-Một rule **increase counter[5m] > 0** có thể cần các điểm mẫu đủ để tính rate/increase. Test rule bằng time-series fixtures:
+A rule like `increase(counter[5m]) > 0` requires adequate sample points to compute rates/increases. Test rules with time-series fixtures:
 
 ~~~text
 Series A:
@@ -1455,25 +1455,25 @@ Expected:
   alert becomes active inside evaluation window
 ~~~
 
-Với **for: 5m**, cần test thời điểm pending→firing. Với counter resets, tăng/giảm scrape intervals và missing data, kiểm tra semantics của Prometheus implementation thực.
+With `for: 5m`, test pending→firing transitions. Test counter resets, varying scrape intervals, and missing data against real Prometheus semantics.
 
-**Không khẳng định cảnh báo sẽ fire ngay** nếu rule evaluation, scrape hoặc Alertmanager delivery chưa hoạt động.
+**Never claim alerts fire instantaneously** without verifying evaluation intervals, scraping, and Alertmanager delivery.
 
-### 17.10. Test false-positive correction
+### 17.10. Testing false-positive suppression/classification
 
-Seed các cases:
+Seed test cases:
 
-- Preview editor hợp lệ tạo 20 syntax errors.
-- Normal text chứa delimiters.
-- Trusted template compile ở cold start.
-- Deploy version mới lỗi context schema.
-- Automated scanner được phê duyệt.
+- Legitimate editor preview generating 20 syntax errors.
+- Normal text containing delimiters.
+- Trusted template compilation on cold start.
+- New deploy breaking context schema.
+- Approved automated scanner.
 
-Kỳ vọng alert được phân loại theo **sourceClass/route/role/release**, không high-severity tất cả.
+Expect alerts to classify by `sourceClass/route/role/release` rather than flagging everything high-severity.
 
-### 17.11. Test data minimization
+### 17.11. Testing data minimization
 
-Tạo canary data giả:
+Inject fake canary markers:
 
 ~~~text
 CANARY_TEMPLATE_SECRET_DO_NOT_LOG
@@ -1481,140 +1481,140 @@ CANARY_CONTEXT_VALUE_DO_NOT_LOG
 CANARY_COOKIE_DO_NOT_LOG
 ~~~
 
-Đưa chúng vào test template source/context ở môi trường kiểm soát, rồi assert:
+Pass them through test template sources/contexts in a controlled environment and assert:
 
-- Structured security event không có chuỗi canary.
-- Prometheus labels không có canary.
-- Alert notification/ticket không có canary.
-- Public response không có canary.
-- Internal trace có theo policy nhưng không vô tình copy raw context.
-- Sensitive evidence storage có RBAC/retention.
+- Structured security events contain zero canary strings.
+- Prometheus labels contain zero canary strings.
+- Alert notifications/tickets contain zero canary strings.
+- Public responses contain zero canary strings.
+- Internal traces follow policy without accidentally copying raw contexts.
+- Sensitive evidence stores enforce RBAC/retention.
 
-### 17.12. Test end-to-end không tạo sản phẩm phụ ngoài quyền
+### 17.12. End-to-end tests ensuring no unauthorized side effects
 
-Một preview bị deny không được:
+A denied preview must never:
 
-- Gửi email thật.
-- Ghi PDF/report vào object storage.
-- Query dữ liệu tenant khác.
-- Gọi external HTTP endpoint.
-- Chạy restricted helper.
-- Tạo signed download link.
-- Đưa secrets vào LLM prompt.
-- Ghi raw data vào log.
-- Trả success response.
+- Send a real email.
+- Write a PDF/report to object storage.
+- Query another tenant's data.
+- Call external HTTP endpoints.
+- Invoke restricted helpers.
+- Generate signed download links.
+- Inject secrets into LLM prompts.
+- Write raw data to logs.
+- Return a success response.
 
-Một alert **đúng event** nhưng side effects đã xảy ra trước khi chặn là dấu hiệu enforcement sai.
+An alert emitting the **right event** after side effects already occurred indicates broken enforcement.
 
-## 18. Tình huống thực tế: phân biệt security incident với lỗi vận hành
+## 18. Real-world scenarios: separating security incidents from operational errors
 
-### 18.1. Trình xem ticket chứa literal template delimiters
+### 18.1. Ticket viewer containing literal template delimiters
 
-Một khách hàng gõ hướng dẫn cho đồng nghiệp:
+A customer types instructions for a colleague:
 
 ~~~text
-Trong ví dụ có placeholder {{ team_name }}.
+Example uses placeholder {{ team_name }}.
 ~~~
 
-Hệ thống dùng textContent để hiển thị. WAF phát pattern delimiter.
+The system renders via `textContent`. The WAF flags a delimiter pattern.
 
-**Phân tích:** Chưa có evidence engine evaluation. Đây có thể là tài liệu vô hại. Nếu chỉ tạo SSTI alert từ delimiter, false positive cao. Cần quan sát compile/render boundary và không chặn văn bản thông thường vô căn cứ.
+**Analysis:** No evidence of engine evaluation. This is harmless documentation. Alerting SSTI on delimiters alone yields high false positives. Monitor the compile/render boundary and avoid blocking normal prose unnecessarily.
 
-### 18.2. Notification service nhận raw template trong request
+### 18.2. Notification service receives raw template in request
 
-Một endpoint chỉ cho chọn template ID, nhưng request JSON có field **templateSource**. Validator reject unknown field và template engine không được gọi.
+An endpoint accepts only template IDs, yet incoming JSON includes a `templateSource` field. The validator rejects the unknown field and the template engine is never called.
 
-**Phân tích:** Đó là contract violation. Có thể lưu bounded validation metric; chưa có compile attempt. Nếu ứng dụng lại chuyển field này vào compile path, adapter phải block và tạo high-value event. Phân biệt hai giai đoạn giúp incident severity đúng.
+**Analysis:** Contract violation. Record bounded validation metrics; no compile attempt occurred. Should application logic ever pass that field into a compile path, the adapter must block it and emit a high-value event. Separating both stages keeps incident severity accurate.
 
-### 18.3. SaaS email editor hợp lệ có syntax lỗi
+### 18.3. Legitimate SaaS email editor hits syntax errors
 
-Tenant editor A2 nhập một template với placeholder chưa hoàn chỉnh trong preview. Compile báo syntax error, nhưng editor được phép dùng một subset grammar.
+Tenant editor A2 enters an incomplete placeholder during preview. Compilation raises a syntax error, though the editor permits a constrained grammar subset.
 
-**Phân tích:** Error count tăng nhưng không tự là attack. Cần so **user role, route preview, allowed source, helper policy**. Có thể tạo operational feedback cho editor và đo lỗi để cải tiến UX.
+**Analysis:** Error counts rise without indicating an attack. Check **user role, preview route, allowed source, and helper policy**. Surface operational UX feedback to the editor and track errors for product polish.
 
-### 18.4. Sandbox helper bị từ chối
+### 18.4. Sandbox helper denied
 
-Một approved template trong registry gọi helper không nằm trong capability allowlist. Sandbox phát **helper.denied**.
+An approved registry template invokes a helper outside the capability allowlist. The sandbox emits `helper.denied`.
 
-**Phân tích:** Cần xem version/publisher và policy change. Có thể do lỗi authoring hoặc một thay đổi trái phép; confidence cao hơn pattern input nhưng chưa đủ để kết luận thành công exploit. Security team cần bảo đảm helper không chạy và không có side effect.
+**Analysis:** Inspect version/publisher and policy changes. Could be an authoring mistake or unauthorized edit; higher confidence than input patterns, yet insufficient to declare a successful exploit. Security teams must confirm the helper never ran and produced no side effects.
 
-### 18.5. Source digest đổi mà không có publish event
+### 18.5. Source digest changes without a publish event
 
-Một worker render template ID/version đã đăng ký nhưng source digest khác lần duyệt.
+A worker renders a registered template ID/version whose runtime digest differs from the approved digest.
 
-**Phân tích:** Có thể là drift, unauthorized mutation hoặc cache bug. Alert về **integrity mismatch** có mức ưu tiên cao. Containment là fail closed/revoke version, không cố đoán nội dung bằng regex.
+**Analysis:** Indicates drift, unauthorized mutation, or cache corruption. **Integrity mismatch** alerts warrant high priority. Containment means failing closed/revoking the version rather than guessing contents via regex.
 
-### 18.6. Render time tăng trong đợt chiến dịch email
+### 18.6. Render times climb during an email campaign
 
-Một mẫu email hợp pháp với hàng nghìn recipients khiến render queue lag tăng.
+A valid email template sent to thousands of recipients spikes render queue lag.
 
-**Phân tích:** Render latency cao có thể chỉ là tải hợp lệ. Cần nhìn per-render budgets, volume, engine version và authorization; một service busy không tự là SSTI.
+**Analysis:** High render latency can reflect legitimate load. Inspect per-render budgets, volume, engine versions, and authorization; a busy service is not automatically SSTI.
 
-### 18.7. Một template editor có quá nhiều include paths
+### 18.7. A template editor queries many include paths
 
-Tenant editor được phép include một tập partial templates, nhưng gửi tên partial không thuộc registry.
+A tenant editor permitted partial includes requests a partial name absent from the registry.
 
-**Phân tích:** Nếu loader adapter chặn **include.denied**, đó là signal trực tiếp về policy. Nó không tự xác nhận path traversal, nhưng là lý do review loader/path policy, tenant scope và các attempts liên quan.
+**Analysis:** If the loader adapter blocks `include.denied`, that is a direct policy signal. It does not confirm path traversal, yet justifies reviewing loader/path policies, tenant scoping, and related attempts.
 
-### 18.8. PDF export worker bypass central adapter
+### 18.8. PDF export worker bypasses the central adapter
 
-HTTP preview dùng adapter có metrics; worker export PDF gọi engine trực tiếp từ string lưu trong DB.
+HTTP preview uses the instrumented adapter; the PDF export worker invokes the engine directly on a DB string.
 
-**Phân tích:** Dashboard “0 violations” tạo cảm giác an toàn giả vì thiếu visibility. Cần inventory, instrument worker, ngăn raw DB text thành source, bảo vệ export output và thêm regression tests.
+**Analysis:** A dashboard showing “0 violations” gives false comfort due to missing visibility. Inventory and instrument the worker, prevent raw DB strings from acting as source, secure export outputs, and add regression tests.
 
-### 18.9. Security scan được phê duyệt gây alerts
+### 18.9. Approved security scan triggers alerts
 
-Một lịch kiểm thử đã được security team công bố tạo nhiều deny events.
+An announced security team test window generates numerous deny events.
 
-**Phân tích:** Không cần tắt policy. Có thể suppress notification theo test window và trusted job identity, nhưng giữ event để đối chiếu và kiểm tra sensor hoạt động.
+**Analysis:** Never turn off policy. Suppress notifications scoped to the test window and trusted job identity while keeping event logging and enforcement intact.
 
-### 18.10. Log pipeline bị nghẽn trong incident
+### 18.10. Log pipeline clogs during an incident
 
-Trong burst failures, collector drop events. Dashboard không còn thấy violations, nhưng ứng dụng vẫn đang nhận requests.
+During a failure burst, collectors drop events. Dashboards stop showing violations while requests keep arriving.
 
-**Phân tích:** Alert về telemetry health phải đánh dấu blind spot. Không kết luận “không có tấn công”. Policy gate vẫn cần chặn; incident review phải ghi giới hạn bằng chứng.
+**Analysis:** Telemetry health alerts must flag the blind spot. Never conclude “no attack”. Policy gates must keep blocking, and incident reviews must record evidence gaps.
 
-### 18.11. Engine upgrade thay đổi exception taxonomy
+### 18.11. Engine upgrade alters exception taxonomy
 
-Một thư viện đổi tên exception hoặc message khi nâng phiên bản.
+A library upgrade renames exceptions or error messages.
 
-**Phân tích:** Rule dựa raw message có thể mất hiệu lực. Dùng adapter map typed internal reason codes và kiểm thử event schema qua upgrade, không suy kết luận từ wording.
+**Analysis:** Rules matching raw messages break silently. Use adapters mapping typed internal reason codes and test event schemas across upgrades rather than relying on error wording.
 
-### 18.12. Multi-tenant preview và cross-tenant leak
+### 18.12. Multi-tenant preview and cross-tenant leak
 
-Editor A có quyền với template A, nhưng context chứa data tenant B do một query thiếu filter.
+Editor A is authorized for template A, yet the context holds tenant B's data due to a missing query filter.
 
-**Phân tích:** Template evaluation có thể hoàn toàn đúng grammar/sandbox và không có alert. Đây là authorization/data isolation failure; cần telemetry và tests của data context boundary, không chỉ template event. Template engine không phải nơi tự suy tenant ownership của mọi field.
+**Analysis:** Template evaluation passes grammar and sandbox checks with zero alerts. This is an authorization/data isolation failure requiring telemetry and tests at the data-context boundary, not just template events. Template engines do not infer tenant ownership for every field.
 
-## 19. Quan hệ với các lớp phòng injection khác
+## 19. Relationship to other injection defense layers
 
-### 19.1. Validation và input schema
+### 19.1. Validation and input schemas
 
-Input schema cần xác định một field là plain text hay template reference. Nếu endpoint chỉ chấp nhận **templateId**, reject extra **templateSource**. Nếu có editor, enforce role, size, grammar, publish workflow và deny unsafe capabilities.
+Input schemas must declare whether a field is plain text or a template reference. If an endpoint accepts only `templateId`, reject extra `templateSource`. When offering an editor, enforce roles, sizes, grammars, publish workflows, and block unsafe capabilities.
 
-Không coi regex phát hiện delimiters là một **schema validator** tổng quát vì text data có thể hợp lệ dù chứa cú pháp nhìn giống template.
+Never treat delimiter-matching regexes as general **schema validators**, since valid prose may contain template-like syntax.
 
 ### 19.2. SQL/NoSQL parameterization
 
-Template có thể tạo ra SQL-like text, nhưng không nên được phép làm query construction mechanism từ untrusted content. Query cần typed data binding/allowlists. Template evaluation alert chỉ cho biết source/render policy; không thay parameterized SQL/NoSQL grammar.
+Templates may produce SQL-like text, yet must never serve as query construction mechanisms from untrusted input. Queries require typed data binding/allowlists. Template evaluation alerts cover source/render policies and do not replace parameterized SQL/NoSQL.
 
-### 19.3. OS command và path injection
+### 19.3. OS command and path injection
 
-Một helper/template loader có quyền filesystem hoặc process execution tạo blast radius. Giới hạn capability ở sandbox/OS boundary, không chỉ gửi alert khi helper được gọi. Path loaders dùng allowlisted registry IDs và containment; không tin raw template include path từ caller.
+Helpers or template loaders with filesystem/process privileges expand blast radius. Restrict capabilities at sandbox/OS boundaries rather than merely alerting on helper calls. Path loaders must use allowlisted registry IDs and confinement, never raw caller-supplied include paths.
 
-### 19.4. HTML/XSS và output encoding
+### 19.4. HTML/XSS and output encoding
 
-Một trusted server-side template vẫn có thể tạo XSS nếu render user data raw vào HTML source. Dùng framework autoescape, HTML attribute/URL/JS context encoding và sanitizer nếu cho rich HTML. **Một render allowed event không chứng minh output đã XSS-safe**.
+A trusted server-side template can still cause XSS if it renders user data raw into HTML source. Use framework autoescaping, HTML attribute/URL/JS context encoding, and rich-HTML sanitizers. **An allowed render event never proves output is XSS-safe**.
 
 ### 19.5. LDAP/XPath/expression injection
 
-Khi template expressions được dùng làm filter cho LDAP/XPath hoặc một expression evaluator khác, mỗi engine có grammar và quyền riêng. Không chuyển raw expression từ template sang interpreter mới. Monitoring cần gắn parent trace/event nhưng mỗi boundary có enforcement tương ứng.
+When template outputs feed LDAP/XPath filters or another expression evaluator, each engine enforces distinct grammars and privileges. Never pass raw template-produced expressions into secondary interpreters. Attach shared parent trace/event IDs while enforcing controls at each boundary.
 
-### 19.6. Prompt injection và AI template workflows
+### 19.6. Prompt injection and AI template workflows
 
-Một “prompt template” khác với server-side template engine ở cơ chế execution: nó tạo văn bản hướng dẫn cho LLM; prompt injection thường liên quan **trust/authority của instructions**, không nhất thiết có template AST execute.
+A “prompt template” differs from a server-side template engine in execution model: it formats instructional text for an LLM; prompt injection centers on **instruction trust/authority**, not necessarily template AST execution.
 
-Monitoring có thể đo prompt template provenance và tool call authorization; không gọi mọi LLM response bất thường là “SSTI”. Phân biệt:
+Monitoring can track prompt template provenance and tool-call authorization; never label every unusual LLM output “SSTI”. Distinguish:
 
 ~~~text
 Template source integrity
@@ -1624,142 +1624,142 @@ Template source integrity
   -> protected tool execution
 ~~~
 
-Nếu dùng AI agent tạo báo cáo từ template, cả **template evaluation policies** và **prompt/tool injection defenses** đều cần thiết.
+If AI agents generate reports from templates, both **template evaluation policies** and **prompt/tool injection defenses** are essential.
 
 ### 19.7. Error handling
 
-Nếu engine ném syntax/sandbox exception, public response không được chứa stack, raw expression, context hoặc internal helper names. Structured event dùng reason code, requestId, template provenance; chi tiết chẩn đoán chỉ ở internal log đã redacted.
+When engines throw syntax/sandbox exceptions, public responses must exclude stacks, raw expressions, contexts, and internal helper names. Structured events use reason codes, request IDs, and template provenance; diagnostic details stay in redacted internal logs.
 
-### 19.8. Least privilege và tenant isolation
+### 19.8. Least privilege and tenant isolation
 
-- Rendering role không phải database superuser.
-- Template context chỉ chứa data của authorized resource.
-- User-authored templates không được phép gọi external APIs tùy ý.
-- Tenant A không được include/preview templates B.
-- Registry storage/key management có quyền ghi riêng.
-- Jobs và exports giữ trusted tenant context.
-- Output artifacts/signed URLs được authorize.
+- The rendering role must not be a database superuser.
+- Template contexts hold only data for the authorized resource.
+- User-authored templates must not call external APIs arbitrarily.
+- Tenant A cannot include/preview tenant B's templates.
+- Registry storage/key management enforces separate write permissions.
+- Jobs and exports preserve trusted tenant contexts.
+- Output artifacts/signed URLs enforce authorization.
 
-Một alert thành công phải giúp phân biệt **template security policy** với **data authorization** để tránh bỏ sót kết quả có hại dù template không vi phạm cú pháp.
+Effective alerting distinguishes **template security policies** from **data authorization** so harmful outcomes aren't missed when templates remain syntactically valid.
 
-## 20. Ma trận 100 ca kiểm thử Template evaluation alert
+## 20. Matrix of 100 test cases for Template evaluation alerts
 
-Ma trận dưới đây dùng **TEA-01..TEA-100** làm ID kiểm thử. Các kết quả được diễn đạt theo contract đã mô tả: endpoint chỉ render từ trusted registry trừ khi có **editor được phân quyền và sandbox phù hợp**. Đối với sản phẩm không dùng một engine hay protocol nhất định, thay test bằng cơ chế tương đương, không tự khẳng định mọi công nghệ có cùng hooks.
+The matrix below uses **TEA-01..TEA-100** as test IDs. Outcomes reflect the documented contract: endpoints render only from the trusted registry unless an **authorized editor and appropriate sandbox** exist. For stacks lacking specific hooks, substitute equivalent mechanisms rather than assuming identical APIs.
 
-| ID | Tầng | Tình huống | Kết quả mong đợi |
-| --- | --- | --- | --- |
-| TEA-01 | Baseline | Bundled template được render đúng | Allowed metric, không security alert |
-| TEA-02 | Baseline | 1.000 render hợp lệ | No alert storm, bounded metrics |
-| TEA-03 | Baseline | Trusted template compile ở deploy | Chỉ operation/route đúng policy |
-| TEA-04 | Baseline | Template đã compile được cache | Render không bị đếm nhầm compile |
-| TEA-05 | Baseline | Data chứa literal delimiters | Không báo SSTI nếu không evaluation |
-| TEA-06 | Baseline | User gửi text có dấu ngoặc nhọn | Không đủ evidence để kết luận attack |
-| TEA-07 | Baseline | Template output HTML được escape | Render allowed và sink safe |
-| TEA-08 | Baseline | Template output plain text | Không HTML pre-encode sai |
-| TEA-09 | Baseline | Email transaction template v1 | Đúng registry ID/version |
-| TEA-10 | Baseline | Background render theo job hợp lệ | Trusted tenant scope, metrics |
-| TEA-11 | Source | Raw request body được chuyển thành template source | Policy deny trước compile |
-| TEA-12 | Source | Unknown templateSource field trong API chỉ nhận ID | Schema reject, không compile |
-| TEA-13 | Source | Stored user text được worker dùng làm source | Deny + event provenance |
-| TEA-14 | Source | Partner webhook text đưa vào source | Deny theo trust boundary |
-| TEA-15 | Source | CMS text chỉ render như text | Không false security alert |
-| TEA-16 | Source | SourceClass client tự khai bundled | Bỏ lời tự khai, deny nếu không trusted |
-| TEA-17 | Source | Template registry trả inactive version | Deny, reasonCode revoked |
-| TEA-18 | Source | Template registry không có ID | Deny, không resolve dynamic path |
-| TEA-19 | Source | Digest runtime khác approved digest | Integrity alert |
-| TEA-20 | Source | Digest khớp nhưng registry bị sửa trái phép | Change/audit control phát hiện |
-| TEA-21 | Auth | Viewer yêu cầu publish template | Deny, audit |
-| TEA-22 | Auth | Editor preview đúng tenant | Allowed theo restricted policy |
-| TEA-23 | Auth | Tenant A preview template B | Deny, không render |
-| TEA-24 | Auth | Revoked editor tiếp tục preview | Deny theo current authz |
-| TEA-25 | Auth | RequestId do caller tự chọn có controls | Không dùng raw làm trusted correlation |
-| TEA-26 | Auth | Template ID hợp lệ nhưng action không được cấp | Deny |
-| TEA-27 | Auth | Tenant admin muốn truy raw infrastructure traces | Phải có operator RBAC riêng |
-| TEA-28 | Auth | Partner nhập tenantId không có quyền | Không tạo trusted tenant context |
-| TEA-29 | Auth | Worker nhận job từ producer không tin cậy | Không cấp evaluation capability |
-| TEA-30 | Auth | Registry object chuyển tenant ownership | Invalidate/recheck permissions |
-| TEA-31 | Engine | Template helper hợp lệ | Allowed nếu được register |
-| TEA-32 | Engine | Helper ngoài allowlist | Deny + helper class event |
-| TEA-33 | Engine | Include partial cùng registry scope | Allowed |
-| TEA-34 | Engine | Include partial ngoài registry/tenant | Deny + include event |
-| TEA-35 | Engine | Invalid source syntax trong editor | Syntax event, không tự kết luận exploit |
-| TEA-36 | Engine | Render thiếu context variable | Operational error, correlate release |
-| TEA-37 | Engine | Sandbox denial có verified hook | Medium/high signal |
-| TEA-38 | Engine | Engine không có sandbox hook | Không giả ghi fabricated violation |
-| TEA-39 | Engine | Engine version thay sau deploy | Change metadata và regression |
-| TEA-40 | Engine | Cấu hình autoescape tắt ngoài policy | Policy/config audit |
-| TEA-41 | Engine | Raw compilation API xuất hiện ở route mới | Unexpected-evaluation alert |
-| TEA-42 | Engine | Direct engine call bypass adapter | Inventory/static/integration phát hiện |
-| TEA-43 | Engine | Runtime source digest drift trong cache | Integrity alert |
-| TEA-44 | Engine | Safe helper nhận data ngoài tenant | Authz/data-isolation test fail |
-| TEA-45 | Engine | Template syntax error chứa secret trong message | Không log raw detail |
-| TEA-46 | Resource | Render vượt time budget | Timeout + bounded resource event |
-| TEA-47 | Resource | Render output quá max bytes | Block/truncate theo policy |
-| TEA-48 | Resource | Recursive partial include quá sâu | Budget/loader policy |
-| TEA-49 | Resource | 1.000 concurrent preview requests | Quota và no event storm |
-| TEA-50 | Resource | Engine process memory pressure | Isolate worker/alert đúng |
-| TEA-51 | Telemetry | Event denied có đủ reason fields | Structured event đúng schema |
-| TEA-52 | Telemetry | Event có raw template source | Privacy validation fail |
-| TEA-53 | Telemetry | Event có raw context value | Privacy validation fail |
-| TEA-54 | Telemetry | Event có full exception stack | Tách restricted log, không trong security metrics |
-| TEA-55 | Telemetry | RequestId server-generated | Correlation đúng |
-| TEA-56 | Telemetry | Event sourceClass lấy từ raw HTTP | Không tin field client |
-| TEA-57 | Telemetry | SchemaVersion tăng | Collector/detector tương thích |
-| TEA-58 | Telemetry | Lỗi serializer telemetry | Policy vẫn deny |
-| TEA-59 | Telemetry | Telemetry collector down | Không fail-open evaluation |
-| TEA-60 | Telemetry | Event queue bị nghẽn | Bounded drop/health signal |
-| TEA-61 | Telemetry | Template ID có hàng triệu variants | Không metric-label cardinality explosion |
-| TEA-62 | Telemetry | User input dùng làm event field key | Không chấp nhận |
-| TEA-63 | Telemetry | Raw text chứa CRLF | Log viewer/collector xử lý an toàn |
-| TEA-64 | Telemetry | Canary secret trong template context | Không trong event/alert/public response |
-| TEA-65 | Telemetry | Canary secret trong URL header | Redacted/không capture |
-| TEA-66 | Detection | Một compile denied ở non-editor route | Alert theo rule |
-| TEA-67 | Detection | Một syntax error preview hợp lệ | Không high-severity incident |
-| TEA-68 | Detection | Burst compile syntax errors | Threshold/correlation đúng |
-| TEA-69 | Detection | 1 lỗi/1 request low volume | Ratio-only không false critical |
-| TEA-70 | Detection | 10.000 failures high volume | Count/rate panel phản ánh |
-| TEA-71 | Detection | Counter reset sau restart | PromQL vẫn hoạt động đúng |
-| TEA-72 | Detection | Scrape intervals thay đổi | Test increase/rate semantics |
-| TEA-73 | Detection | Alert for=5m | Pending→firing đúng |
-| TEA-74 | Detection | Event đến trễ | Time window/dedup xử lý |
-| TEA-75 | Detection | Duplicate eventId từ retry | Không tạo duplicate incidents |
-| TEA-76 | Detection | Request có 3 events cùng cause | Một grouped alert |
-| TEA-77 | Detection | Alert từ approved security scan | Enforcement vẫn bật, notification có policy |
-| TEA-78 | Detection | Một endpoint hoàn toàn idle | Không alert sai “sensor silent” |
-| TEA-79 | Detection | Live workload mất telemetry | Blind-spot alert |
-| TEA-80 | Detection | Deployment legitimate source changes | Baseline theo release, không mute unauthorized change |
-| TEA-81 | Response | Template compile bị chặn | HTTP/API public error không raw source |
-| TEA-82 | Response | Engine exception trong GraphQL | Không raw error.extensions stack |
-| TEA-83 | Response | Worker status failed | Không workerException.stack |
-| TEA-84 | Response | HTML error page chứa text user | Text-safe, không XSS |
-| TEA-85 | Response | Template preview allowed nhưng HTML unsafe | Output sanitizer/encoding test độc lập |
-| TEA-86 | Response | PDF generation fail sau stream | No raw stack trong output artifact |
-| TEA-87 | Storage | Output artifact tenant A | A-only permission |
-| TEA-88 | Storage | Signed URL từ template export | Scope/expiry đúng |
-| TEA-89 | Storage | Backup của template registry | ACL/encryption, không public |
-| TEA-90 | Storage | Template revoked nhưng cache stale | Không render revoked source |
-| TEA-91 | IR | Alert owner missing | Preflight rule validation fail |
+| ID | Layer | Scenario | Expected outcome |
+|---|---|---|---|
+| TEA-01 | Baseline | Bundled template rendered normally | Allowed metric, no security alert |
+| TEA-02 | Baseline | 1,000 valid renders | No alert storm, bounded metrics |
+| TEA-03 | Baseline | Trusted template compiled at deploy | Matches route/operation policy |
+| TEA-04 | Baseline | Compiled template served from cache | Renders not miscounted as compiles |
+| TEA-05 | Baseline | Data holds literal delimiters | No SSTI alert without evaluation |
+| TEA-06 | Baseline | User submits curly-brace text | Insufficient evidence to claim attack |
+| TEA-07 | Baseline | HTML template output escaped | Render allowed and sink safe |
+| TEA-08 | Baseline | Plain-text template output | Not erroneously HTML pre-encoded |
+| TEA-09 | Baseline | Transactional email template v1 | Correct registry ID/version |
+| TEA-10 | Baseline | Background job render within policy | Trusted tenant scope, metrics |
+| TEA-11 | Source | Raw request body passed as template source | Policy denies prior to compile |
+| TEA-12 | Source | Unknown `templateSource` field on ID-only API | Schema rejects, no compilation |
+| TEA-13 | Source | Stored user text fed to worker as source | Deny + provenance event |
+| TEA-14 | Source | Partner webhook text fed as source | Denied at trust boundary |
+| TEA-15 | Source | CMS text rendered strictly as text | No false security alert |
+| TEA-16 | Source | Client declares `sourceClass: bundled` | Self-claim ignored, denied if untrusted |
+| TEA-17 | Source | Template registry returns inactive version | Denied, reasonCode `revoked` |
+| TEA-18 | Source | Template ID missing from registry | Denied, no dynamic path fallback |
+| TEA-19 | Source | Runtime digest mismatches approved digest | Integrity alert |
+| TEA-20 | Source | Digest matches yet registry tampered | Caught by change/audit controls |
+| TEA-21 | Auth | Viewer requests template publish | Denied, audited |
+| TEA-22 | Auth | Editor previews own tenant template | Allowed under restricted policy |
+| TEA-23 | Auth | Tenant A previews tenant B template | Denied, no render |
+| TEA-24 | Auth | Revoked editor attempts preview | Denied per current authz |
+| TEA-25 | Auth | Caller-supplied `requestId` controlled | Raw value never trusted for correlation |
+| TEA-26 | Auth | Valid template ID, unauthorized action | Denied |
+| TEA-27 | Auth | Tenant admin requests raw infra traces | Requires separate operator RBAC |
+| TEA-28 | Auth | Partner supplies unauthorized `tenantId` | Does not establish trusted tenant context |
+| TEA-29 | Auth | Worker receives job from untrusted producer | No evaluation capability granted |
+| TEA-30 | Auth | Registry object transfers tenant ownership | Permissions invalidated/rechecked |
+| TEA-31 | Engine | Approved template helper | Allowed if registered |
+| TEA-32 | Engine | Helper outside allowlist | Denied + helper-class event |
+| TEA-33 | Engine | Include partial within same registry scope | Allowed |
+| TEA-34 | Engine | Include partial outside registry/tenant | Denied + include event |
+| TEA-35 | Engine | Invalid source syntax in editor | Syntax event, no attack assumption |
+| TEA-36 | Engine | Render missing context variable | Operational error, correlate release |
+| TEA-37 | Engine | Sandbox denial with verified hook | Medium/high signal |
+| TEA-38 | Engine | Engine lacks sandbox hook | Never emit fabricated violation |
+| TEA-39 | Engine | Engine version changes post-deploy | Change metadata and regression |
+| TEA-40 | Engine | Autoescape disabled out of policy | Policy/config audit catches it |
+| TEA-41 | Engine | Raw compilation API appears on new route | Unexpected-evaluation alert |
+| TEA-42 | Engine | Direct engine call bypasses adapter | Caught by inventory/static/integration tests |
+| TEA-43 | Engine | Runtime source digest drift in cache | Integrity alert |
+| TEA-44 | Engine | Safe helper receives cross-tenant data | Authz/data-isolation test fails |
+| TEA-45 | Engine | Syntax error message contains secret | Raw detail omitted from logs |
+| TEA-46 | Resource | Render exceeds time budget | Timeout + bounded resource event |
+| TEA-47 | Resource | Rendered output exceeds max bytes | Blocked/truncated per policy |
+| TEA-48 | Resource | Deep recursive partial include | Stopped by budget/loader policy |
+| TEA-49 | Resource | 1,000 concurrent preview requests | Quotas and no event storm |
+| TEA-50 | Resource | Engine process memory pressure | Worker isolated / accurate alert |
+| TEA-51 | Telemetry | Denied event includes all reason fields | Valid structured event schema |
+| TEA-52 | Telemetry | Event includes raw template source | Privacy validation fails |
+| TEA-53 | Telemetry | Event includes raw context value | Privacy validation fails |
+| TEA-54 | Telemetry | Event contains full exception stack | Isolated to restricted log, excluded from metrics |
+| TEA-55 | Telemetry | Server-generated `requestId` | Accurate correlation |
+| TEA-56 | Telemetry | `sourceClass` taken from raw HTTP | Client field never trusted |
+| TEA-57 | Telemetry | `schemaVersion` incremented | Collector/detector compatible |
+| TEA-58 | Telemetry | Telemetry serializer fails | Policy still denies |
+| TEA-59 | Telemetry | Telemetry collector down | Evaluation never fails open |
+| TEA-60 | Telemetry | Event queue congested | Bounded drops / health signal |
+| TEA-61 | Telemetry | Millions of template IDs | No metric-label cardinality explosion |
+| TEA-62 | Telemetry | User input used as event field key | Rejected |
+| TEA-63 | Telemetry | Raw text contains CRLF | Log viewer/collector handles safely |
+| TEA-64 | Telemetry | Canary secret in template context | Absent from events/alerts/public responses |
+| TEA-65 | Telemetry | Canary secret in URL header | Redacted/not captured |
+| TEA-66 | Detection | Compile denied on non-editor route | Alerts per rule |
+| TEA-67 | Detection | Single syntax error in valid preview | No high-severity incident |
+| TEA-68 | Detection | Burst of compile syntax errors | Threshold/correlation fires properly |
+| TEA-69 | Detection | 1 error / 1 request low volume | Ratio-only rule does not false-critical |
+| TEA-70 | Detection | 10,000 failures high volume | Count/rate panels reflect accurately |
+| TEA-71 | Detection | Counter resets after restart | PromQL continues working accurately |
+| TEA-72 | Detection | Scrape intervals shift | `increase`/`rate` semantics tested |
+| TEA-73 | Detection | Alert `for: 5m` | Pending→firing transitions accurately |
+| TEA-74 | Detection | Delayed events arrive | Handled by time window/dedup |
+| TEA-75 | Detection | Duplicate `eventId` from retry | No duplicate incidents |
+| TEA-76 | Detection | Request emits 3 events for one cause | Single grouped alert |
+| TEA-77 | Detection | Alert from approved security scan | Enforcement stays on, notification follows policy |
+| TEA-78 | Detection | Completely idle endpoint | No false “sensor silent” alert |
+| TEA-79 | Detection | Live workload loses telemetry | Blind-spot alert fires |
+| TEA-80 | Detection | Legitimate deployment source changes | Release-aware baseline; unauthorized edits still caught |
+| TEA-81 | Response | Template compilation blocked | Public HTTP/API error exposes no raw source |
+| TEA-82 | Response | Engine exception in GraphQL | No raw `error.extensions` stack |
+| TEA-83 | Response | Worker status failed | No `workerException.stack` |
+| TEA-84 | Response | HTML error page includes user text | Text-safe, no XSS |
+| TEA-85 | Response | Preview allowed yet HTML unsafe | Independent output sanitizer/encoding test catches it |
+| TEA-86 | Response | PDF generation fails mid-stream | No raw stack in output artifact |
+| TEA-87 | Storage | Tenant A output artifact | A-only permissions |
+| TEA-88 | Storage | Signed URL from template export | Accurate scope/expiry |
+| TEA-89 | Storage | Template registry backup | ACL/encrypted, never public |
+| TEA-90 | Storage | Revoked template with stale cache | Revoked source never rendered |
+| TEA-91 | IR | Alert owner missing | Preflight rule validation fails |
 | TEA-92 | IR | Sandbox violation event | Triage provenance + scope |
-| TEA-93 | IR | High confidence attempt blocked | Phân biệt deny vs successful execution |
-| TEA-94 | IR | Trusted template drift | Revoke/rollback approved version |
-| TEA-95 | IR | Incidents nhiều tenants | Scope audit và communication policy |
-| TEA-96 | IR | Telemetry unavailable trong incident | Ghi evidence limitations |
-| TEA-97 | IR | Rollback sau fix | Monitors/test vẫn active |
-| TEA-98 | IR | Chia sẻ alert screenshot ra public | Không lộ private metadata |
-| TEA-99 | Regression | Nâng framework/engine/plugin | Instrumentation và policy tests PASS |
-| TEA-100 | E2E | Request → gate → engine → event → rule → triage | Đúng prevention, telemetry và response |
+| TEA-93 | IR | High-confidence attempt blocked | Distinguishes deny from execution |
+| TEA-94 | IR | Trusted template drift | Revoke/roll back to approved version |
+| TEA-95 | IR | Multi-tenant incidents | Scope audit and communication policy |
+| TEA-96 | IR | Telemetry unavailable during incident | Document evidence limitations |
+| TEA-97 | IR | Post-fix rollback | Monitors/tests stay active |
+| TEA-98 | IR | Alert screenshot shared publicly | Exposes no private metadata |
+| TEA-99 | Regression | Framework/engine/plugin upgrade | Instrumentation and policy tests PASS |
+| TEA-100 | E2E | Request → gate → engine → event → rule → triage | Accurate prevention, telemetry, and response |
 
-### 20.1. Dùng ma trận theo kiến trúc thực tế
+### 20.1. Adapting the matrix to real architecture
 
-Nếu sản phẩm không cho tenant author template, các cases editor preview phải được thay bằng test “source không được chấp nhận”. Nếu có editor và sandbox, test đầy đủ role/publish/helper/quotas, không dùng rule deny mọi compile như trong một ứng dụng chỉ có bundled templates.
+If a product disallows tenant-authored templates, replace editor-preview cases with “unaccepted source” tests. If an editor and sandbox exist, fully test roles, publishing, helpers, and quotas rather than applying a blanket compile-deny rule suited only to bundled-template apps.
 
-### 20.2. Test với resource giả thay vì helper nguy hiểm
+### 20.2. Test with dummy resources instead of dangerous helpers
 
-Để chứng minh helper allowlist, tạo một fake helper chỉ tăng counter. Nếu nó bị cấm, counter phải bằng 0, engine phải trả policy denial và event không có raw content. Không cần dùng command execution hay truy xuất tệp thật để kiểm thử phòng vệ.
+To prove helper allowlisting, create a dummy helper that simply increments a counter. When disallowed, the counter stays 0, the engine returns a policy denial, and events contain no raw content. You never need real command execution or file reads to test defense gates.
 
-### 20.3. Test các khâu độc lập
+### 20.3. Test each stage independently
 
-Một test case nên assert cả:
+A test case should assert all of:
 
 ~~~text
 policy decision:
@@ -1781,356 +1781,341 @@ storage:
   no unauthorized output artifacts or jobs
 ~~~
 
-Một rule có thể fire đúng nhưng policy gate sai; một policy gate đúng vẫn có thể mất telemetry. Hai lớp phải được kiểm thử độc lập rồi mới kiểm thử end-to-end.
+A rule may fire properly while the policy gate fails; a sound policy gate can still drop telemetry. Test both layers independently before end-to-end tests.
 
-### 20.4. Kiểm thử conformance khi thay đổi monitoring
+### 20.4. Conformance testing when monitoring changes
 
-Sau khi đổi schema event, PromQL label, template registry, engine plugin hoặc routing:
+After changing event schemas, PromQL labels, template registries, engine plugins, or routing:
 
-- Re-run representative positive/negative cases.
-- Kiểm tra alert routing tới đúng owner.
-- Kiểm tra no-alert ở benign input.
-- Kiểm tra sample-rate/event drops.
-- Kiểm tra data minimization/canary leaks.
-- Kiểm tra dashboard vẫn phản ánh đúng số.
-- Không để migration mở lại raw dynamic compilation.
+- Rerun representative positive/negative cases.
+- Verify alert routing to the right owner.
+- Verify zero alerts on benign inputs.
+- Check sample-rate/event drops.
+- Check data minimization/canary leaks.
+- Confirm dashboards still reflect accurate numbers.
+- Ensure migrations do not reopen raw dynamic compilation.
 
-## 21. Những sai lầm thường gặp khi thiết kế cảnh báo
+## 21. Common pitfalls when designing alerts
 
-### “Thấy hai cặp ngoặc nhọn là có SSTI”
+### “Seeing double curly braces means SSTI”
 
-Không. Chúng có thể là placeholder hợp lệ, đoạn hướng dẫn lập trình hoặc plain text. Cần evidence engine thực sự nhận untrusted source, policy deny hoặc sandbox event.
+No. They may be valid placeholders, programming tutorial text, or plain text. Require evidence the engine actually received untrusted source, emitted a policy denial, or raised a sandbox event.
 
-### “Mỗi lần render template phải tạo một security alert”
+### “Every template render must fire a security alert”
 
-Không. Render trusted templates là công việc bình thường của ứng dụng. Log đầy đủ mọi render vào SIEM có thể tạo overload; dùng low-cardinality metrics và sampling, chỉ alert trên policy deviation hoặc anomalies có ngữ cảnh.
+No. Rendering trusted templates is normal application work. Logging every render fully into the SIEM causes overload; use low-cardinality metrics and sampling, alerting only on policy deviations or contextual anomalies.
 
-### “Có alert thì đã phòng được injection”
+### “Having an alert prevents injection”
 
-Không. Alert là detective control; **policy deny trước compile/render**, sandbox và quyền tối thiểu mới là preventive controls. Một engine đã thực thi side effect trước khi alert đến thì thông báo không thể hoàn tác hành động đó.
+No. Alerts are detective controls; **policy denials before compile/render**, sandboxing, and least privilege are preventive controls. Once an engine executes side effects before an alert arrives, notifications cannot undo them.
 
-### “Tất cả syntax errors nghĩa là attacker đang dò SSTI”
+### “All syntax errors mean an attacker is probing SSTI”
 
-Không. Editor previews, deploy lỗi schema context, localization placeholders và template version mismatch cũng gây syntax/render errors. Kiểm tra source provenance, route, release và actor trước khi phân loại.
+No. Editor previews, context-schema deploy bugs, localization placeholders, and template version mismatches also cause syntax/render errors. Check provenance, route, release, and actor before classifying.
 
-### “Trả 500 và log stack là đủ để giám sát”
+### “Returning 500 and logging the stack is enough monitoring”
 
-Không. Generic stack không cho biết **policy decision**, **sourceClass**, **operation** và **tenant authorization**; log raw stack có thể chứa secrets. Cần bounded structured security events và internal diagnostics có kiểm soát.
+No. Generic stacks obscure **policy decisions**, **sourceClass**, **operations**, and **tenant authorization**; raw stacks can also leak secrets. Use bounded structured security events and controlled internal diagnostics.
 
-### “Autoescape của template engine ngăn SSTI”
+### “Template engine autoescape prevents SSTI”
 
-Không. Autoescape chủ yếu giúp output HTML không bị diễn giải thành markup. Nó không tự ngăn untrusted source được template interpreter đánh giá. Phải kiểm soát nguồn source và capability của engine.
+No. Autoescape primarily keeps HTML output from being interpreted as markup. It does not prevent untrusted source from being evaluated by the template interpreter. Control source provenance and engine capabilities.
 
-### “Sandbox có tên sandbox là chắc chắn không thể chạy hành vi ngoài ý định”
+### “A sandbox labeled 'sandbox' cannot run unintended actions”
 
-Không. Cần kiểm tra engine version, permissions, helpers, includes, object exposure, OS/process sandbox và cập nhật security patches. Một sandbox violation signal không thay kiểm thử policy và capability thật.
+No. Inspect engine version, permissions, helpers, includes, exposed objects, OS/process isolation, and security patches. A sandbox violation signal does not replace real policy and capability testing.
 
-### “Template source đã nằm trong database nên đáng tin”
+### “Template source stored in the database is trusted”
 
-Không. DB có thể chứa nội dung do user/partner nhập, import legacy hoặc bị sửa trái workflow. Provenance phải được xác định bằng registry/publish workflow và authz, không chỉ bởi nơi lưu.
+No. Databases can store user/partner content, legacy imports, or unauthorized modifications. Provenance must come from registry/publish workflows and authorization, not storage location.
 
-### “Registry record có sourceClass=bundled thì chắc chắn bundled”
+### “A registry record saying `sourceClass=bundled` is guaranteed bundled”
 
-Không nếu field có thể được client tạo/ghi. Provenance phải được kiểm soát, gắn immutable version/digest và được xác minh bởi service.
+Not if clients can write or forge that field. Provenance must be server-controlled, bound to immutable versions/digests, and verified by the service.
 
-### “Hash template chứng minh template an toàn”
+### “A template hash proves the template is safe”
 
-Không. Digest cho biết identity/integrity khi baseline được bảo vệ, không xác nhận security semantics. Digest không thay code review, sanitizer hay helper allowlist.
+No. Digests verify identity/integrity when baselines are protected, not security semantics. Digests do not replace code reviews, sanitizers, or helper allowlists.
 
-### “Không có alert nghĩa là không có lỗ hổng”
+### “Zero alerts means zero vulnerabilities”
 
-Không. Có thể thiếu instrumentation, worker bypass, collector outage, false negatives hoặc lỗi authorization/output sink mà template events không quan sát được.
+No. Instrumentation may be missing, workers may bypass adapters, collectors may be down, false negatives may exist, or authz/output-sink flaws may lie outside template event visibility.
 
-### “Có thể log mọi template source để dễ điều tra”
+### “Log every template source for easier investigation”
 
-Không. Source/context có thể chứa PII, secrets, business information. Data minimization và restricted evidence channel ưu tiên hơn raw payload capture.
+No. Sources and contexts can carry PII, secrets, and proprietary logic. Data minimization and restricted evidence channels take priority over raw payload capture.
 
-### “Chỉ cần chặn những ký tự giống delimiter”
+### “Just block delimiter-like characters”
 
-Không. Delimiters khác nhau theo engine, escaped text có thể vô hại và template injection không chỉ giới hạn ở một pattern. Regex có thể gây false positives/false negatives.
+No. Delimiters vary by engine, escaped text is harmless, and template injection spans beyond one pattern. Regexes create both false positives and false negatives.
 
-### “Chỉ cần gắn instrumentation ở HTTP controller”
+### “Instrument only HTTP controllers”
 
-Không. Worker, queue consumer, scheduled job, PDF/email renderer và stored-data path có thể đánh giá source ngoài HTTP ingress. Instrument engine adapter và inventory toàn bộ entry points.
+No. Workers, queue consumers, scheduled jobs, PDF/email renderers, and stored-data paths can evaluate source outside HTTP ingress. Instrument engine adapters and inventory all entry points.
 
-### “Alert theo raw exception.message sẽ dễ hơn”
+### “Alerting on raw `exception.message` is easier”
 
-Không. Message có thể thay đổi theo version, chứa user input/secret, gây log injection/high cardinality. Dùng typed reason codes, exception details giữ trong restricted diagnostics.
+No. Messages change across versions, contain user inputs/secrets, and cause log injection or high cardinality. Use typed reason codes and keep raw exception details in restricted diagnostics.
 
-### “Một ngưỡng tuyệt đối áp dụng được cho mọi route”
+### “One absolute threshold fits every route”
 
-Không. Route preview có tỷ lệ syntax errors khác route production render. Baseline theo workload, trust tier, volume, release và data sensitivity.
+No. Preview routes experience very different syntax error rates than production render routes. Baseline by workload, trust tier, volume, release, and data sensitivity.
 
-### “Tỷ lệ lỗi cao luôn nghiêm trọng dù chỉ có một request”
+### “High error ratios are always critical even for one request”
 
-Không. Cần absolute sample floor. Một lỗi duy nhất trong traffic nhỏ có thể có tỷ lệ 100% nhưng chưa chứng minh incident.
+No. Enforce an absolute sample floor. One error out of one request yields 100% without proving an incident.
 
-### “Khi chạy security scan thì tắt toàn bộ alerts và policy”
+### “Disable all alerts and policies during security scans”
 
-Không. Có thể mute notification có scope trong test window, nhưng giữ policy enforcement và telemetry. Một scanner không được quyền mở engine runtime capability.
+No. Scope-bound notification muting during approved test windows is fine, while keeping policy enforcement and telemetry active. Scanners must never unlock extra engine runtime capabilities.
 
-### “Hệ thống giám sát down thì cho render qua để duy trì tính năng”
+### “If monitoring is down, let renders pass to preserve features”
 
-Không nên áp dụng chung cho security decisions. Nếu registry/authz không khả dụng, policy critical cần fail closed; mất telemetry không được làm bypass. Phân biệt availability của monitoring với enforcement.
+Never apply that broadly to security decisions. When registry/authz is unavailable, critical policies must fail closed; telemetry outages must never bypass enforcement. Separate monitoring availability from policy enforcement.
 
-### “Đếm đủ 100 case nghĩa là có 100% coverage”
+### “Passing 100 test cases means 100% coverage”
 
-Không. Coverage là độ phủ **entry points, trust boundaries, engines, worker paths và policies thực tế**, không phải số lượng test rows.
+No. Coverage measures **real entry points, trust boundaries, engines, worker paths, and policies**, not row counts in a test spreadsheet.
 
-### “Có một sandbox deny là xác nhận compromise”
+### “One sandbox denial confirms compromise”
 
-Không. Nó có thể là blocked attempt hoặc editor mistake. Xác minh liệu code đã chạy, output/capability bị tác động và có data leak hay không, rồi mới kết luận.
+No. It could be a blocked attempt or editor mistake. Verify whether code ran, capabilities/outputs were affected, and data leaked before concluding.
 
-### “GraphQL/REST đã deny thì PDF/email export cũng deny”
+### “If GraphQL/REST denied it, PDF/email exports will too”
 
-Không mặc định. Các services/queues có authz, runtime roles và template adapters riêng. Cần kiểm thử mọi output pipeline.
+Not automatically. Separate services/queues maintain distinct authz, runtime roles, and template adapters. Test every output pipeline.
 
-### “Không cần quan tâm đến output encoding vì template có source trusted”
+### “Output encoding isn't needed if template source is trusted”
 
-Không. Trusted template có thể render untrusted data vào HTML/URL/JS/CSS sinks; XSS vẫn có thể xảy ra nếu output không được encode đúng context.
+No. Trusted templates can still render untrusted data into HTML/URL/JS/CSS sinks; XSS still happens when output lacks context-appropriate encoding.
 
-### “Một prompt template giống hệt server-side template injection”
+### “Prompt templates are identical to server-side template injection”
 
-Không. Prompt injection liên quan đến authority của instruction với model/tools; SSTI liên quan template parser/evaluation capabilities. Hai lớp có thể chồng lấn ở workflow nhưng cần threat model và detections riêng.
+No. Prompt injection concerns instruction authority across models/tools; SSTI concerns template parser/evaluation capabilities. Workflows may combine both, requiring distinct threat models and detections.
 
-### “Chỉ cần notification alert, không cần runbook”
+### “Notifications alone suffice without runbooks”
 
-Không. Alert thiếu owner, scope, các bước triage/containment và quyền truy logs sẽ dễ bị bỏ qua. Detection rule phải được quản trị như code vận hành.
+No. Alerts lacking owners, scope, triage/containment steps, and log access guidance get ignored. Treat detection rules as operational code.
 
-### “Chỉ cần phát alert, không cần đo false positives”
+### “Just fire alerts; measuring false positives isn't necessary”
 
-Không. Một hệ thống alert có quá nhiều nhiễu làm mất tín hiệu quan trọng. Đo precision, coverage, triage latency, drop rate và phản hồi của người trực ca để tuning.
+No. Noisy alerting drowns critical signals. Measure precision, coverage, triage latency, drop rates, and responder feedback to tune continuously.
 
-## 22. Checklist thiết kế, triển khai và review
+## 22. Design, implementation, and review checklist
 
-### 22.1. Threat model và preventive boundary
+### 22.1. Threat model and preventive boundary
 
-- [ ] Đã phân biệt template source và template data trong mỗi use case.
-- [ ] Đã inventory mọi compile/render entry point của HTTP, worker và batch.
-- [ ] Có registry hoặc provenance mechanism do server sở hữu.
-- [ ] Template ID/version là references, không là authority.
-- [ ] AuthN/AuthZ kiểm tra ai được edit, preview, publish, render và include.
-- [ ] Tenant scope cho template và data context được kiểm tra.
-- [ ] API chỉ cần text không đưa user string vào compile/render-from-string.
-- [ ] Dynamic user-authored templates có sandbox policy và use case rõ.
-- [ ] Helper, filter, partial/include và loader allowlists được định nghĩa.
-- [ ] Template runtime không có quyền DB/filesystem/network/process không cần.
-- [ ] Runtime engine version/dependency có patch/update process.
-- [ ] Context chỉ chứa fields cần thiết, không truyền environment/secrets toàn bộ.
-- [ ] Có max render time, output bytes, depth, concurrency và worker quotas.
-- [ ] Output HTML/URL/JS/CSV/PDF có encoding/sanitization theo sink.
-- [ ] Registry changes có approval/audit/version/digest policy.
-- [ ] Missing authz/provenance gây deny, không fallback thành untrusted compile.
+- [ ] Template source and template data are clearly separated in every use case.
+- [ ] All compile/render entry points across HTTP, workers, and batch jobs are inventoried.
+- [ ] A server-owned registry or provenance mechanism exists.
+- [ ] Template ID/version acts as a reference, never as authorization.
+- [ ] AuthN/AuthZ verify who may edit, preview, publish, render, and include.
+- [ ] Tenant scoping is enforced for both templates and data contexts.
+- [ ] Plain-text APIs never pass user strings into compile/render-from-string.
+- [ ] Dynamic user-authored templates have an explicit use case and sandbox policy.
+- [ ] Helper, filter, partial/include, and loader allowlists are defined.
+- [ ] Template runtimes lack unneeded DB/filesystem/network/process permissions.
+- [ ] Runtime engine versions/dependencies follow a patch/update process.
+- [ ] Contexts contain only needed fields, never entire environments/secrets.
+- [ ] Max render time, output bytes, depth, concurrency, and worker quotas are enforced.
+- [ ] HTML/URL/JS/CSV/PDF outputs enforce sink-appropriate encoding/sanitization.
+- [ ] Registry changes enforce approval/audit/version/digest policies.
+- [ ] Missing authz/provenance triggers deny, never falling back to untrusted compilation.
 
 ### 22.2. Telemetry event design
 
-- [ ] Có event taxonomy allowed/denied/failed/sandbox/budget/source-changed rõ ràng.
-- [ ] Event ghi actual policy decision, không suy từ regex delimiter một mình.
-- [ ] Compile và render được đo riêng.
-- [ ] Engine/route/sourceClass/trustTier lấy từ trusted runtime metadata.
-- [ ] Có schemaVersion và reasonCode enum do server kiểm soát.
-- [ ] Có requestId/traceId phù hợp correlation, không raw client field.
-- [ ] Có templateId/version hoặc registry ref bounded khi cần.
-- [ ] Tenant/principal references chỉ lưu ở kênh có RBAC.
-- [ ] Không log raw template source, render context hoặc user input theo mặc định.
-- [ ] Exception stack/cause chỉ ở internal diagnostics có redaction khi cần.
-- [ ] Không log SQL/password/token/Authorization/Cookie trong events.
-- [ ] Structured log field names không bị raw input điều khiển.
-- [ ] Prometheus labels có cardinality được kiểm soát.
-- [ ] Event body/error value có length caps.
-- [ ] Collector, queue, exporter có encryption, access controls, retention.
-- [ ] Sensor health, event drop và lag được giám sát riêng.
-- [ ] Telemetry outage không được bypass authorization/policy gates.
-- [ ] Canary secret test chứng minh raw values không leak.
+- [ ] Explicit taxonomy exists for allowed/denied/failed/sandbox/budget/source-changed events.
+- [ ] Events log actual policy decisions, not delimiter regex matches alone.
+- [ ] Compile and render are measured separately.
+- [ ] Engine/route/sourceClass/trustTier come from trusted runtime metadata.
+- [ ] `schemaVersion` and server-controlled `reasonCode` enums are used.
+- [ ] `requestId`/`traceId` support correlation without trusting raw client fields.
+- [ ] `templateId/version` or bounded registry references are recorded where appropriate.
+- [ ] Tenant/principal references live only in RBAC-protected channels.
+- [ ] Raw template sources, render contexts, and user inputs are omitted by default.
+- [ ] Exception stacks/causes stay in redacted internal diagnostics when needed.
+- [ ] SQL/passwords/tokens/Authorization/Cookies are excluded from events.
+- [ ] Structured log field names cannot be controlled by raw inputs.
+- [ ] Prometheus labels have bounded cardinality.
+- [ ] Event bodies/error values enforce length caps.
+- [ ] Collectors, queues, and exporters enforce encryption, access controls, and retention.
+- [ ] Sensor health, event drops, and lag are monitored separately.
+- [ ] Telemetry outages cannot bypass authorization/policy gates.
+- [ ] Canary secret tests verify raw values never leak.
 
-### 22.3. Detection logic và alert routing
+### 22.3. Detection logic and alert routing
 
-- [ ] Rules phân biệt policy deny, sandbox violation, syntax failure và source drift.
-- [ ] Không coi delimiter pattern một mình là confirmed SSTI.
-- [ ] Có route/trust tier/role và release context để giảm false positives.
-- [ ] High-confidence rule dựa trên compile/render policy events.
-- [ ] Source integrity mismatch có alert độc lập.
-- [ ] Sandboxed helper/include violations được map typed reason.
-- [ ] Resource budget alerts kết hợp load baseline và trust tier.
-- [ ] Compile syntax errors được baseline cho editor và production riêng.
-- [ ] Count thresholds đi kèm ratio/sample floors khi thích hợp.
-- [ ] PromQL rules đã được test với fixtures/counter resets.
-- [ ] Alert grouping/dedup tránh incident storm.
-- [ ] Security vs reliability alerts có routing riêng nhưng correlation chung.
-- [ ] Alert severity gắn với business impact, không chỉ error count.
-- [ ] Có owner, escalation path và runbook link nội bộ.
-- [ ] Notification không chứa raw source/context/secrets.
-- [ ] Approved scanner windows có notification suppression có phạm vi.
-- [ ] Không tắt enforcement khi mute một security scan.
-- [ ] Dashboard cho phép xem blind spots và policy/engine releases.
-- [ ] Alert silence/mute/acknowledge có audit và expiry.
-- [ ] Mọi rule change trải qua review và regression.
+- [ ] Rules distinguish policy denials, sandbox violations, syntax failures, and source drift.
+- [ ] Delimiter patterns alone never declare confirmed SSTI.
+- [ ] Route/trust-tier/role and release context reduce false positives.
+- [ ] High-confidence rules rely on compile/render policy events.
+- [ ] Source integrity mismatches have independent alerts.
+- [ ] Sandboxed helper/include violations map to typed reason codes.
+- [ ] Resource budget alerts account for load baselines and trust tiers.
+- [ ] Compile syntax errors have separate baselines for editors vs production.
+- [ ] Count thresholds pair with ratio/sample floors where appropriate.
+- [ ] PromQL rules are tested with fixtures and counter resets.
+- [ ] Alert grouping/dedup prevents incident storms.
+- [ ] Security vs reliability alerts route separately while sharing correlation.
+- [ ] Alert severity aligns with business impact, not error counts alone.
+- [ ] Alerts include owners, escalation paths, and internal runbook links.
+- [ ] Notifications exclude raw sources/contexts/secrets.
+- [ ] Approved scanner windows use scoped notification suppression.
+- [ ] Enforcement stays active while muting an authorized security scan.
+- [ ] Dashboards expose blind spots and policy/engine releases.
+- [ ] Alert silences/mutes/acknowledgements are audited with expirations.
+- [ ] All rule changes undergo review and regression testing.
 
-### 22.4. Testing, incident response và lifecycle
+### 22.4. Testing, incident response, and lifecycle
 
-- [ ] Có unit test policy deny trước engine invocation.
-- [ ] Có allowed-render test không tạo security alert.
-- [ ] Có benign text chứa delimiters không false positive.
-- [ ] Có stored-data-to-worker evaluation deny test.
-- [ ] Có test cross-tenant template reference và context isolation.
-- [ ] Có test helper/include/loader deny bằng fake capability vô hại.
-- [ ] Có test source digest mismatch và version revocation.
-- [ ] Có test time/output/depth budget và overload.
-- [ ] Có test telemetry pipeline mất kết nối.
-- [ ] Có test collector drop/counter reset/time-series rule.
-- [ ] Có test alert grouping và owner routing.
-- [ ] Có canary privacy test cho events, metrics và notifications.
-- [ ] Có test public error response không raw stack/template source.
-- [ ] Có test output artifact không tạo khi policy deny.
-- [ ] Có E2E qua proxy → service → adapter → engine → SIEM.
-- [ ] Có inventory/coverage report cho mọi template engines đang dùng.
-- [ ] Có runbook xác định blocked attempt khác confirmed impact.
-- [ ] Có containment path revoke version/disable feature/safe rollback.
-- [ ] Evidence thu thập vào restricted incident store với retention.
-- [ ] Sau incident có root-cause fix, regression và alert tuning.
-- [ ] Tách hoàn thành viết bài Step 4 với Content QA Step 6.
+- [ ] Unit tests verify policy denials occur before engine invocation.
+- [ ] Allowed-render tests produce no security alerts.
+- [ ] Benign text with delimiters creates no false positives.
+- [ ] Stored-data-to-worker evaluation denial is tested.
+- [ ] Cross-tenant template references and context isolation are tested.
+- [ ] Helper/include/loader denials are tested using harmless dummy capabilities.
+- [ ] Source digest mismatches and version revocation are tested.
+- [ ] Time/output/depth budgets and overload behavior are tested.
+- [ ] Telemetry pipeline disconnects are tested.
+- [ ] Collector drops, counter resets, and time-series rules are tested.
+- [ ] Alert grouping and owner routing are tested.
+- [ ] Canary privacy tests cover events, metrics, and notifications.
+- [ ] Public error responses are tested to exclude raw stacks/template sources.
+- [ ] Tests verify no output artifacts are produced on policy denials.
+- [ ] E2E tests span proxy → service → adapter → engine → SIEM.
+- [ ] Inventory/coverage reports cover all template engines in use.
+- [ ] Runbooks separate blocked attempts from confirmed impact.
+- [ ] Containment paths support version revocation, feature disabling, and safe rollback.
+- [ ] Evidence is collected into restricted incident stores with defined retention.
+- [ ] Post-incident reviews cover root-cause fixes, regressions, and alert tuning.
+- [ ] Authoring (Step 4) is tracked separately from Content QA (Step 6).
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-check questions
 
-**Câu 1. Template evaluation alert là gì?**
+**Q1. What is a Template evaluation alert?**
 
-**Trả lời:** Là cảnh báo dựa trên telemetry tại ranh giới parse/compile/render hoặc sandbox/policy, dùng để phát hiện template evaluation bất thường, nguồn không được phép, helper/include vi phạm hoặc risk signals được correlated. Nó không thay preventive controls.
+**A:** An alert driven by telemetry at parse/compile/render or sandbox/policy boundaries to catch abnormal template evaluation, unauthorized sources, helper/include violations, or correlated risk signals. It does not replace preventive controls.
 
-**Câu 2. Vì sao không alert mọi lần render?**
+**Q2. Why not alert on every template render?**
 
-**Trả lời:** Render trusted template với data hợp lệ là chức năng bình thường. Alert một-một tạo noise; nên dùng aggregate metrics, sampling và rule tập trung policy deviations.
+**A:** Rendering trusted templates with valid data is routine operation. One-to-one alerts create overwhelming noise; use aggregate metrics, sampling, and rules targeting policy deviations.
 
-**Câu 3. Template source và template data khác nhau thế nào?**
+**Q3. How do template source and template data differ?**
 
-**Trả lời:** Source chứa cú pháp engine có thể được parse/evaluate; data là values được bind vào template và cần output encoding theo sink. Biến data thành source là sự thay đổi trust boundary quan trọng.
+**A:** Source holds engine syntax that gets parsed/evaluated; data consists of values bound into the template requiring sink-specific output encoding. Turning data into source crosses a critical trust boundary.
 
-**Câu 4. Một text chứa chuỗi {{ value }} có phải chứng minh SSTI không?**
+**Q4. Does text containing `{{ value }}` prove SSTI?**
 
-**Trả lời:** Không. Nó có thể là văn bản bình thường hoặc một placeholder được escape. Cần biết engine có nhận text đó làm source hay không, có evaluation/permission violation nào xảy ra không.
+**A:** No. It may be normal prose or an escaped placeholder. You must check whether an engine processed that text as source and whether evaluation/permission violations occurred.
 
-**Câu 5. Vì sao source provenance quan trọng hơn regex delimiter?**
+**Q5. Why is source provenance more important than delimiter regexes?**
 
-**Trả lời:** Nó xác định source được tạo từ bundled code, approved registry hay input chưa tin, cùng quyền publish/render. Dữ liệu này gần chính sách hơn một pattern xuất hiện trong chuỗi.
+**A:** Provenance determines whether source came from bundled code, an approved registry, or untrusted input, alongside publish/render permissions—far closer to security policy than string characters.
 
-**Câu 6. Một endpoint không hỗ trợ template editor nhận raw source nên làm gì?**
+**Q6. What should an endpoint without template-editor support do upon receiving raw source?**
 
-**Trả lời:** Reject ở input schema hoặc policy boundary, không compile. Nếu source đã tới compile adapter, ghi structured deny event có reason untrusted_template_source.
+**A:** Reject at input schema or policy boundaries without compiling. If raw source reaches the compile adapter, emit a structured deny event with reason `untrusted_template_source`.
 
-**Câu 7. Bị chặn và bị khai thác thành công khác nhau như thế nào?**
+**Q7. How do blocked attempts differ from successful exploitation?**
 
-**Trả lời:** Bị chặn nghĩa là policy từ chối trước evaluation. Khai thác thành công đòi evidence engine đã thực hiện hành động trái phép hoặc dữ liệu bị ảnh hưởng. Không đồng nhất hai trạng thái.
+**A:** Blocked means policy stopped evaluation beforehand. Successful exploitation requires evidence the engine performed unauthorized actions or affected data. Never conflate the two states.
 
-**Câu 8. Một render.allowed event chứng minh output XSS-safe không?**
+**Q8. Does a `render.allowed` event prove output is XSS-safe?**
 
-**Trả lời:** Không. Trusted template có thể render untrusted data sai HTML/JS/URL context. Output escaping/sanitization cần kiểm tra riêng.
+**A:** No. Trusted templates can still render untrusted data into unsafe HTML/JS/URL contexts. Output escaping/sanitization must be verified separately.
 
-**Câu 9. Autoescape của Jinja2 có làm template source chưa tin thành an toàn không?**
+**Q9. Does Jinja2's autoescape make untrusted template sources safe?**
 
-**Trả lời:** Không. Autoescape chủ yếu xử lý HTML output; arbitrary expression evaluation, object/helper access và loader permissions là vấn đề khác.
+**A:** No. Autoescape targets HTML output escaping; arbitrary expression evaluation, object/helper access, and loader permissions are separate risks.
 
-**Câu 10. Template editor được phân quyền có thể compile templates từ tenant user không?**
+**Q10. Can an authorized template editor compile tenant-user templates?**
 
-**Trả lời:** Có thể nếu đó là tính năng được thiết kế rõ với sandbox/capability restrictions, authorization, tenant isolation, versioned publish, resource limits và monitoring. Không nên blanket-deny mọi compile trong use case này.
+**A:** Yes, if designed explicitly with sandboxing/capability limits, authorization, tenant isolation, versioned publishing, resource budgets, and monitoring. Do not blanket-deny every compile in that use case.
 
-**Câu 11. Vì sao không log raw template source?**
+**Q11. Why avoid logging raw template source?**
 
-**Trả lời:** Template có thể chứa PII, secrets, business rules hoặc user-controlled log injection text. Thường chỉ cần registry ID/version, trust tier, policy decision và requestId để triage.
+**A:** Templates can contain PII, secrets, business rules, or user-controlled log injection strings. Registry ID/version, trust tier, policy decision, and `requestId` usually suffice for triage.
 
-**Câu 12. Render context có được ghi đầy đủ để chẩn đoán không?**
+**Q12. Should the entire render context be logged for diagnostics?**
 
-**Trả lời:** Không theo mặc định. Context có thể chứa email, địa chỉ, payment references hoặc dữ liệu tenant khác. Dùng contextSchemaId, metadata bounded và evidence flow riêng khi thật sự cần.
+**A:** Not by default. Contexts may contain emails, addresses, payment references, or cross-tenant data. Use `contextSchemaId`, bounded metadata, and dedicated evidence workflows when truly needed.
 
-**Câu 13. Template hash/digest có chứng minh template an toàn không?**
+**Q13. Does a template hash/digest prove a template is safe?**
 
-**Trả lời:** Không. Digest giúp xác định identity/integrity nếu baseline trusted, nhưng không chứng minh semantic security. Cần source review, sandbox và authorization.
+**A:** No. Digests verify identity/integrity when baselines are trusted, not semantic security. Source reviews, sandboxes, and authorization remain required.
 
-**Câu 14. Khi nào một helper.denied event đáng điều tra?**
+**Q14. When does a `helper.denied` event warrant investigation?**
 
-**Trả lời:** Khi sandbox/adapter tin cậy chặn helper ngoài allowlist, đặc biệt nếu helper có capability nhạy cảm hoặc template source chưa tin. Cần kiểm tra publish workflow, phiên bản và side effects.
+**A:** When a trusted sandbox/adapter blocks an out-of-allowlist helper, especially one with sensitive capabilities or from an untrusted source. Check publish workflows, versions, and side effects.
 
-**Câu 15. Một syntax failure trong editor preview có chắc là tấn công?**
+**Q15. Is a syntax failure in an editor preview definitely an attack?**
 
-**Trả lời:** Không. Có thể là lỗi biên tập. Correlate với role, route preview, trust tier, tần suất, deployment và policy violations khác.
+**A:** No. It could be an authoring mistake. Correlate with role, preview route, trust tier, frequency, deployment, and other policy violations.
 
-**Câu 16. Vì sao cần instrument cả worker và queue?**
+**Q16. Why instrument workers and queues too?**
 
-**Trả lời:** Stored user text hoặc job payload có thể được compile sau HTTP request, khi ingress monitoring không còn thấy hành vi. Instrument tại engine adapter và mọi async entry points.
+**A:** Stored user text or job payloads can be compiled long after the HTTP request finished, outside ingress visibility. Instrument the engine adapter and all async entry points.
 
-**Câu 17. Vì sao không dùng raw template ID làm metric label khi có hàng triệu templates?**
+**Q17. Why avoid raw template IDs as metric labels when millions of templates exist?**
 
-**Trả lời:** Nó tạo high cardinality, tăng tài nguyên/cost và có thể lộ identifier. Dùng fixed labels, tìm chi tiết trong event store có quyền qua requestId/templateRef.
+**A:** It causes high cardinality, inflating memory/costs and potentially leaking identifiers. Keep labels fixed and query specifics via `requestId/templateRef` in an authorized event store.
 
-**Câu 18. Alert rule cho một policy denial có nên fire ngay không?**
+**Q18. Should a policy-denial alert rule fire immediately?**
 
-**Trả lời:** Với route không cho dynamic compile, một denied event có thể đáng điều tra. Tuy nhiên severity và routing tùy sensitivity, false-positive baseline và reliability của sensor; “alert” không tự nghĩa đã khai thác thành công.
+**A:** On routes disallowing dynamic compilation, even one denied event merits investigation. Still, severity and routing depend on asset sensitivity, false-positive baselines, and sensor reliability; an alert never inherently proves successful exploitation.
 
-**Câu 19. Vì sao chỉ có tỷ lệ syntax error là không đủ?**
+**Q19. Why are syntax error ratios alone insufficient?**
 
-**Trả lời:** Một lỗi trong một lần compile có tỷ lệ 100% nhưng volume nhỏ. Cần sample floor, absolute count, route baseline và các signal policy bổ sung.
+**A:** One error out of one compile yields 100% on tiny volume. Pair with a sample floor, absolute counts, route baselines, and complementary policy signals.
 
-**Câu 20. Khi telemetry không sẵn sàng, có nên bỏ policy gate không?**
+**Q20. If telemetry is unavailable, should the policy gate be skipped?**
 
-**Trả lời:** Không. Enforcement và observability phải tách biệt. Policy deny vẫn deny khi logger/SIEM down; đồng thời cảnh báo coverage gap theo telemetry health.
+**A:** No. Enforcement and observability must remain decoupled. Policy denials still block when loggers/SIEMs fail, while telemetry health alerts surface the coverage gap.
 
-**Câu 21. Sensor im lặng có phải luôn là lỗi không?**
+**Q21. Is a silent sensor always a failure?**
 
-**Trả lời:** Không. Workload idle có thể không phát event. So sánh với traffic/job baseline, health heartbeat, drop counters và release để biết sensor bị hỏng hay đơn giản không có tác vụ.
+**A:** No. An idle workload emits no events. Cross-check traffic/job baselines, health heartbeats, drop counters, and releases to separate broken sensors from idle periods.
 
-**Câu 22. Tại sao cần phân biệt compile với render?**
+**Q22. Why separate compile and render telemetry?**
 
-**Trả lời:** Engine có thể compile một lần và render nhiều lần từ compiled artifact. Nếu đếm render thành compile attempts, sẽ sai baseline và tạo cảnh báo giả.
+**A:** Engines can compile once and render many times from cache. Counting renders as compile attempts skews baselines and creates false alerts.
 
-**Câu 23. Một source digest mismatch là dấu hiệu của điều gì?**
+**Q23. What does a source digest mismatch indicate?**
 
-**Trả lời:** Có thể là unauthorized source mutation, cache drift hoặc deployment mismatch. Cần containment/điều tra integrity và change audit, không tự khẳng định attacker đã chèn code.
+**A:** Possible unauthorized source mutation, cache drift, or deployment mismatch. Trigger containment/integrity checks and change audits without assuming an attacker injected code.
 
-**Câu 24. Tại sao không được tắt toàn bộ alert khi security scanner chạy?**
+**Q24. Why not disable all alerts when security scanners run?**
 
-**Trả lời:** Kiểm thử hợp lệ không nên làm vô hiệu policy. Có thể suppress notification theo thời gian/identity được duyệt trong khi giữ event logging và enforcement.
+**A:** Authorized testing must not weaken policies. Mute notifications for the approved window and identity while preserving event logging and enforcement.
 
-**Câu 25. Cảnh báo tốt nên mang những thông tin nào?**
+**Q25. What information makes a good alert?**
 
-**Trả lời:** Service/route, reason code, severity, trust tier, affected scope đã phân loại, eventId/requestId, time window, owner và runbook. Tránh raw source/context, secrets và stack trace.
+**A:** Service/route, reason code, severity, trust tier, classified affected scope, `eventId/requestId`, time window, owner, and runbook. Exclude raw sources/contexts, secrets, and stack traces.
 
-**Câu 26. Tại sao phải test rằng engine chưa được gọi khi deny?**
+**Q26. Why test that the engine was not called on a deny?**
 
-**Trả lời:** Nếu deny chỉ xảy ra sau evaluation, side effects có thể đã thực hiện. Test counter/mock engine chứng minh policy chặn trước khi thực thi.
+**A:** If denials happen after evaluation, side effects may already have occurred. Mock counters prove policy blocks execution beforehand.
 
-**Câu 27. Template engine sandbox có thay thế OS/network least privilege không?**
+**Q27. Does a template engine sandbox replace OS/network least privilege?**
 
-**Trả lời:** Không. Sandbox thư viện có thể thiếu capability restrictions hoặc có lỗi; process isolation, restricted credentials, outbound network policy và resource budgets vẫn quan trọng.
+**A:** No. Library sandboxes can lack capability bounds or suffer escapes; process isolation, restricted credentials, outbound network policies, and resource budgets remain vital.
 
-**Câu 28. Cross-tenant leak có thể xảy ra dù template không vi phạm policy không?**
+**Q28. Can cross-tenant leaks happen even if templates obey every policy?**
 
-**Trả lời:** Có. Template render hợp lệ nhưng data context lấy từ tenant khác sẽ tạo leak; phải có authorization/data scoping và test riêng.
+**A:** Yes. A valid template given another tenant's data context will leak data; enforce and test data-context authorization separately.
 
-**Câu 29. Vì sao template evaluation monitoring không giống prompt injection detection?**
+**Q29. Why is template evaluation monitoring different from prompt injection detection?**
 
-**Trả lời:** Template engine parse/evaluate một ngôn ngữ với capabilities xác định; prompt injection liên quan nguồn instructions và authority của model/tools. Có thể kết hợp trong một sản phẩm nhưng enforcement/detection boundaries khác nhau.
+**A:** Template engines parse/evaluate a formal language with concrete capabilities; prompt injection concerns instruction provenance and model/tool authority. Products may combine both, yet each needs distinct enforcement and detection boundaries.
 
-**Câu 30. Những bất biến cốt lõi của Template evaluation alert là gì?**
+**Q30. What are the core invariants of Template evaluation alerts?**
 
-**Trả lời:** Chỉ source được phép được evaluate; user data không ngầm trở thành template code; deny được thực thi trước engine; telemetry mô tả đúng event mà không rò dữ liệu; rules dùng provenance/context để giảm noise; và mỗi incident có khả năng correlation, triage, containment, regression testing.
+**A:** Only authorized sources evaluate; user data never silently becomes template code; denials enforce before the engine runs; telemetry describes events accurately without leaking data; rules use provenance/context to curb noise; and every incident supports correlation, triage, containment, and regression testing.
 
-## Kết luận
+## Conclusion
 
-**Template evaluation alert là mắt xích quan sát được của một ranh giới an ninh**, không phải một regex phát hiện dấu ngoặc nhọn trong request. Một thiết kế tốt phải bắt đầu từ **nguồn template đáng tin và quyền compile/render**, rồi instrument chính các điểm resolve/compile/render/helper/include, thu structured event có thể đối chiếu với policy và biến chúng thành cảnh báo có severity, owner, runbook và incident evidence.
+**Template evaluation alerts are the observable link around a security boundary**, not regexes hunting curly braces in requests. Sound design begins with **trusted template sources and compile/render permissions**, instruments resolve/compile/render/helper/include boundaries, emits policy-aligned structured events, and produces alerts with clear severity, owners, runbooks, and evidence.
 
-Các mẫu giám sát cần phân biệt **render hợp lệ**, **policy denial**, **sandbox/helper violation**, **syntax/reliability failure** và **source integrity drift**. Rules nên kết hợp volume, tỷ lệ, sourceClass, route, trust tier, release context và telemetry health; đồng thời tránh alert fatigue, false positives và việc chuyển raw template/context/secrets sang logs hoặc notifications.
+Monitoring must distinguish **legitimate renders**, **policy denials**, **sandbox/helper violations**, **syntax/reliability failures**, and **source integrity drift**. Rules should blend volume, ratios, `sourceClass`, routes, trust tiers, release context, and telemetry health—while avoiding alert fatigue, false positives, and leaking raw templates/contexts/secrets into logs or notifications.
 
-Quan trọng nhất, **cảnh báo không thay thế việc ngăn injection tại nguồn**. Mọi untrusted input cần giữ vai trò data; khi có tính năng user-authored templates phải áp sandbox, giới hạn capabilities, tenant authorization, resource budgets và output encoding theo sink. Kiểm thử end-to-end cần chứng minh cả **lệnh đánh giá không được phép đã bị chặn**, **telemetry được ghi đúng nhưng không lộ dữ liệu**, và **đội vận hành có thể phản ứng hiệu quả mà không nhầm một tín hiệu bị chặn thành sự cố khai thác đã xảy ra**.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+Above all, **alerting never replaces preventing injection at the source**. Keep untrusted input strictly as data; where user-authored templates exist, enforce sandboxes, capability caps, tenant authorization, resource budgets, and sink-specific output encoding. End-to-end tests must prove **unauthorized evaluation was blocked**, **telemetry recorded it without data leaks**, and **responders can act effectively without mistaking a blocked signal for a confirmed exploit**.

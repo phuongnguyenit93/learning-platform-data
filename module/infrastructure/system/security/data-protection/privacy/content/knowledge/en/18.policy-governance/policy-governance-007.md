@@ -1,296 +1,296 @@
-# Bằng chứng tuân thủ
+# Compliance Evidence
 
-> **Chương:** Quản trị chính sách  
-> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và quyền của chủ thể dữ liệu đến Privacy by Design, chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động.  
-> **Trọng tâm:** Thiết kế và vận hành **bằng chứng tuân thủ quyền riêng tư** (*privacy compliance evidence*) ở cấp tổ chức, chính sách, hoạt động xử lý và hệ thống kỹ thuật. Bằng chứng phải giúp kiểm tra **một yêu cầu có được đáp ứng tại thời điểm và phạm vi cụ thể hay không**, không chỉ chứng minh đã viết tài liệu hoặc tạo ticket.
+> **Chapter:** Policy Governance  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy across the entire personal data lifecycle, from purpose specification, collection minimization, transparency notices, and data subject rights to Privacy by Design, sharing, retention, deletion, and impact assessment.  
+> **Focus:** Designing and operating **privacy compliance evidence** across organizational, policy, processing-activity, and technical-system layers. Evidence must verify **whether a requirement was satisfied at a specific time and scope**, rather than merely proving documents were written or tickets created.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **chính sách**, **yêu cầu pháp lý**, **kiểm soát**, **bằng chứng**, **kết quả đánh giá** và **kết luận tuân thủ**.
-2. Lập **ma trận truy vết yêu cầu–kiểm soát–bằng chứng (requirement–control–evidence traceability matrix)** cho hoạt động xử lý dữ liệu cá nhân.
-3. Xác định bằng chứng phù hợp với **mục đích, căn cứ/điều kiện xử lý, data map, thông báo, đồng ý, quyền chủ thể dữ liệu, nhà xử lý, retention/xóa và PIA/DPIA**.
-4. Đánh giá bằng chứng theo **tính liên quan, độ đầy đủ, tính chính xác, nguồn gốc, tính toàn vẹn, thời điểm, phạm vi và khả năng tái kiểm chứng**.
-5. Thiết kế **evidence register**, evidence manifest và chính sách lưu giữ/phân quyền sao cho không tạo thêm một kho dữ liệu cá nhân nguy hiểm.
-6. Phân biệt **bằng chứng thiết kế**, **bằng chứng triển khai**, **bằng chứng hoạt động thực tế** và **bằng chứng khắc phục sai lệch**.
-7. Gắn kiểm tra tuân thủ với **SDLC, release gate, CI/CD, thay đổi vendor/schema, vận hành định kỳ và kiểm toán**.
-8. Xử lý bằng chứng thiếu, lỗi thời, mâu thuẫn hoặc không chứng minh được một tuyên bố; đưa ra kết luận có giới hạn thay vì “PASS” giả.
-9. Áp dụng mô hình bằng chứng cho nền tảng học trực tuyến qua tình huống kiểm tra một SDK phân tích tùy chọn và quy trình xóa dữ liệu xuyên service.
+1. Distinguish **policy**, **legal requirement**, **control**, **evidence**, **assessment outcome**, and **compliance conclusion**.
+2. Build a **requirement–control–evidence traceability matrix (RCE)** for personal data processing activities.
+3. Identify appropriate evidence for **purpose, processing basis/conditions, data maps, notices, consent, data subject rights, processors, retention/deletion, and PIA/DPIA**.
+4. Evaluate evidence by **relevance, completeness, accuracy, provenance, integrity, timeliness, scope, and reproducibility**.
+5. Design an **evidence register**, evidence manifest, and retention/access policy without creating another risky personal data store.
+6. Distinguish **design evidence**, **implementation evidence**, **operational evidence**, and **remediation evidence**.
+7. Embed compliance checks into **SDLC, release gates, CI/CD, vendor/schema changes, periodic operations, and audits**.
+8. Handle missing, stale, contradictory, or non-probative evidence; issue bounded conclusions instead of false “PASS” stamps.
+9. Apply the evidence model to an online learning platform via scenarios testing an optional analytics SDK and cross-service data deletion.
 
-## 1. Tình huống mở đầu: có tài liệu nhưng chưa chắc tuân thủ
+## 1. Opening Scenario: Having Documents Does Not Mean Compliance
 
-Một nền tảng học trực tuyến chuẩn bị đánh giá khả năng tuân thủ privacy. Nhóm dự án đưa ra các tệp:
+An online learning platform prepares for a privacy compliance review. The project team presents files:
 
-- Chính sách quyền riêng tư đã được lãnh đạo ký.
-- Ảnh chụp một màn hình có công tắc “Không cho phép phân tích hành vi”.
-- Một bản vẽ hệ thống cho thấy dữ liệu đi từ Web sang Analytics Service.
-- File Excel ghi “Consent: Implemented”.
-- Ticket “Đã xử lý yêu cầu xóa dữ liệu”.
-- Hợp đồng của nhà cung cấp analytics.
+- A privacy policy signed by leadership.
+- A screenshot showing an “Opt out of behavioral analytics” toggle.
+- A system diagram showing data flowing from Web to Analytics Service.
+- An Excel sheet stating “Consent: Implemented.”
+- A ticket reading “Data deletion request handled.”
+- The analytics vendor’s contract.
 
-Đây có thể là **những đầu mối bằng chứng**, nhưng chưa đủ để trả lời:
+These may serve as **evidence leads**, yet fail to answer:
 
-- Nội dung thông báo có đúng với **phiên bản tính năng đang chạy** không?
-- Công tắc từ chối có ngăn SDK gửi sự kiện **trước và sau khi lựa chọn đổi** không?
-- File Excel được cập nhật khi nào và có phản ánh đường xử lý mới không?
-- Ticket xóa có bao gồm cache, warehouse, vendor và dữ liệu dẫn xuất thuộc phạm vi không?
-- Bản hợp đồng có được thực hiện thực tế hay vendor vẫn giữ dữ liệu ngoài điều kiện đã thống nhất?
-- Những kiểm soát nào đã được thử nghiệm, với mẫu nào, trên môi trường nào?
-- Có sự cố, ngoại lệ hoặc thay đổi sau lần đánh giá trước không?
+- Does the notice text match the **live feature version**?
+- Does the opt-out toggle prevent the SDK from firing events **before and after the choice changes**?
+- When was the Excel sheet updated, and does it cover new processing paths?
+- Did the deletion ticket cover caches, warehouses, vendors, and derived data in scope?
+- Is the contract actually honored, or does the vendor retain data outside agreed terms?
+- Which controls were tested, on what samples, in which environment?
+- Were there incidents, exceptions, or changes since the last review?
 
-**Một chính sách nêu yêu cầu; bằng chứng có chất lượng cho thấy yêu cầu đó đã được triển khai và có hiệu lực trong phạm vi được đánh giá.** Cả hai đều cần, nhưng không thể dùng thay thế cho nhau.
+**A policy states requirements; quality evidence shows those requirements were implemented and operated effectively within the assessed scope.** Both are needed, and neither substitutes for the other.
 
-> **Nguyên tắc trung tâm:** Không hỏi “Chúng ta đã có tài liệu về điều này chưa?” mà hỏi **“Tuyên bố cần chứng minh là gì, bằng chứng nào hỗ trợ trực tiếp cho tuyên bố đó, trong phạm vi và thời gian nào, và còn giới hạn gì?”**
+> **Central Principle:** Do not ask “Do we have a document for this?” Ask **“What claim must be proven, what evidence directly supports that claim, for what scope and period, and what limitations remain?”**
 
-## 2. Các khái niệm nền tảng cần phân biệt
+## 2. Foundational Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Requirement — Yêu cầu** | Điều bắt buộc hoặc tiêu chí phải đáp ứng theo luật, hợp đồng, chính sách/chuẩn áp dụng | Người dùng được thông tin phù hợp về mục đích xử lý trước khi đưa ra lựa chọn khi điều kiện yêu cầu. |
-| **Policy — Chính sách** | Quy tắc quản trị do tổ chức ban hành để đáp ứng yêu cầu và mục tiêu | Chính sách không gửi sự kiện phân tích tùy chọn trước khi đủ điều kiện. |
-| **Standard / Procedure** | Cách triển khai cụ thể, tiêu chuẩn cấu hình hoặc quy trình | SDK phải được chặn trước khi quyết định, consent được đọc từ nguồn đáng tin. |
-| **Control — Biện pháp kiểm soát** | Cơ chế tổ chức hoặc kỹ thuật phòng ngừa, phát hiện hay khắc phục | Policy gate tại API, consumer, SDK; kiểm tra tự động. |
-| **Control objective — Mục tiêu kiểm soát** | Kết quả cần bảo đảm | Không có event thuộc mục đích tùy chọn rời thiết bị khi chưa đủ điều kiện. |
-| **Evidence — Bằng chứng** | Thông tin có thể kiểm tra hỗ trợ một nhận định | Network test, policy revision, audit metadata, cấu hình production và đối soát. |
-| **Assessment — Đánh giá** | Kiểm tra bằng chứng so với tiêu chí, nêu kết quả và giới hạn | Test trên Web và Mobile, kiểm chứng các đường SDK đã biết. |
-| **Finding — Phát hiện** | Khoảng trống, sai lệch hoặc điều chưa đủ chứng cứ | Consumer batch không kiểm tra consent sau khi rút. |
-| **Remediation — Khắc phục** | Công việc có owner, deadline, tiêu chí xác minh lại | Bổ sung kiểm tra ở worker, test replay và đối soát. |
-| **Compliance conclusion — Kết luận** | Nhận định được giới hạn theo phạm vi, thời điểm và luật/chuẩn áp dụng | “Trong phạm vi luồng SDK v3 đã kiểm thử, các trường hợp DENY/WITHDRAW không phát sự kiện analytics tùy chọn.” |
+| **Requirement** | Mandatory rule or criterion under applicable law, contract, or policy/standard | Users are appropriately informed of processing purposes before making a choice where required. |
+| **Policy** | Governance rule issued by the organization to meet requirements and goals | Policy prohibits sending optional analytics events before conditions pass. |
+| **Standard / Procedure** | Concrete implementation bar, config standard, or step-by-step workflow | SDK must stay blocked before decision; consent is read from a trusted source. |
+| **Control** | Organizational or technical mechanism to prevent, detect, or correct | Policy gates at API, consumer, SDK; automated checks. |
+| **Control objective** | Outcome that must be guaranteed | Zero events for optional purposes leave the device when conditions are unmet. |
+| **Evidence** | Verifiable information supporting a claim | Network tests, policy revisions, audit metadata, production configs, reconciliations. |
+| **Assessment** | Checking evidence against criteria, noting outcomes and limits | Tests on Web and Mobile, verifying known SDK paths. |
+| **Finding** | Gap, deviation, or insufficient proof | Batch consumer skips consent check after withdrawal. |
+| **Remediation** | Work with owner, deadline, and re-verification criteria | Add check in worker, replay tests, and reconciliation. |
+| **Compliance conclusion** | Assertion bounded by scope, timing, and applicable laws/standards | “Within tested SDK v3 scope, DENY/WITHDRAW cases emit zero optional analytics events.” |
 
-Một **audit log** có thể tạo ra dữ liệu bằng chứng, nhưng không phải mọi dòng log đều là bằng chứng có thể dùng để kết luận. Một **chứng chỉ kiểm toán** cũng không tự chứng minh mọi hoạt động xử lý mới phát sinh sau thời điểm chứng nhận đã được kiểm soát.
+An **audit log** can supply evidence data, yet not every log line proves compliance. An **audit certificate** also does not prove that new processing activities launched after certification are controlled.
 
-### 2.1. Ba tầng câu hỏi
+### 2.1. Three Layers of Questions
 
-1. **Quy định:** Tổ chức cần đáp ứng yêu cầu gì?
-2. **Thiết kế và vận hành:** Kiểm soát nào sẽ đáp ứng và có đang hoạt động không?
-3. **Chứng minh:** Bằng chứng nào cho phép người đánh giá độc lập kiểm tra kết quả trong phạm vi cụ thể?
+1. **Rules:** What requirements must the organization satisfy?
+2. **Design & operations:** Which controls satisfy them and are they operating?
+3. **Proof:** What evidence allows an independent reviewer to verify results within a specific scope?
 
-Nếu thiếu bất kỳ tầng nào, hồ sơ tuân thủ có thể trở thành tập hợp giấy tờ rời rạc.
+Missing any layer turns compliance records into disconnected paperwork.
 
-## 3. Tư duy “tuyên bố → bằng chứng” thay vì “tệp → checklist”
+## 3. “Claim → Evidence” Mindset Instead of “File → Checklist”
 
-Một lỗi thường gặp là tập trung xây kho chứa tài liệu rồi đánh dấu mỗi mục `PASS` khi có tệp đính kèm. Cách làm tốt hơn bắt đầu từ **tuyên bố cần chứng minh**.
+A common mistake is building a document folder and ticking `PASS` whenever a file is attached. A better approach starts from **the claim to prove**.
 
-### 3.1. Viết tuyên bố có thể kiểm tra
+### 3.1. Writing Testable Claims
 
-**Mơ hồ:** “Hệ thống đáp ứng quyền xóa dữ liệu”.
+**Vague:** “The system honors deletion rights.”
 
-**Cụ thể hơn:** “Đối với yêu cầu xóa đã được chấp thuận trong phạm vi dữ liệu học tập, các task bắt buộc ở Learning DB, Search Index, Warehouse và nhà xử lý liên quan phải có kết quả hoặc ngoại lệ được xem xét; phản hồi không được tuyên bố hoàn tất vượt quá bằng chứng thực tế”.
+**More concrete:** “For approved deletion requests within learning data scope, required tasks across Learning DB, Search Index, Warehouse, and relevant processors must show outcomes or reviewed exceptions; responses must never claim completion beyond actual evidence.”
 
-**Mơ hồ:** “Chúng tôi bảo vệ dữ liệu theo thiết kế”.
+**Vague:** “We practice privacy by design.”
 
-**Cụ thể hơn:** “Mọi thay đổi event schema bổ sung trường cá nhân cho consumer ngoài service cần có data contract review, purpose mapping và kiểm thử trước khi phát hành”.
+**More concrete:** “Every event schema change adding personal fields for external consumers requires data contract review, purpose mapping, and pre-release testing.”
 
-### 3.2. Mẫu chuỗi kiểm chứng
+### 3.2. Verification Chain Pattern
 
 ~~~mermaid
 flowchart LR
-    R["Requirement<br/>theo luật/chính sách"] --> P["Policy / Standard<br/>phiên bản có hiệu lực"]
-    P --> O["Control Objective<br/>kết quả cần đạt"]
-    O --> C["Control Implementation<br/>quy trình, code, cấu hình"]
-    C --> E["Evidence<br/>test, log, quyết định, đối soát"]
-    E --> A["Assessment<br/>phạm vi, thời gian, phương pháp"]
-    A --> F{"Kết luận theo<br/>tiêu chí?"}
-    F -->|"Đạt trong phạm vi"| G["Finding / Attestation<br/>có giới hạn"]
-    F -->|"Chưa đủ hoặc sai lệch"| H["Gap / Risk / Remediation"]
+    R["Requirement<br/>per law/policy"] --> P["Policy / Standard<br/>effective version"]
+    P --> O["Control Objective<br/>desired outcome"]
+    O --> C["Control Implementation<br/>process, code, config"]
+    C --> E["Evidence<br/>tests, logs, decisions, reconciliations"]
+    E --> A["Assessment<br/>scope, timing, method"]
+    A --> F{"Conclusion against<br/>criteria?"}
+    F -->|"Met in scope"| G["Bounded Finding / Attestation"]
+    F -->|"Insufficient or gap"| H["Gap / Risk / Remediation"]
     H --> C
-    G --> M["Giám sát và review<br/>khi điều kiện thay đổi"]
+    G --> M["Monitor and review<br/>when conditions change"]
     M --> E
 ~~~
 
-Không phải mọi yêu cầu đều có bằng chứng tự động. Có việc cần **hồ sơ quyết định của người có thẩm quyền**, phỏng vấn, kiểm tra mẫu hoặc tài liệu xác nhận. Mục tiêu là chọn chứng cứ **phù hợp với nhận định**, không bắt mọi hoạt động dùng cùng một loại log.
+Not every requirement yields automated evidence. Some require **authorized decision records**, interviews, sampling, or confirmation artifacts. Choose evidence **suited to the claim**, rather than forcing every activity into one log format.
 
-### 3.3. Một tệp có thể hỗ trợ nhiều yêu cầu, nhưng không được chứng minh quá mức
+### 3.3. One File May Support Multiple Claims, Yet Must Not Over-Prove
 
-Ví dụ một báo cáo penetration test có thể hỗ trợ kiểm soát truy cập trái phép. Nó **không** tự chứng minh dữ liệu được thu tối thiểu, mục đích hợp lệ hoặc mọi quyền của cá nhân đã được giải quyết.
+For example, a penetration test report supports unauthorized-access controls. It does **not** prove data minimization, lawful purpose, or fulfillment of individual rights.
 
-## 4. Phạm vi và thời điểm là một phần của bằng chứng
+## 4. Scope and Timing Are Part of Evidence
 
-Một tuyên bố tuân thủ không có phạm vi rất dễ sai.
+An unscoped compliance claim is easily wrong.
 
-Bằng chứng cần nêu:
+Evidence should state:
 
-| Chiều phạm vi | Câu hỏi kiểm tra |
+| Scope Dimension | Verification Question |
 | --- | --- |
-| **Pháp nhân/vai trò** | Tổ chức nào, vai trò pháp lý nào trong hoạt động xử lý cụ thể? |
-| **Quy định** | Luật, hợp đồng, policy hoặc control objective nào được đánh giá? |
-| **Mục đích** | Xử lý cho `course_progress`, `marketing_email` hay `optional_analytics`? |
-| **Nhóm dữ liệu** | Trường, loại dữ liệu trực tiếp/gián tiếp/dẫn xuất nào? |
-| **Chủ thể** | Học viên tự đăng ký, nhân viên khách hàng SaaS, trẻ em hoặc nhóm khác? |
-| **Hệ thống** | Web, Mobile, API, broker, batch, warehouse, vendor nào? |
-| **Môi trường** | Production, staging, test; cấu hình có tương đồng không? |
-| **Thời kỳ** | Trước thay đổi, sau release hay một khoảng liên tục? |
-| **Phiên bản** | Policy, notice, schema, SDK, control, vendor contract version nào? |
-| **Giới hạn** | Hệ thống/nhóm người dùng nào chưa được kiểm tra hoặc không thể xác nhận? |
+| **Entity/role** | Which organization and legal role in the specific processing activity? |
+| **Criteria** | Which law, contract, policy, or control objective is assessed? |
+| **Purpose** | Processing for `course_progress`, `marketing_email`, or `optional_analytics`? |
+| **Data categories** | Which direct, indirect, or derived fields/categories? |
+| **Subjects** | Self-registered learners, SaaS client staff, children, or other groups? |
+| **Systems** | Which Web, Mobile, APIs, brokers, batches, warehouses, vendors? |
+| **Environment** | Production, staging, test; do configs match? |
+| **Time period** | Pre-change, post-release, or a continuous window? |
+| **Versions** | Which policy, notice, schema, SDK, control, or vendor contract versions? |
+| **Limitations** | Which systems/user groups were untested or unconfirmable? |
 
-### 4.1. Hai ảnh chụp giống nhau chưa chắc cùng giá trị
+### 4.1. Two Similar Screenshots Rarely Hold Equal Value
 
-Một ảnh privacy setting chụp trong staging hai tháng trước có thể chứng minh **giao diện đã từng hiển thị một công tắc**. Nó không chứng minh app production hiện tại đang chặn SDK phân tích.
+A privacy settings screenshot captured in staging two months ago may prove **the UI once rendered a toggle**. It does not prove live production apps currently block analytics SDKs.
 
-Một báo cáo test mới nhưng chỉ chạy trên Web không tự bao phủ Android/iOS. Nếu tuyên bố gồm mọi nền tảng, phải có **bằng chứng tương ứng** hoặc nói rõ phần chưa đánh giá.
+A fresh test report covering only Web does not automatically cover Android/iOS. Claims spanning all platforms need **matching evidence** or explicit disclosure of unassessed gaps.
 
-### 4.2. Snapshot khác bằng chứng trong suốt một giai đoạn
+### 4.2. Snapshots Differ From Period-of-Time Evidence
 
-- **Point-in-time:** kiểm soát có mặt tại một thời điểm.
-- **Period-of-time:** kiểm soát đã vận hành hiệu quả trong một giai đoạn, thường cần nhiều mẫu, log, giám sát và xử lý ngoại lệ.
-- **Change evidence:** khi đổi policy/code/vendor, hệ thống đã review và thử nghiệm lại.
+- **Point-in-time:** control existed at one moment.
+- **Period-of-time:** control operated effectively across a window, usually needing multiple samples, logs, monitoring, and exception handling.
+- **Change evidence:** upon policy/code/vendor updates, systems underwent review and re-testing.
 
-Không lấy một screenshot ngày đầu tháng để suy kết luận “luôn hoạt động suốt cả năm”.
+Never extrapolate a screenshot from the first of the month to “operated continuously all year.”
 
-## 5. Khung pháp lý và chính sách: xác định yêu cầu trước khi gom bằng chứng
+## 5. Legal and Policy Frameworks: Define Requirements Before Gathering Evidence
 
-Trong phạm vi **GDPR**, nguyên tắc accountability tại **Điều 5(2)** yêu cầu bên kiểm soát chịu trách nhiệm và có khả năng chứng minh tuân thủ các nguyên tắc. Các điều khác liên quan có thể gồm Điều 24–25 về trách nhiệm và bảo vệ dữ liệu theo thiết kế, Điều 30 về hồ sơ hoạt động xử lý, Điều 32 về an ninh xử lý, Điều 35 về DPIA và các quyền liên quan. Tuy nhiên, **không có một tệp hoặc một biểu mẫu duy nhất** mặc nhiên chứng minh tuân thủ toàn bộ.
+Under **GDPR**, the accountability principle in **Article 5(2)** requires controllers to be responsible for and able to demonstrate compliance with processing principles. Other relevant articles include Articles 24–25 (responsibility and data protection by design), Article 30 (records of processing), Article 32 (security of processing), Article 35 (DPIA), and related rights. Still, **no single file or template** automatically proves full compliance.
 
-Tại Việt Nam hoặc các thị trường khác, phạm vi, thuật ngữ, quyền và nghĩa vụ phải được xác định theo quy định hiện hành và bối cảnh thực tế; không sao chép điều khoản GDPR rồi gán thành quy định phổ quát.
+In Vietnam or other markets, scope, terminology, rights, and duties must be determined under active local laws and real context; never copy GDPR provisions as universal rules.
 
-### 5.1. Các nguồn yêu cầu có thể đồng thời tồn tại
+### 5.1. Concurrent Requirement Sources
 
-- **Luật và quy định:** nghĩa vụ minh bạch, bảo vệ dữ liệu, thực hiện quyền, điều kiện chia sẻ/chuyển dữ liệu và các nghĩa vụ khác.
-- **Hợp đồng:** thỏa thuận xử lý dữ liệu, cam kết với khách hàng, tiêu chuẩn dịch vụ, quyền kiểm toán.
-- **Chính sách nội bộ:** danh mục mục đích, chính sách dữ liệu, retention, quyền, incident management.
-- **Tiêu chuẩn được tổ chức áp dụng:** ví dụ các thực hành quản lý an toàn thông tin và quản trị privacy.
-- **Quyết định kiểm soát rủi ro:** safeguards từ PIA/DPIA, kiến trúc được phê duyệt, yêu cầu riêng cho nhóm dữ liệu nhạy cảm.
+- **Laws and regulations:** transparency duties, data protection, rights execution, sharing/transfer rules, and other obligations.
+- **Contracts:** DPAs, customer commitments, service standards, audit rights.
+- **Internal policies:** purpose registers, data policies, retention, rights, incident management.
+- **Adopted standards:** e.g., information security and privacy governance practices.
+- **Risk control decisions:** PIA/DPIA safeguards, approved architectures, protections for sensitive data.
 
-### 5.2. Mối quan hệ giữa tài liệu chính sách và hành vi
+### 5.2. Relationship Between Policy Docs and Behavior
 
-| Tuyên bố | Bằng chứng chưa đủ | Bằng chứng trực tiếp hơn |
+| Claim | Insufficient Evidence | More Direct Evidence |
 | --- | --- | --- |
-| “Chỉ thu dữ liệu cần thiết” | Chính sách ghi `data_minimization=true` | Field inventory, schema allowlist, network/API test, kiểm tra dataset thực tế |
-| “Người dùng được rút consent” | Screenshot nút OFF | Event withdrawal, trạng thái authoritative, test consumer/SDK/job sau withdrawal |
-| “Dữ liệu có hạn lưu” | Retention policy đã ký | TTL job/config, kết quả dọn, đối soát log/backup và ngoại lệ |
-| “Chỉ chia sẻ với vendor được duyệt” | Danh sách vendor cũ | Recipient registry, hợp đồng, outbound network/config và kiểm tra consumer mới |
-| “Quyền xóa được xử lý” | Ticket `CLOSED` | Decision scope, task outcome từng đích, vendor confirmation và response record |
-| “DPIA đã hoàn tất” | Một file đặt tên `DPIA-final.pdf` | Hồ sơ đánh giá, quyết định, biện pháp, bằng chứng triển khai và review còn hiệu lực |
+| “Only collect necessary data” | Policy states `data_minimization=true` | Field inventory, schema allowlist, network/API tests, live dataset inspection |
+| “Users can withdraw consent” | Screenshot of OFF toggle | Withdrawal events, authoritative state, SDK/worker tests post-withdrawal |
+| “Data has retention limits” | Signed retention policy | TTL jobs/configs, purge outcomes, log/backup reconciliation, exceptions |
+| “Share only with approved vendors” | Stale vendor list | Recipient registry, contracts, outbound network/configs, new-consumer checks |
+| “Deletion rights fulfilled” | Ticket marked `CLOSED` | Decision scope, per-target task outcomes, vendor confirmation, response record |
+| “DPIA completed” | File named `DPIA-final.pdf` | Assessment record, decisions, safeguards, implementation evidence, active reviews |
 
-Một báo cáo tốt nói **đã chứng minh điều gì** và **chưa chứng minh điều gì**.
+A sound report states **what has been proven** and **what has not yet been proven**.
 
-## 6. Ma trận requirement–control–evidence (RCE)
+## 6. Requirement–Control–Evidence (RCE) Matrix
 
-Đây là xương sống của quản trị bằng chứng.
+This is the backbone of evidence governance.
 
-| ID | Requirement / Control objective | Control | Evidence phù hợp | Chủ sở hữu |
+| ID | Requirement / Control Objective | Control | Suitable Evidence | Owner |
 | --- | --- | --- | --- | --- |
-| `REQ-01` | Mục đích có định nghĩa và hồ sơ xử lý được duyệt | Purpose registry + review gate | Processing record theo version, quyết định review | Processing Owner / Privacy |
-| `REQ-02` | Không thu trường ngoài phạm vi | Schema allowlist + data minimization test | Data contract, test payload, kết quả kiểm tra DB | Engineering / Data Owner |
-| `REQ-03` | Thông báo đúng với hoạt động thực tế | Notice versioning + change review | Notice snapshot đã phát hành, review với data map | Product / Privacy |
-| `REQ-04` | Consent khi áp dụng được ghi và thực thi | Choice ledger + policy enforcement | Grant/withdraw event metadata, test tại SDK/worker | Consent Owner / Engineering |
-| `REQ-05` | Truy cập dữ liệu theo vai trò phù hợp | RBAC/ABAC và audit | Access review, policy tests, xử lý ngoại lệ | Security / Service Owner |
-| `REQ-06` | Chia sẻ theo điều kiện được duyệt | Vendor/recipient gate | Data map, contract assessment, outbound test | Processing Owner / Vendor Ops |
-| `REQ-07` | Dữ liệu được xóa/giới hạn theo retention | TTL, deletion workflows, backup controls | Job outcome, đối soát, restore test | Data Owner / Operations |
-| `REQ-08` | Yêu cầu quyền được xử lý theo phạm vi | Rights workflow + evidence per target | Decision, task outcomes, response record | Privacy Operations |
-| `REQ-09` | Rủi ro được đánh giá khi cần | PIA/DPIA screening & treatment | Hồ sơ assessment, control implementation, decision | Processing Owner / Privacy |
-| `REQ-10` | Sự cố có điều phối và đánh giá nghĩa vụ | Incident playbook | Incident timeline, decision, notification record nếu áp dụng | Incident Owner / Privacy/Legal |
+| `REQ-01` | Purposes defined and processing records approved | Purpose registry + review gate | Versioned processing records, review decisions | Processing Owner / Privacy |
+| `REQ-02` | No out-of-scope fields collected | Schema allowlist + minimization tests | Data contracts, payload tests, DB inspection results | Engineering / Data Owner |
+| `REQ-03` | Notices match live processing | Notice versioning + change review | Published notice snapshots, data-map reconciliations | Product / Privacy |
+| `REQ-04` | Consent (where applicable) recorded and enforced | Choice ledger + policy enforcement | Grant/withdraw metadata, SDK/worker tests | Consent Owner / Engineering |
+| `REQ-05` | Role-appropriate data access | RBAC/ABAC and auditing | Access reviews, policy tests, exception tracking | Security / Service Owner |
+| `REQ-06` | Sharing obeys approved conditions | Vendor/recipient gate | Data maps, contract assessments, outbound tests | Processing Owner / Vendor Ops |
+| `REQ-07` | Data deleted/restricted per retention | TTL, deletion workflows, backup controls | Job outcomes, reconciliations, restore tests | Data Owner / Operations |
+| `REQ-08` | Rights requests handled within scope | Rights workflow + per-target evidence | Decisions, task outcomes, response records | Privacy Operations |
+| `REQ-09` | Risks assessed when warranted | PIA/DPIA screening & treatment | Assessment records, control deployments, decisions | Processing Owner / Privacy |
+| `REQ-10` | Incidents coordinated and obligations assessed | Incident playbook | Incident timelines, decisions, notification records if any | Incident Owner / Privacy/Legal |
 
-### 6.1. Chỉ mapping thôi chưa chứng minh control đang hoạt động
+### 6.1. Mapping Alone Does Not Prove Controls Operate
 
-Một bảng RCE là **danh mục kỳ vọng**. Mỗi liên kết đến evidence cần có trạng thái:
+An RCE table is an **expectation catalog**. Each evidence link needs a validation status:
 
-- `NOT_COLLECTED`: chưa có bằng chứng.
-- `COLLECTED`: có đối tượng evidence, chưa xác minh.
-- `VALIDATED`: đã kiểm tra nguồn, nội dung và phạm vi.
-- `STALE`: có nhưng không còn phù hợp với phiên bản hoặc thời kỳ.
-- `INCONCLUSIVE`: đã xem nhưng chưa đủ để kết luận.
-- `FAILED`: bằng chứng cho thấy kiểm soát không đáp ứng tiêu chí.
-- `EXCEPTION_DOCUMENTED`: có ngoại lệ đã được quản trị; **không có nghĩa tự động tuân thủ**.
+- `NOT_COLLECTED`: no evidence yet.
+- `COLLECTED`: artifact exists, unverified.
+- `VALIDATED`: source, content, and scope verified.
+- `STALE`: exists but outdated for current version or period.
+- `INCONCLUSIVE`: reviewed, yet insufficient to conclude.
+- `FAILED`: evidence shows the control fails criteria.
+- `EXCEPTION_DOCUMENTED`: governed exception exists; **does not mean automatic compliance**.
 
-### 6.2. Traceability hai chiều
+### 6.2. Bidirectional Traceability
 
-Đi từ **requirement → evidence** để biết có chứng cứ nào. Đi ngược từ **evidence → requirement/control** để biết vì sao phải lưu chứng cứ đó. Nếu một tập log không hỗ trợ yêu cầu nào rõ ràng, nên xem lại mục đích thu thập và retention của nó.
+Trace **requirement → evidence** to see what proof exists. Trace backward **evidence → requirement/control** to see why that evidence is stored. If a log collection serves no clear requirement, re-evaluate its collection purpose and retention.
 
-## 7. Bằng chứng thiết kế, triển khai và vận hành: ba mức khác nhau
+## 7. Design, Implementation, and Operational Evidence: Three Distinct Layers
 
-| Lớp | Câu hỏi | Ví dụ | Điều chưa chứng minh |
+| Layer | Question | Example | What Remains Unproven |
 | --- | --- | --- | --- |
-| **Design evidence** | Đã chọn cách kiểm soát đúng chưa? | Architecture decision record, policy, data map, data contract | Code thực tế làm đúng. |
-| **Implementation evidence** | Kiểm soát đã được cài đặt? | Merge request, cấu hình, migration, policy rules, test | Nó vận hành liên tục và hiệu quả trong production. |
-| **Operational evidence** | Kiểm soát hoạt động ở hoàn cảnh thực tế? | Runtime test, log metadata, job outcome, monitor, reconcile | Mọi trường hợp chưa thử đều an toàn. |
-| **Assessment evidence** | Người đánh giá đã xem gì và kết luận thế nào? | Test plan, mẫu, findings, sign-off có giới hạn | Không có sai lệch ngoài phạm vi. |
-| **Remediation evidence** | Sai lệch đã được sửa và kiểm tra lại? | Issue, bản vá, retest, bằng chứng sau sửa | Các hệ thống không liên quan cũng đã sửa. |
+| **Design evidence** | Was the right control chosen? | Architecture decision records, policies, data maps, data contracts | Whether real code obeys it. |
+| **Implementation evidence** | Was the control built? | Merge requests, configs, migrations, policy rules, tests | Whether it runs reliably in production. |
+| **Operational evidence** | Does it work under real conditions? | Runtime tests, metadata logs, job outcomes, monitors, reconciliations | Whether untested cases are safe. |
+| **Assessment evidence** | What did reviewers check and conclude? | Test plans, samples, findings, bounded sign-offs | Whether out-of-scope deviations exist. |
+| **Remediation evidence** | Were gaps fixed and re-tested? | Issues, patches, re-tests, post-fix evidence | Whether unrelated systems also got fixed. |
 
-### 7.1. Ví dụ: chặn event analytics khi người dùng từ chối
+### 7.1. Example: Blocking Analytics Events on Opt-Out
 
-**Design:** tài liệu `analytics-purpose-policy-v2` quy định mục đích và dữ liệu.
+**Design:** `analytics-purpose-policy-v2` specifies purpose and data.
 
-**Implementation:** SDK chỉ khởi tạo khi trạng thái hợp lệ; event collector có `policy gate`; worker async kiểm tra lại khi chạy.
+**Implementation:** SDK initializes only on valid state; collector runs a `policy gate`; async workers re-check at execution.
 
-**Operation:** network capture cho trạng thái DENY/WITHDRAW, integration test queue cũ, kiểm tra outbound và sample production theo quyền cho phép.
+**Operation:** network captures for DENY/WITHDRAW, integration tests on stale queues, outbound checks, and authorized production sampling.
 
-**Assessment:** người đánh giá ghi thiết bị, version, trạng thái lựa chọn, các endpoint được quan sát, phạm vi kiểm tra, kết quả.
+**Assessment:** reviewers log devices, versions, choice states, observed endpoints, test scope, and outcomes.
 
-Nếu chỉ có **design** và một screenshot UI, không nên kết luận control đã vận hành đầy đủ.
+With only **design** and a UI screenshot, never conclude the control operates end-to-end.
 
-## 8. Đánh giá chất lượng bằng chứng theo bảy câu hỏi
+## 8. Evaluating Evidence Quality With Seven Questions
 
-Một đơn vị evidence có thể được chấm theo khung sau, không cần quy thành điểm số máy móc.
+Each evidence item can be evaluated against this framework without mechanical numeric scoring.
 
-### 8.1. Liên quan (relevance)
+### 8.1. Relevance
 
-Bằng chứng có thật sự hỗ trợ tuyên bố không? Kết quả kiểm thử TLS không trực tiếp chứng minh consent đã hợp lệ hoặc dữ liệu được thu tối thiểu.
+Does the evidence actually support the claim? TLS test results do not directly prove valid consent or minimal data collection.
 
-### 8.2. Đủ phạm vi (completeness/coverage)
+### 8.2. Completeness / Coverage
 
-Có bao phủ đúng nền tảng, service, vendor, nguồn dữ liệu, tài khoản, thời kỳ và các trường hợp quan trọng không? Chỉ một case GRANT chưa nói gì về DENY/WITHDRAW.
+Does it cover the right platforms, services, vendors, sources, accounts, timeframe, and edge cases? A single GRANT case says nothing about DENY/WITHDRAW.
 
-### 8.3. Chính xác (accuracy)
+### 8.3. Accuracy
 
-Nguồn ghi và semantics có phản ánh hành động thực tế không? `HTTP 202` chứng minh tiếp nhận theo API, không tự chứng minh xóa hoàn tất.
+Do recording sources and semantics match real action? `HTTP 202` proves API acceptance, not completed deletion.
 
-### 8.4. Nguồn gốc (provenance)
+### 8.4. Provenance
 
-Ai tạo, hệ thống nào ghi, từ môi trường nào, khi nào, bằng công cụ gì? Bằng chứng client tự khai có độ tin cậy khác một transaction commit đã được kiểm chứng.
+Who created it, which system recorded it, from what environment, when, using what tool? Client self-assertions carry different trust than verified transaction commits.
 
-### 8.5. Toàn vẹn (integrity)
+### 8.5. Integrity
 
-Có thể phát hiện sửa đổi/giả mạo trong phạm vi cần thiết không? Có phân quyền, lịch sử chỉnh sửa, chữ ký hoặc checksum phù hợp không?
+Can tampering/alteration be detected where needed? Are access controls, edit histories, signatures, or checksums in place?
 
-### 8.6. Thời điểm và tính còn hiệu lực (timeliness)
+### 8.6. Timeliness and Validity
 
-Bằng chứng có tương ứng với version, time window và control đang chạy không? Một test trước thay đổi vendor có thể đã lỗi thời.
+Does evidence match the running version, time window, and active control? Tests predating a vendor change may be stale.
 
-### 8.7. Tái kiểm chứng được (reproducibility)
+### 8.7. Reproducibility
 
-Người có thẩm quyền có thể hiểu phương pháp, tìm nguồn gốc và kiểm tra lại không? Một câu “đã test” không có test case, version hoặc kết quả là bằng chứng yếu.
+Can an authorized reviewer understand the method, trace sources, and re-verify? “Tested” with no test cases, versions, or outputs is weak evidence.
 
-### 8.8. Mẫu đánh giá chất lượng
+### 8.8. Quality Comparison Examples
 
-| Khía cạnh | Tốt hơn | Chưa đủ |
+| Aspect | Better | Insufficient |
 | --- | --- | --- |
-| Phạm vi | `Web v4 + Android v6, production config, 3 trạng thái lựa chọn` | “Đã test privacy” |
-| Nguồn | ID run, test script/version, hệ thống sinh kết quả | Ảnh không rõ nguồn |
-| Kết quả | Assertion, expected/actual, thời điểm, ngoại lệ | “PASS” không có tiêu chí |
-| Liên hệ yêu cầu | `REQ-04 → CTRL-07 → EV-115` | File tên `misc-final2.pdf` |
-| Kiểm tra lại | Reviewer, ngày, nhận xét giới hạn | Chỉ có người upload |
-| Quyền truy cập | Tệp được kiểm soát và loại nội dung thừa | Toàn bộ payload cá nhân nằm trong sheet công khai |
+| Scope | `Web v4 + Android v6, production config, 3 choice states` | “Tested privacy” |
+| Source | Run ID, test script/version, generating system | Unattributed screenshot |
+| Result | Assertions, expected/actual, timestamps, exceptions | “PASS” without criteria |
+| Traceability | `REQ-04 → CTRL-07 → EV-115` | File named `misc-final2.pdf` |
+| Review | Reviewer, date, limitation notes | Uploader only |
+| Access | Controlled file stripped of excess content | Full personal payloads in a public sheet |
 
-## 9. Evidence register: sổ đăng ký bằng chứng có cấu trúc
+## 9. Evidence Register: Structured Evidence Catalog
 
-Một thư mục tên `audit-2026` chưa đủ để quản lý bằng chứng. Nên có **evidence register** chỉ lưu metadata cần thiết, trỏ đến nguồn có quyền truy cập phù hợp.
+A folder called `audit-2026` is inadequate. Maintain an **evidence register** storing only necessary metadata pointing to properly access-controlled sources.
 
-### 9.1. Các trường nên cân nhắc
+### 9.1. Fields to Consider
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `evidence_id` | Định danh ổn định cho một đơn vị bằng chứng |
-| `requirement_ids` / `control_ids` | Liên kết tới những tuyên bố và kiểm soát cần chứng minh |
-| `processing_activity_id` / `purpose_id` | Phạm vi xử lý dữ liệu |
+| `evidence_id` | Stable identifier for one evidence unit |
+| `requirement_ids` / `control_ids` | Links to claims and controls being proven |
+| `processing_activity_id` / `purpose_id` | Data processing scope |
 | `evidence_type` | Policy, decision, test, config, runtime, reconciliation, vendor confirmation… |
-| `source_system` / `source_ref` | Nguồn gốc và đường truy xuất được kiểm soát |
-| `produced_at` / `period_start` / `period_end` | Thời điểm tạo và giai đoạn được bao phủ |
-| `effective_version` | Phiên bản policy, schema, release hoặc vendor đã kiểm tra |
-| `owner` / `reviewer` | Người chịu trách nhiệm cung cấp và người kiểm tra |
-| `collection_method` | Tự động, kiểm thử, kiểm toán mẫu, xác nhận của bên thứ ba |
-| `scope` | Hệ thống, chủ thể, loại dữ liệu, mục đích, môi trường, ngoại lệ |
+| `source_system` / `source_ref` | Provenance and access-controlled path |
+| `produced_at` / `period_start` / `period_end` | Creation time and covered window |
+| `effective_version` | Inspected policy, schema, release, or vendor version |
+| `owner` / `reviewer` | Accountable provider and verifier |
+| `collection_method` | Automated, testing, audit sampling, third-party confirmation |
+| `scope` | Systems, subjects, data categories, purposes, environment, exceptions |
 | `validation_status` | COLLECTED, VALIDATED, STALE, FAILED… |
-| `retention_policy_ref` | Thời hạn lưu, điều kiện xóa/hạn chế |
-| `access_classification` | Nhóm có quyền xem và mức nhạy cảm |
-| `integrity_ref` | Checksum/chữ ký hoặc cơ chế khác khi phù hợp |
+| `retention_policy_ref` | Retention duration, deletion/restriction terms |
+| `access_classification` | Authorized viewers and sensitivity tier |
+| `integrity_ref` | Checksum/signature or equivalent where appropriate |
 
-### 9.2. Ví dụ YAML
+### 9.2. YAML Example
 
 ~~~yaml
 evidence_id: EV-PRIVACY-EXAMPLE-115
-title: "Kiểm thử SDK sau khi người dùng rút lựa chọn analytics"
+title: "SDK test after user withdraws analytics choice"
 requirement_ids:
   - REQ-04
 control_ids:
@@ -320,7 +320,7 @@ result:
   test_outcome: PASS
   validation_status: VALIDATED
   reviewer_role: privacy_engineering_reviewer
-  limitation: "Chưa kiểm tra ứng dụng iOS và cấu hình SDK production thật"
+  limitation: "iOS app and live production SDK configuration not yet checked"
 
 integrity:
   method: approved_artifact_integrity_control
@@ -332,15 +332,15 @@ retention:
   owner_role: privacy_engineering
 ~~~
 
-**Dữ liệu minh họa**, không có kết quả test thật. Khi viết kết luận cho evidence này, phải giữ giới hạn **chưa kiểm tra iOS và production runtime**, dù trạng thái kiểm thử staging là PASS.
+**Illustrative data**, not real test results. Conclusions citing this evidence must retain the limitation **iOS and production runtime unchecked**, even though staging tests passed.
 
-### 9.3. Tránh tạo bằng chứng thừa
+### 9.3. Avoid Creating Duplicate Evidence Copies
 
-Nếu chính hệ thống CI đã lưu kết quả và có quyền kiểm soát thích hợp, evidence register có thể lưu `source_ref` thay vì sao chép toàn bộ log có dữ liệu cá nhân sang nhiều kho.
+If CI already stores test outputs under proper access controls, the evidence register can store `source_ref` rather than copying personal-data logs across multiple repositories.
 
-## 10. Evidence manifest: gói bằng chứng cho một đợt đánh giá
+## 10. Evidence Manifest: Evidence Package for an Assessment
 
-**Evidence register** quản lý từng bản ghi. **Evidence manifest** tập hợp các bằng chứng liên quan đến **một bộ yêu cầu, một hoạt động xử lý, một thời kỳ và một đợt review**.
+The **evidence register** tracks individual records. An **evidence manifest** bundles evidence for **a set of requirements, a processing activity, a timeframe, and a review**.
 
 ~~~json
 {
@@ -363,14 +363,14 @@ Nếu chính hệ thống CI đã lưu kết quả và có quyền kiểm soát 
       "control": "choice_enforcement",
       "evidence_ids": ["EV-115"],
       "assessment": "PARTIALLY_VALIDATED",
-      "open_gap": "iOS và kiểm tra production chưa được hoàn tất"
+      "open_gap": "iOS and production checks incomplete"
     },
     {
       "id": "REQ-06",
       "control": "vendor_sharing_boundary",
       "evidence_ids": ["EV-201"],
       "assessment": "INCONCLUSIVE",
-      "open_gap": "Đang chờ xác minh cấu hình nhà cung cấp"
+      "open_gap": "Awaiting vendor configuration verification"
     }
   ],
   "overall_conclusion": "NOT_READY_FOR_UNQUALIFIED_ATTESTATION",
@@ -378,227 +378,227 @@ Nếu chính hệ thống CI đã lưu kết quả và có quyền kiểm soát 
 }
 ~~~
 
-Một manifest không nên hiển thị `PASS` tổng thể nếu một kiểm soát bắt buộc vẫn `INCONCLUSIVE`. Trạng thái gói bằng chứng chỉ mô tả **mức có thể kết luận**, không thay người có thẩm quyền quyết định theo luật và policy.
+A manifest must never display overall `PASS` if a mandatory control remains `INCONCLUSIVE`. Package status describes only **what can be concluded**, never substituting for authorized legal and policy decisions.
 
-## 11. Bằng chứng cho mục đích, căn cứ và tối thiểu hóa dữ liệu
+## 11. Evidence for Purpose, Basis, and Data Minimization
 
-### 11.1. Bằng chứng mục đích
+### 11.1. Purpose Evidence
 
-Có thể cần:
+May include:
 
-- Purpose register mô tả mục đích cụ thể, đối tượng, hoạt động, nhóm dữ liệu và bên nhận.
-- Bản ghi quyết định về căn cứ/điều kiện xử lý theo luật áp dụng.
-- Phiên bản phê duyệt, người có thẩm quyền, ngày hiệu lực và lý do.
-- Mối liên hệ giữa mục đích và data contract/SDK/consumer đang triển khai.
-- Change review khi mở rộng mục đích hoặc tái sử dụng dữ liệu.
+- Purpose register detailing specific purpose, subjects, operations, data categories, and recipients.
+- Decision records on processing basis/conditions under applicable law.
+- Approved version, authority, effective date, and rationale.
+- Traceability between purposes and deployed data contracts/SDKs/consumers.
+- Change reviews when expanding purposes or reusing data.
 
-**Không đủ:** cột `purpose="service improvement"` xuất hiện trong log. Một nhãn kỹ thuật có thể không mô tả đủ hoạt động hoặc chứng minh được điều kiện xử lý.
+**Insufficient:** a log column containing `purpose="service improvement"`. Technical tags neither describe activities adequately nor prove processing conditions.
 
-### 11.2. Bằng chứng tối thiểu hóa
+### 11.2. Minimization Evidence
 
-Hãy so sánh ba nguồn:
+Compare three sources:
 
-1. **Need:** dữ liệu nào thật sự cần cho chức năng/mục đích?
-2. **Declared:** schema và notice nói gì?
-3. **Observed:** request, event, DB, log và vendor thực sự nhận gì?
+1. **Need:** what data is genuinely needed for the feature/purpose?
+2. **Declared:** what do schemas and notices claim?
+3. **Observed:** what do requests, events, DBs, logs, and vendors actually receive?
 
-| Bằng chứng | Điều hỗ trợ |
+| Evidence | What It Supports |
 | --- | --- |
-| Field-level data inventory | Biết những trường đang có, mức độ chi tiết và mục đích |
-| Data contract với allowlist | Chặn trường không được duyệt trong API/event |
-| Contract/schema regression test | Phát hiện thêm trường nhạy cảm bất ngờ |
-| Network trace có che dữ liệu cá nhân | Xác nhận payload outbound tại thời điểm kiểm tra |
-| Storage sample có phân quyền | Kiểm tra dữ liệu thực tế tại nguồn/đích |
-| Change request review | Xác nhận thêm trường đã được đánh giá trước khi phát hành |
+| Field-level data inventory | Shows existing fields, granularity, and purposes |
+| Data contracts with allowlists | Blocks unapproved fields in APIs/events |
+| Contract/schema regression tests | Catches unexpected additions of sensitive fields |
+| Masked network traces | Confirms outbound payloads at inspection time |
+| Access-controlled storage samples | Checks actual stored fields at source/target |
+| Change request reviews | Confirms added fields were assessed pre-release |
 
-Nếu hệ thống thu GPS để xác định múi giờ, evidence phải giúp xem **vì sao GPS là cần thiết**, có phương án ít xâm phạm hơn hay không. Một bài test chứng minh GPS được mã hóa không trả lời câu hỏi tính cần thiết.
+If a system collects GPS to determine timezone, evidence must address **why GPS is necessary** and whether less-intrusive options exist. A test showing GPS is encrypted does not answer necessity.
 
-### 11.3. Dữ liệu dẫn xuất
+### 11.3. Derived Data
 
-Một `learner_ref` đã hash hoặc profile gợi ý vẫn có thể liên kết lại với cá nhân. Đánh giá evidence phải xem nguồn, phép biến đổi, quyền truy cập và khả năng nhận diện lại, **không tin tên nhãn “anonymous” tự động**.
+A hashed `learner_ref` or recommendation profile can still link to individuals. Evidence evaluation must inspect sources, transformations, access rights, and re-identification risk—**never blindly trust an “anonymous” label**.
 
-## 12. Bằng chứng cho thông báo minh bạch và lựa chọn/consent
+## 12. Evidence for Transparency Notices and Choice/Consent
 
-Các mục tiêu liên quan:
+Relevant objectives:
 
-- Người dùng được cung cấp thông tin cần thiết theo điều kiện áp dụng.
-- Mục đích và nhóm dữ liệu hiển thị tương ứng với hành vi thực tế.
-- Sự đồng ý, nếu dùng làm căn cứ, được thu theo điều kiện hợp lệ và phạm vi cụ thể.
-- Rút lại hoặc thay đổi lựa chọn có hiệu lực tại những điểm xử lý liên quan.
+- Users receive required information per applicable conditions.
+- Displayed purposes and data categories match actual behavior.
+- Consent, where used as basis, is collected under valid conditions and specific scope.
+- Withdrawals or choice changes take effect across relevant processing points.
 
-### 12.1. Chỉ có bản notice hiện tại là chưa đủ
+### 12.1. Current Notice Alone Is Insufficient
 
-Để đánh giá một quyết định trong quá khứ, có thể cần:
+To assess historical decisions, you may need:
 
-| Bằng chứng | Mục đích |
+| Evidence | Purpose |
 | --- | --- |
-| Notice registry theo version, locale và thời gian hiệu lực | Biết người dùng đã có thể thấy nội dung gì ở thời điểm đó |
-| Purpose register tương ứng | Đối chiếu nội dung hiển thị với mục đích đã duyệt |
-| Choice event ledger | Biết lựa chọn, mục đích, phiên bản và thời gian server |
-| UI/UX test theo trạng thái GRANT/DENY/WITHDRAW | Kiểm tra tính dễ hiểu và đường thay đổi |
-| Enforcement test tại SDK/API/consumer | Kiểm tra lựa chọn thực sự chặn xử lý khi cần |
-| Vendor/queue reconciliation | Xác minh luồng bất đồng bộ và bên nhận được xử lý |
-| Review thay đổi notice/purpose | Tránh tự mở rộng grant cũ sang phạm vi mới |
+| Versioned notice registry by locale and effective window | Know what users could see at that time |
+| Corresponding purpose register | Reconcile displayed text with approved purposes |
+| Choice event ledger | Track choice, purpose, version, and server timestamp |
+| UI/UX tests across GRANT/DENY/WITHDRAW | Verify clarity and change paths |
+| Enforcement tests at SDK/API/consumers | Verify choices block processing when required |
+| Vendor/queue reconciliations | Verify async flows and recipients acted properly |
+| Notice/purpose change reviews | Prevent extending old grants to new scope |
 
-**Không đủ:** chỉ lưu `consent=true` không có mục đích, phiên bản, nguồn và thời gian.
+**Insufficient:** storing `consent=true` lacking purpose, version, source, and timestamp.
 
-### 12.2. Bằng chứng về rút lại cần có hai lớp
+### 12.2. Withdrawal Evidence Needs Two Layers
 
-**Quyết định:** đã ghi nhận `WITHDRAW` có hiệu lực cho đúng `purpose_id`.
+**Decision:** recorded valid `WITHDRAW` for the exact `purpose_id`.
 
-**Thực thi:** các đường xử lý phụ thuộc consent đã ngừng hoặc được xử lý theo điều kiện tương ứng, kể cả SDK đang mở, queue cũ, batch job và nhà cung cấp.
+**Execution:** consent-dependent paths halted or handled accordingly, including open SDKs, stale queues, batch jobs, and vendors.
 
-Một bản ghi lựa chọn `WITHDRAWN` không tự chứng minh vendor đã dừng truyền/nhận dữ liệu. Một ticket gửi tới vendor chưa chứng minh họ đã áp dụng.
+A `WITHDRAWN` choice record does not prove the vendor stopped receiving/processing data. Sending a ticket to a vendor does not prove they applied it.
 
-## 13. Bằng chứng cho quyền của chủ thể dữ liệu
+## 13. Evidence for Data Subject Rights
 
-Bằng chứng xử lý quyền là một **phần** của hồ sơ tuân thủ tổng thể, có tính chất riêng vì thường liên kết trực tiếp với một cá nhân.
+Rights handling evidence forms **one component** of overall compliance records and is distinct because it often ties directly to an individual.
 
-### 13.1. Chuỗi chứng minh
+### 13.1. Proof Chain
 
 ~~~mermaid
 flowchart TD
-    A["Privacy request<br/>đã tiếp nhận"] --> B["Xác minh tư cách<br/>mức cần thiết"]
-    B --> C["Quyết định: quyền, phạm vi,<br/>ngoại lệ và người duyệt"]
-    C --> D["Data map / scope<br/>liệt kê đích xử lý"]
-    D --> E["Task ở DB, cache,<br/>warehouse, vendor"]
-    E --> F["Outcome từng đích:<br/>APPLIED, ERROR, EXCEPTION..."]
-    F --> G{"Đã đối soát<br/>đủ phạm vi?"}
-    G -->|"Chưa"| H["Retry, điều tra,<br/>theo dõi nhiệm vụ mở"]
+    A["Privacy request<br/>received"] --> B["Proportionate identity<br/>/ authority check"]
+    B --> C["Decision: right, scope,<br/>exceptions, and approver"]
+    C --> D["Data map / scope<br/>lists processing targets"]
+    D --> E["Tasks across DB, cache,<br/>warehouse, vendor"]
+    E --> F["Per-target outcome:<br/>APPLIED, ERROR, EXCEPTION..."]
+    F --> G{"Scope fully<br/>reconciled?"}
+    G -->|"Not yet"| H["Retry, investigate,<br/>track open tasks"]
     H --> F
-    G -->|"Đủ / có kết luận phù hợp"| I["Response review<br/>phù hợp bằng chứng"]
-    I --> J["Phản hồi đúng người<br/>và retention hồ sơ"]
+    G -->|"Sufficient / valid conclusion"| I["Response review<br/>matching evidence"]
+    I --> J["Deliver to right person<br/>& retain case record"]
 ~~~
 
-### 13.2. Những trạng thái không được nhập nhằng
+### 13.2. Statuses That Must Not Be Blurred
 
-| Trạng thái | Có thể nói gì? | Không thể mặc nhiên nói gì? |
+| Status | What May Be Stated? | What Cannot Be Assumed? |
 | --- | --- | --- |
-| `RECEIVED` | Đã nhận yêu cầu | Đã xác minh và giải quyết |
-| `DECISION_APPROVED` | Phạm vi/cách xử lý đã được phê duyệt | Các service đã thực hiện |
-| `DISPATCHED` | Đã gửi task | Bên nhận đã làm |
-| `ACCEPTED` | Bên nhận đã nhận theo semantics API | Dữ liệu đã sửa/xóa |
-| `APPLIED` | Đã thực hiện tại một đích theo hợp đồng | Toàn bộ hệ thống đã xong |
-| `VERIFIED` | Kết quả ở phạm vi đích được xác minh | Không còn bất cứ bản sao ở mọi nơi |
-| `EXCEPTION_APPROVED` | Có ngoại lệ được đánh giá | Mọi xử lý tiếp theo đều hợp lệ |
-| `RESPONSE_SENT` | Đã gửi nội dung phản hồi | Người nhận đã đọc, hoặc nội dung đó chính xác nếu chưa đối soát |
+| `RECEIVED` | Request arrived | Verified and resolved |
+| `DECISION_APPROVED` | Scope/handling approved | Services have executed |
+| `DISPATCHED` | Task sent | Recipient completed it |
+| `ACCEPTED` | Recipient acknowledged per API semantics | Data rectified/deleted |
+| `APPLIED` | Executed at one target per contract | Whole system is finished |
+| `VERIFIED` | Outcome at target scope verified | Zero copies remain anywhere |
+| `EXCEPTION_APPROVED` | Reviewed exception applies | All ongoing processing is valid |
+| `RESPONSE_SENT` | Response dispatched | Recipient read it, or contents are accurate without reconciliation |
 
-### 13.3. Giảm dữ liệu trong hồ sơ quyền
+### 13.3. Minimizing Data in Rights Records
 
-Không cần lưu bản sao toàn bộ dữ liệu người học trong mọi ticket. Một `evidence_ref` có thể trỏ tới nguồn có quyền giới hạn. Khi xác minh tư cách, ưu tiên lưu phương thức/trạng thái phù hợp thay vì giữ ảnh giấy tờ nếu không cần.
+Do not copy entire learner records into every ticket. An `evidence_ref` can point to access-restricted sources. For identity verification, prefer recording appropriate method/status instead of keeping ID document scans unnecessarily.
 
-Kết quả đánh giá cuối cùng phải **giới hạn theo quyền, luật, khoảng thời gian và đích được kiểm tra**, tránh câu “đã xóa toàn bộ mọi nơi” khi còn task đang chờ.
+Final assessment outcomes must be **bounded by rights, law, timeframe, and inspected targets**, avoiding “deleted everywhere” while tasks remain pending.
 
-## 14. Bằng chứng cho retention, xóa và khả năng phục hồi
+## 14. Evidence for Retention, Deletion, and Recovery
 
-Một chính sách ghi “giữ dữ liệu 12 tháng” chưa đủ nếu có một kho warehouse không dọn hoặc backup vẫn được dùng để khôi phục bản ghi đã xóa theo yêu cầu hợp lệ.
+A policy saying “retain data 12 months” means little if a warehouse is unpurged or backups keep restoring records erased under valid requests.
 
-### 14.1. Bằng chứng ở các tầng
+### 14.1. Multi-Layer Evidence
 
-| Tầng | Bằng chứng có thể kiểm tra | Giới hạn |
+| Layer | Inspectable Evidence | Limitation |
 | --- | --- | --- |
-| **Chính sách** | Retention schedule theo mục đích, loại dữ liệu, nghĩa vụ và ngoại lệ | Chưa chứng minh job hoạt động |
-| **Cấu hình** | TTL/index lifecycle, partitioning, archive rules | Chưa chứng minh đã áp dụng tới mọi dataset |
-| **Thực thi** | Job run, số lượng/loại bản ghi, commit, lỗi và retry | “Delete succeeded” chỉ ở đích cụ thể |
-| **Đối soát** | Kiểm tra bản ghi quá hạn, dataset dẫn xuất, search/cache | Cần phạm vi/tiêu chí truy vấn rõ |
-| **Nhà cung cấp** | Hợp đồng, yêu cầu và xác nhận kết quả | Vendor accepted khác applied |
-| **Backup/restore** | Backup retention, kịch bản restore và replay trạng thái quyền | Không tự khẳng định mọi byte đã bị xóa ngay |
+| **Policy** | Retention schedule by purpose, data category, obligations, and exceptions | Does not prove jobs run |
+| **Config** | TTL/index lifecycles, partitioning, archive rules | Does not prove applied to all datasets |
+| **Execution** | Job runs, affected counts/types, commits, errors, retries | “Delete succeeded” covers only that target |
+| **Reconciliation** | Checks for overdue records, derived datasets, search/caches | Needs clear query scope/criteria |
+| **Vendors** | Contracts, requests, and outcome confirmations | Vendor accepted differs from applied |
+| **Backup/restore** | Backup retention, restore scripts, and rights-state replay | Cannot claim every byte vanished immediately |
 
-### 14.2. Đừng biến bằng chứng xóa thành bản sao dữ liệu cần xóa
+### 14.2. Never Turn Deletion Evidence Into a Copy of Deleted Data
 
-Một cách kém an toàn là lưu toàn bộ bản ghi trước khi xóa vào audit log vĩnh viễn “để chứng minh”. Bằng chứng phù hợp hơn thường là:
+An unsafe practice logs entire records into permanent audit logs “as proof” before deletion. Better evidence includes:
 
-- `task_id` và `scope_ref`.
-- Các nhóm dữ liệu, nguồn/đích và tiêu chí được phê duyệt.
-- Bằng chứng transaction/operation ID.
-- Kết quả và ngoại lệ/zero-match explanation.
-- Thời điểm commit và người/hệ thống thực hiện.
-- Tham chiếu đến kiểm tra đối soát có phân quyền.
+- `task_id` and `scope_ref`.
+- Data categories, sources/targets, and approved criteria.
+- Transaction/operation IDs.
+- Outcomes and exception/zero-match explanations.
+- Commit timestamps and executing actor/system.
+- References to access-controlled reconciliation checks.
 
-Dữ liệu cá nhân có thể vẫn xuất hiện trong evidence khi thật sự cần, nhưng phải có mục đích, giới hạn lưu và bảo vệ thích hợp.
+Personal data may appear in evidence when truly needed, yet requires purpose, retention limits, and proper safeguards.
 
-### 14.3. Thận trọng với bằng chứng khôi phục
+### 14.3. Caution With Recovery Evidence
 
-Backup có thể chứa trạng thái `GRANTED` cũ hoặc dữ liệu đã được xóa tại DB hoạt động. Evidence cần xác nhận **quy trình phục hồi sẽ không tái mở xử lý trái phạm vi còn hiệu lực**, ví dụ replay những thay đổi quyền sau snapshot hoặc cơ chế tương đương.
+Backups may hold stale `GRANTED` states or records deleted in live DBs. Evidence must confirm **restore workflows will not reopen processing outside active valid scope**, e.g., replaying post-snapshot rights updates or equivalent safeguards.
 
-## 15. Bằng chứng cho bên nhận dữ liệu và nhà cung cấp
+## 15. Evidence for Recipients and Vendors
 
-Có hợp đồng với nhà cung cấp là cần thiết trong nhiều tình huống, nhưng không chứng minh toàn bộ luồng chia sẻ đã tuân thủ.
+Vendor contracts are necessary in many situations, yet do not prove end-to-end sharing compliance.
 
-### 15.1. Danh mục cần truy vết
+### 15.1. Traceability Checklist
 
-- Tên/định danh nhà cung cấp và **vai trò xử lý thực tế**.
-- Mục đích, nhóm dữ liệu, nguồn gửi, bên nhận, vùng xử lý và nhà thầu phụ trong phạm vi áp dụng.
-- Điều khoản hợp đồng/điều kiện chia sẻ, biện pháp bảo vệ và chủ sở hữu quan hệ.
-- Data contract, outbound network/config, event schema thực tế.
-- Cơ chế thực hiện yêu cầu quyền và dừng xử lý theo chỉ dẫn.
-- Retention, xóa, export và báo cáo sự cố.
-- Thay đổi dịch vụ/vendor được xem xét trước khi phát hành.
-- Kiểm soát thông tin trong các kết quả vendor assessment, không trao quyền xem tùy ý.
+- Vendor identity and **actual processing role**.
+- Purposes, data categories, sources, recipients, processing regions, and subprocessors in scope.
+- Contractual clauses/sharing terms, safeguards, and relationship owner.
+- Data contracts, outbound network/configs, actual event schemas.
+- Mechanisms for rights fulfillment and halting processing on instruction.
+- Retention, deletion, exports, and incident reporting.
+- Service/vendor changes reviewed prior to release.
+- Access controls on vendor assessment artifacts—never open to arbitrary viewing.
 
-### 15.2. So sánh bằng chứng
+### 15.2. Comparing Evidence Strength
 
-| Tuyên bố | Bằng chứng yếu nếu dùng riêng | Bằng chứng bổ sung phù hợp |
+| Claim | Weak Standalone Evidence | Appropriate Supporting Evidence |
 | --- | --- | --- |
-| “Chỉ có vendor A nhận analytics” | Vendor list của năm trước | Recipient registry, SDK config, egress test và consumer mapping |
-| “Vendor không dùng dữ liệu ngoài mục đích” | Brochure của vendor | Thỏa thuận, cấu hình và cơ chế kiểm tra/đối soát có thể thực hiện |
-| “Có thể dừng gửi dữ liệu” | Nút tắt trên ứng dụng | Test outbound sau withdrawal, test queued messages |
-| “Vendor đã xóa dữ liệu” | Email “request received” | Xác nhận `APPLIED`/bằng chứng phù hợp trong phạm vi và điều kiện hợp đồng |
-| “Hợp đồng luôn có hiệu lực” | Bản PDF không ghi phiên bản | Registry hiệu lực, thay đổi hợp đồng, thời điểm, các bên liên quan |
+| “Only Vendor A gets analytics” | Last year’s vendor list | Recipient registry, SDK config, egress tests, consumer maps |
+| “Vendor doesn’t reuse data” | Vendor brochure | Agreements, configs, enforceable verification/reconciliation mechanisms |
+| “Can stop sending data” | Toggle in the app UI | Outbound tests post-withdrawal, queued-message tests |
+| “Vendor deleted the data” | Email saying “request received” | `APPLIED` confirmation/suitable proof per scope and contract |
+| “Contract is always valid” | Unversioned PDF | Effective registry, contract amendments, dates, parties |
 
-Không mặc định vendor có quyền quyết định mọi mục đích chỉ vì dữ liệu nằm trên hạ tầng của họ. Vai trò pháp lý phải được phân tích theo hoạt động, luật và thực tế các bên quyết định xử lý.
+Never assume a vendor holds sole discretion over purposes simply because data sits on their infrastructure. Legal roles must be analyzed by activity, law, and real decision-making control.
 
-## 16. Bằng chứng cho Privacy by Design và đánh giá tác động
+## 16. Evidence for Privacy by Design and Impact Assessments
 
-Bằng chứng Privacy by Design không nhất thiết là một tài liệu tên “Privacy by Design Approved”. Cần cho thấy quyết định bảo vệ dữ liệu đã ảnh hưởng **cách thiết kế và vận hành**.
+Privacy by Design evidence is not merely a file named “Privacy by Design Approved.” It must show privacy decisions shaped **system design and operations**.
 
-### 16.1. Dấu vết một quyết định thiết kế
+### 16.1. Trace of a Design Decision
 
-Ví dụ nhóm muốn lấy GPS để xác định múi giờ người học.
+Suppose a team wants GPS to detect learner timezone:
 
-1. **Đề xuất:** mục đích, dữ liệu cần, lợi ích sản phẩm.
-2. **Đánh giá tính cần thiết:** có phương án chọn múi giờ thủ công hoặc đọc múi giờ thiết bị không?
-3. **Đánh giá rủi ro:** GPS có thể tiết lộ lịch sinh hoạt và địa điểm nhạy cảm.
-4. **Quyết định:** chọn phương án ít xâm phạm hơn.
-5. **Triển khai:** không xin quyền GPS; không gửi tọa độ qua API/SDK.
-6. **Kiểm chứng:** test permission, network và schema thực tế.
-7. **Vận hành:** khi thêm tính năng vị trí mới, kích hoạt review.
+1. **Proposal:** purpose, needed data, product benefit.
+2. **Necessity assessment:** can manual timezone selection or reading device timezone work?
+3. **Risk assessment:** GPS reveals daily schedules and sensitive locations.
+4. **Decision:** choose the less-intrusive option.
+5. **Implementation:** drop GPS permissions; send no coordinates via API/SDK.
+6. **Verification:** permission, network, and live schema tests.
+7. **Operations:** adding location features later triggers new review.
 
-Một chuỗi quyết định như vậy **mạnh hơn** việc chỉ đính kèm chính sách “chúng tôi tối thiểu hóa dữ liệu”.
+Such a decision trail is **far stronger** than attaching a generic “we minimize data” policy.
 
-### 16.2. PIA/DPIA và bằng chứng thực thi biện pháp
+### 16.2. PIA/DPIA and Safeguard Implementation Proof
 
-| Phần đánh giá | Bằng chứng |
+| Assessment Element | Evidence |
 | --- | --- |
-| Phạm vi xử lý | Data flow, nhóm người dùng, dữ liệu và mục đích |
-| Đánh giá cần thiết/tương xứng | Phương án thay thế, lý do chọn thiết kế |
-| Kịch bản rủi ro | Tác động với quyền/lợi ích của chủ thể, likelihood/severity có lý do |
-| Biện pháp | Control ID, owner, thiết kế và trạng thái |
-| Hiệu quả biện pháp | Test, cấu hình, vận hành, đối soát |
-| Rủi ro còn lại | Cách chấm, bất định và người có thẩm quyền |
-| Quyết định | Trạng thái, điều kiện, thủ tục bắt buộc khi luật yêu cầu |
-| Review lại | Trigger khi dữ liệu, vendor, mục đích hoặc quy mô thay đổi |
+| Processing scope | Data flows, user groups, data, and purposes |
+| Necessity/proportionality review | Alternatives considered, design rationale |
+| Risk scenarios | Harm to subject rights/interests, reasoned likelihood/severity |
+| Safeguards | Control IDs, owners, design, status |
+| Safeguard effectiveness | Tests, configs, operations, reconciliations |
+| Residual risk | Scoring rationale, uncertainties, authorized owner |
+| Decision | Status, conditions, mandatory procedures if required by law |
+| Re-review | Triggers when data, vendors, purposes, or scale change |
 
-Một biểu mẫu DPIA hoàn tất **không tự chứng minh** các biện pháp đã được triển khai. Risk register phải phân biệt `PLANNED`, `IMPLEMENTED`, `TESTED` và `EFFECTIVE`.
+A completed DPIA form **does not prove** safeguards were built. Risk registers must distinguish `PLANNED`, `IMPLEMENTED`, `TESTED`, and `EFFECTIVE`.
 
-## 17. Evidence-as-code: tự động hóa bằng chứng trong SDLC và CI/CD
+## 17. Evidence-as-Code: Automating Proof in SDLC and CI/CD
 
-Một phần kiểm soát privacy có thể được kiểm tra tự động, giúp giảm phụ thuộc vào screenshot làm thủ công.
+Part of privacy controls can be verified automatically, reducing manual screenshots.
 
-### 17.1. Những kiểm tra có thể tự động hóa
+### 17.1. Checks Suitable for Automation
 
-- Không có trường nằm ngoài allowlist trong payload event/API.
-- SDK tùy chọn không phát event khi trạng thái `DENIED` hoặc `WITHDRAWN`.
-- Policy gate hoạt động trước khi worker xử lý job.
-- API data export chỉ trả dữ liệu thuộc đúng chủ thể theo quyền.
-- Data access policy không cấp quyền quá rộng.
-- Repository có mapping `purpose_id` và chủ owner cho data processing mới.
-- Retention job có cấu hình và kết quả chạy được theo dõi.
-- Thay đổi schema có ticket review khi thêm dữ liệu cá nhân.
-- Task quyền dữ liệu không được đánh dấu hoàn tất nếu các đích bắt buộc còn mở.
-- Đường restore test không làm sống lại trạng thái consent đã rút.
+- Zero fields outside allowlists in event/API payloads.
+- Optional SDK emits zero events under `DENIED` or `WITHDRAWN`.
+- Policy gate runs before workers process jobs.
+- Export APIs return only authorized subject data.
+- Data access policies do not grant overly broad permissions.
+- Repos link `purpose_id` and owners for new data processing.
+- Retention jobs have configs and monitored execution outcomes.
+- Schema changes adding personal data require review tickets.
+- Rights tasks cannot close while mandatory targets remain open.
+- Restore test paths never resurrect withdrawn consent states.
 
-### 17.2. Luồng bằng chứng tự động
+### 17.2. Automated Evidence Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -610,23 +610,23 @@ sequenceDiagram
     participant RV as Reviewer
     participant REL as Release Gate
 
-    DEV->>PR: Đề xuất thay đổi schema/SDK/service
-    PR->>REG: Lấy yêu cầu và version áp dụng
+    DEV->>PR: Propose schema/SDK/service change
+    PR->>REG: Fetch applicable requirements and version
     REG-->>PR: Control IDs + test conditions
-    PR->>TEST: Chạy schema, choice và rights tests
-    TEST-->>PR: Kết quả + môi trường + phiên bản
-    PR->>ART: Đăng ký artifact và evidence metadata
-    ART-->>RV: Link bằng chứng, phạm vi, giới hạn
-    RV->>RV: Đánh giá kết quả và phần cần review thủ công
+    PR->>TEST: Run schema, choice, and rights tests
+    TEST-->>PR: Results + environment + version
+    PR->>ART: Register artifacts and evidence metadata
+    ART-->>RV: Link evidence, scope, limitations
+    RV->>RV: Assess results and manual-review items
     RV-->>REL: Approved / Blocked / Additional review
-    REL-->>DEV: Phản hồi theo policy và nghĩa vụ áp dụng
+    REL-->>DEV: Feedback per policy and obligations
 ~~~
 
-### 17.3. Gắn test với control objective
+### 17.3. Binding Tests to Control Objectives
 
 ~~~yaml
 control_id: CTRL-OPTIONAL-ANALYTICS
-objective: "Không gửi dữ liệu tùy chọn khi thiếu điều kiện xử lý"
+objective: "Do not transmit optional data when processing conditions are missing"
 
 implementation:
   services:
@@ -664,29 +664,29 @@ release:
   manual_privacy_review: required_on_material_change
 ~~~
 
-Đây là một cấu trúc minh họa, không có nghĩa test tự động có thể thay thế đánh giá pháp lý hoặc PIA/DPIA trong những trường hợp cần.
+This structure is illustrative and does not mean automated tests replace legal reviews or PIA/DPIA where warranted.
 
-### 17.4. Không chạy kiểm thử bằng dữ liệu cá nhân thật khi không cần
+### 17.4. Never Run Tests on Real Personal Data Unnecessarily
 
-Ưu tiên dữ liệu tổng hợp/giả lập và môi trường an toàn. Nếu cần đánh giá production, dùng phương pháp tối thiểu hóa kết quả, phân quyền, che trường hoặc kiểm tra tổng hợp có thể chứng minh đủ yêu cầu. Không xuất toàn bộ lịch sử cá nhân vào artifact CI.
+Prefer synthetic/mock data in safe environments. When production checks are required, use minimal outputs, strict permissions, field masking, or aggregate verification that sufficiently proves compliance. Never dump personal histories into CI artifacts.
 
-## 18. Evidence ở production: quan sát nhưng không tạo kho giám sát người dùng
+## 18. Production Evidence: Observe Without Building a User Surveillance Store
 
-**Operational evidence** mạnh khi phản ánh hệ thống đang chạy, nhưng việc thu telemetry có thể trở thành một hoạt động xử lý dữ liệu mới.
+**Operational evidence** is strong when reflecting live systems, yet collecting telemetry can itself become new data processing.
 
-### 18.1. Tách lớp dữ liệu
+### 18.1. Separating Data Layers
 
-| Lớp | Ví dụ | Quản trị |
+| Layer | Example | Governance |
 | --- | --- | --- |
-| Telemetry vận hành | Trace ID, service, lỗi, latency, outcome | Hạn trường, hạn lưu, quyền kỹ thuật |
-| Privacy audit metadata | Purpose ID, control ID, decision outcome, policy revision | Hạn quyền privacy/security, lưu theo nhu cầu |
-| Dữ liệu nghiệp vụ | Hồ sơ học, email, điểm, tiến độ | Quyền nghiệp vụ và vòng đời dữ liệu riêng |
-| Bằng chứng quyền dữ liệu | Task, trạng thái, response, ngoại lệ | Nhóm xử lý quyền, lưu tối thiểu |
-| Hồ sơ đánh giá/rủi ro | Findings, policy version, bằng chứng chọn lọc | Quyền quản trị/kiểm toán, hạn lưu phù hợp |
+| Operational telemetry | Trace ID, service, error, latency, outcome | Field limits, retention caps, technical access |
+| Privacy audit metadata | Purpose ID, control ID, decision outcome, policy revision | Privacy/security access limits, retention by need |
+| Business data | Learning profiles, email, scores, progress | Business permissions and separate lifecycle |
+| Data rights evidence | Tasks, states, responses, exceptions | Rights team access, minimal retention |
+| Assessment/risk records | Findings, policy versions, selected evidence | Governance/audit access, appropriate retention |
 
-Không tạo một dashboard chung mà người không có nhiệm vụ có thể truy ra “mọi bài học, mọi lựa chọn và mọi yêu cầu quyền của người A”.
+Never build one shared dashboard where unauthorized staff can trace “every lesson, every choice, and every rights request of Person A.”
 
-### 18.2. Ví dụ audit metadata phù hợp
+### 18.2. Example of Appropriate Audit Metadata
 
 ~~~json
 {
@@ -704,362 +704,362 @@ Không tạo một dashboard chung mà người không có nhiệm vụ có th�
 }
 ~~~
 
-Ví dụ **không chứa email, token hoặc payload học tập**. Khi một audit cần nối tới cá nhân, phép nối phải có quyền và mục đích cụ thể; mã giả danh vẫn có thể là dữ liệu cá nhân khi liên kết lại được.
+This example **excludes emails, tokens, and study payloads**. When an audit record must link back to an individual, that join requires explicit permission and purpose; pseudonymous IDs remain personal data when linkable.
 
-### 18.3. Bằng chứng “không có sự kiện” đòi phương pháp
+### 18.3. Proving “Zero Events Occurred” Requires Method
 
-“Chúng tôi không tìm thấy event outbound” là tuyên bố yếu nếu hệ thống log có thể bị thiếu hoặc chỉ giám sát một endpoint. Muốn khẳng định mạnh hơn, cần biết:
+“We found zero outbound events” is a weak claim if logging can drop events or monitors only one endpoint. Stronger proof requires knowing:
 
-- Tất cả đường gửi dữ liệu trong phạm vi là những đường nào?
-- Công cụ đo có quan sát được và được bật ở những điểm đó không?
-- Có thử nghiệm đối chứng cho thấy khi phát sự kiện hợp lệ thì giám sát thực sự ghi nhận không?
-- Có vùng mù từ SDK offline, retry, vendor hoặc kênh khác không?
-- Khoảng thời gian và cấu hình monitoring nào đã dùng?
-- Có lỗi ingest hoặc sampling khiến sự kiện không xuất hiện không?
+- What are all outbound paths in scope?
+- Do sensors actually observe and stay enabled at those paths?
+- Did positive control tests verify that valid events get captured?
+- Are there blind spots from offline SDKs, retries, vendors, or alternate channels?
+- Which time windows and monitoring configs were used?
+- Could ingest failures or sampling hide events?
 
-Kết luận phải giới hạn theo **độ phủ quan sát đã chứng minh**, không lấy “zero logs” làm bằng chứng tuyệt đối “zero processing”.
+Conclusions must stay bounded to **proven observability coverage**, never treating “zero logs” as absolute proof of “zero processing.”
 
-## 19. Kiểm toán mẫu: kiểm soát hoạt động liên tục hay chỉ một lần?
+## 19. Audit Sampling: Continuous Operation or One-Off?
 
-Không phải lúc nào cũng cần soi toàn bộ từng transaction. Kiểm toán có thể dùng **sampling** với phương pháp được ghi lại, kết hợp các phép kiểm tra tự động.
+Checking every single transaction is not always feasible. Audits can use documented **sampling** alongside automated checks.
 
-### 19.1. Thiết kế mẫu phù hợp
+### 19.1. Sound Sample Design
 
-Cần xác định:
+Define:
 
-- Tập tổng thể nào được đánh giá, ví dụ các yêu cầu xóa đã đóng trong quý.
-- Tiêu chí chọn mẫu, mức độ rủi ro, các trường hợp ngoại lệ.
-- Kích thước mẫu và lý do; không tự gán xác suất thống kê nếu không có phương pháp.
-- Các nhóm đặc biệt cần kiểm tra: vendor, nhiều khu vực, dữ liệu nhạy cảm, quyền bị từ chối, xử lý bất đồng bộ.
-- Kiểm tra toàn bộ các trường hợp rủi ro cao hoặc ngoại lệ nghiêm trọng khi cần.
-- Ngày và phiên bản bằng chứng.
-- Những khoảng trống không thể suy rộng từ mẫu.
+- Which population is evaluated, e.g., closed deletion requests in Q4.
+- Selection criteria, risk tiers, and exception cases.
+- Sample size and rationale; never claim statistical confidence without method.
+- Special strata to cover: vendors, multi-region, sensitive data, denied requests, async flows.
+- Full-population checks for high-risk cases or severe exceptions where needed.
+- Dates and versions of inspected evidence.
+- Gaps that cannot be generalized from the sample.
 
-### 19.2. Ví dụ kiểm tra 20 yêu cầu xóa
+### 19.2. Example: Auditing 20 Deletion Requests
 
-Giả sử kiểm tra **20 hồ sơ được chọn** từ một giai đoạn; 18 hồ sơ có task outcome đầy đủ, 2 hồ sơ thiếu xác nhận vendor.
+Suppose **20 sampled records** from one period are checked: 18 show full task outcomes, 2 lack vendor confirmation.
 
-**Kết luận phù hợp:** “Trong 20 hồ sơ được kiểm tra, hai hồ sơ thiếu bằng chứng xác nhận vendor; cần điều tra nguyên nhân và đánh giá phạm vi ảnh hưởng”.
+**Appropriate conclusion:** “Among 20 inspected records, two lacked vendor confirmation evidence; root cause investigation and impact scoping are required.”
 
-**Không phù hợp:** “90% công ty tuân thủ pháp luật” hoặc “toàn bộ yêu cầu xóa đã thành công”. Tỷ lệ `18/20` chỉ là **tỷ lệ trong mẫu theo tiêu chí kiểm tra**. Nó không tự biểu thị trạng thái pháp lý toàn tổ chức hoặc tỷ lệ tổng thể nếu thiết kế mẫu không hỗ trợ suy rộng.
+**Inappropriate:** “The company is 90% legally compliant” or “all deletion requests succeeded.” The ratio `18/20` is strictly **an in-sample pass rate under test criteria**. It does not generalize to organizational legality or full population rates unless sample design supports inference.
 
-### 19.3. Mẫu nên phát hiện lỗi phân bố không đều
+### 19.3. Samples Must Catch Uneven Error Distribution
 
-Nếu mọi vendor request thuộc một nhánh hệ thống và mẫu ngẫu nhiên không chọn nhánh này, kiểm toán có thể bỏ sót thiếu sót đáng kể. Hãy phân tầng theo **loại quyền, service, chủ thể dữ liệu hoặc bề mặt rủi ro** khi thích hợp.
+If all vendor requests route through one branch and random sampling misses it, audits miss major gaps. Stratify by **right type, service, subject group, or risk surface** where appropriate.
 
-## 20. Tính toàn vẹn, chống sửa đổi và chuỗi lưu giữ chứng cứ
+## 20. Integrity, Tamper-Evidence, and Chain of Custody
 
-Khi bằng chứng được dùng trong kiểm toán, tranh chấp hoặc điều tra, cần bảo đảm người đánh giá biết **nguồn gốc và lịch sử xử lý**.
+When evidence supports audits, disputes, or investigations, reviewers must know **provenance and handling history**.
 
-### 20.1. Các biện pháp có thể áp dụng
+### 20.1. Applicable Safeguards
 
-1. Phân quyền người tạo, người duyệt, người sửa và người xem.
-2. Audit hành động cập nhật/deletion đối với evidence register.
-3. Dùng version, checksum, chữ ký hoặc lưu chống chỉnh sửa không hợp lệ khi cần.
-4. Gắn timestamp đáng tin cậy, phân biệt mốc phát sinh và mốc ingest.
-5. Lưu nguyên nghĩa trạng thái; không sửa `ACCEPTED` thành `APPLIED` chỉ vì đã quá hạn.
-6. Quản lý lịch sử người review và thay đổi kết luận.
-7. Bảo vệ tệp gốc và đường dẫn truy xuất, tránh URL có token dài hạn.
-8. Kiểm tra khả năng đọc lại artifact trước kỳ đánh giá và trước lúc retention kết thúc.
+1. Separate permissions across creators, reviewers, editors, and viewers.
+2. Audit updates/deletions on the evidence register.
+3. Use versioning, checksums, signatures, or tamper-evident storage where needed.
+4. Attach trusted timestamps, separating occurrence time from ingest time.
+5. Preserve true status semantics; never flip `ACCEPTED` to `APPLIED` simply because an item went overdue.
+6. Retain reviewer history and conclusion changes.
+7. Protect original files and access paths; avoid long-lived bearer URLs.
+8. Verify artifact readability prior to reviews and before retention expires.
 
-### 20.2. Những giới hạn cần hiểu
+### 20.2. Limitations to Understand
 
-- **Hash** giúp phát hiện dữ liệu đã bị sửa so với một mốc được tin cậy; nó không chứng minh nội dung ban đầu đúng.
-- **Chữ ký** giúp xác minh nguồn ký và toàn vẹn theo cơ chế, không chứng minh hành động kỹ thuật đã diễn ra nếu nội dung chỉ là “request accepted”.
-- **Kho immutable** có thể giảm rủi ro sửa trái phép trong thời hạn đã định, nhưng không mặc nhiên cần **giữ dữ liệu cá nhân vĩnh viễn**.
-- **Backup evidence** không thay thế việc giữ chính sách lưu có thời hạn và xử lý quyền/ngoại lệ.
-- **Chain of custody** cần khi người kiểm tra phải biết ai đã thu, chuyển, biến đổi hoặc xem một bản chứng cứ; mức độ tùy mục đích và rủi ro.
+- **Hashes** detect post-capture tampering against a trusted baseline; they do not prove original facts were accurate.
+- **Signatures** verify signer identity and integrity; they do not prove technical deletion happened if the signed text only says “request accepted.”
+- **Immutable stores** reduce unauthorized edits within a retention window, yet do not mandate **keeping personal data forever**.
+- **Backup evidence** does not eliminate needing bounded retention and handling rights/exceptions.
+- **Chain of custody** matters when auditors must verify who collected, moved, transformed, or viewed evidence; rigor scales with purpose and risk.
 
-### 20.3. Sửa một bằng chứng sai
+### 20.3. Correcting Faulty Evidence
 
-Nếu phát hiện file có metadata sai, nên tạo **phiên bản đính chính** kèm người sửa, lý do và liên kết với bản cũ theo quy trình phù hợp. Không âm thầm ghi đè rồi khẳng định lịch sử chưa từng tồn tại.
+If a file has wrong metadata, issue a **corrected version** recording editor, rationale, and link to the prior artifact per workflow. Never silently overwrite history and claim it never existed.
 
-## 21. Retention và quyền riêng tư của chính hệ thống bằng chứng
+## 21. Retention and Privacy of the Evidence System Itself
 
-Hồ sơ compliance có thể chứa dữ liệu cá nhân: thông tin người khiếu nại, lịch sử consent, chứng cứ thao tác, log IP, báo cáo sự cố hoặc định danh nhân viên. Đây không phải khu vực “ngoài phạm vi privacy”.
+Compliance records can hold personal data: complainant info, consent logs, activity traces, IP logs, incident reports, or employee IDs. This is not a “privacy-exempt zone.”
 
-### 21.1. Chính sách lưu theo loại bằng chứng
+### 21.1. Retention Policy by Evidence Type
 
-| Nhóm evidence | Yêu cầu quản trị | Tránh |
+| Evidence Group | Governance Requirement | Avoid |
 | --- | --- | --- |
-| Policy/standard đã phê duyệt | Version và thời gian hiệu lực để tái lập quyết định | Xóa hết bản lịch sử rồi không biết tiêu chí cũ |
-| Consent/choice metadata | Mục đích, version, hành động, thời điểm và retention phù hợp | Lưu vô hạn clickstream/IP/GPS chỉ để chứng minh |
-| DSAR/rights request | Bằng chứng xử lý đủ để giải trình và giới hạn dữ liệu | Lưu toàn bộ bản export cá nhân trong ticket mãi mãi |
-| CI/CD test artifact | Version, outcome, scope, phương pháp, hạn cần giữ | Lưu token và dữ liệu thật trong public artifact |
-| Vendor assessment | Điều kiện, xác nhận, phạm vi và vòng đời hợp đồng | Giữ mọi bản chụp chứa dữ liệu nhân viên vendor không cần |
-| Incident evidence | Kênh điều tra, nguồn, quyền, bảo vệ toàn vẹn và nghĩa vụ đặc biệt | Phân phối tài liệu sự cố rộng khắp công ty |
-| Audit report/finding | Review, quyết định, sửa sai, thời hạn | Dùng log kiểm toán làm kho phân tích hành vi mới |
+| Approved policies/standards | Versions and effective windows to reconstruct past rules | Deleting history and losing old criteria |
+| Consent/choice metadata | Purpose, version, action, timestamp, proper retention | Keeping endless clickstreams/IPs/GPS solely as proof |
+| DSAR/rights requests | Accountable handling proof with minimized data | Keeping full personal export bundles in tickets forever |
+| CI/CD test artifacts | Version, outcome, scope, method, needed retention | Storing tokens and real data in public artifacts |
+| Vendor assessments | Terms, confirmations, scope, contract lifecycle | Retaining unneeded vendor staff personal snapshots |
+| Incident evidence | Investigation channel, sources, access, integrity, special duties | Distributing incident files company-wide |
+| Audit reports/findings | Reviews, decisions, remediation, retention caps | Using audit logs as new behavioral analytics stores |
 
-Không đặt một thời hạn cố định cho mọi loại bằng chứng nếu chưa đánh giá luật, loại quyền, mục đích và yêu cầu hợp đồng. Phải xác định chính sách **có thể thực hiện trong thực tế** ở DB, object storage, cloud, log và backup.
+Never assign one fixed period to all evidence types without checking laws, right types, purposes, and contracts. Policies must be **practically executable** across DBs, object storage, cloud, logs, and backups.
 
-### 21.2. Retention không đồng nghĩa xóa trước khi đủ khả năng giải trình
+### 21.2. Retention Does Not Mean Deleting Before Accountability Ends
 
-Có những hồ sơ cần giữ một thời gian để chứng minh cách tổ chức xử lý và đáp ứng nghĩa vụ. Nhưng việc giữ phải **tương xứng, có căn cứ và có điểm kết thúc**; có thể giữ kết luận tối thiểu lâu hơn một tài liệu xác minh nhạy cảm nếu cần và hợp lệ.
+Some records must remain long enough to demonstrate how the organization handled requests and met duties. Still, retention must stay **proportionate, grounded, and finite**; minimal outcome summaries may outlast sensitive ID-verification files where necessary and lawful.
 
-### 21.3. Least privilege cho người kiểm toán
+### 21.3. Least Privilege for Auditors
 
-Một auditor có thể cần xem rằng `DSAR-241` đã được xử lý đúng phạm vi; không mặc nhiên cần truy cập toàn bộ hồ sơ học và ảnh giấy tờ của người gửi yêu cầu. Thiết kế **evidence reference và redacted view** giúp tách kết luận khỏi dữ liệu gốc.
+An auditor may need to verify that `DSAR-241` was handled within scope; they do not automatically need the requester’s full study history and ID photo. Designing **evidence references and redacted views** separates verification from raw records.
 
-## 22. Vai trò và RACI trong quản trị bằng chứng
+## 22. Roles and RACI in Evidence Governance
 
-Một công việc có thể có nhiều người thực hiện, nhưng cần người **chịu trách nhiệm cuối cùng cho đầu ra**.
+Many people may contribute to tasks, yet someone must hold **final accountability for each output**.
 
-| Công việc | A gợi ý | R gợi ý | C/I |
+| Activity | Suggested A | Suggested R | C/I |
 | --- | --- | --- | --- |
-| Xác định yêu cầu và tiêu chí tuân thủ | Processing/Compliance Owner | Privacy + Legal | Product, DPO nếu áp dụng |
-| Liên kết yêu cầu với control | Control Owner | Privacy + Engineering | Security, Data Owner |
-| Thu evidence kỹ thuật | Service/Engineering Owner | Engineering/Operations | Privacy, Security |
-| Thu evidence về consent/notice | Privacy Operations Owner | Product + Consent Team | Legal, Engineering |
-| Thu evidence vendor | Vendor Relationship Owner | Procurement/Vendor Operations | Privacy, Legal, Security |
-| Đối soát evidence quyền dữ liệu | Rights Operations Owner | Privacy + Service Owners | Legal, DPO khi áp dụng |
-| Kiểm tra chất lượng/độc lập | Audit/Reviewer Owner | Reviewer được ủy quyền | Các Control Owner |
-| Phê duyệt kết luận trong phạm vi | Người có thẩm quyền theo governance | Compliance/Assessment Team | Legal, Privacy, Business Owner |
-| Theo dõi finding và khắc phục | Finding/Control Owner | Engineering/Operations/Product phù hợp | Privacy, Audit |
-| Xóa/giữ evidence theo chính sách | Evidence Repository Owner | Storage/Operations | Privacy, Legal, Security |
+| Define compliance requirements & criteria | Processing/Compliance Owner | Privacy + Legal | Product, DPO if applicable |
+| Map requirements to controls | Control Owner | Privacy + Engineering | Security, Data Owner |
+| Collect technical evidence | Service/Engineering Owner | Engineering/Operations | Privacy, Security |
+| Collect consent/notice evidence | Privacy Operations Owner | Product + Consent Team | Legal, Engineering |
+| Collect vendor evidence | Vendor Relationship Owner | Procurement/Vendor Operations | Privacy, Legal, Security |
+| Reconcile rights evidence | Rights Operations Owner | Privacy + Service Owners | Legal, DPO where applicable |
+| Quality / independent verification | Audit/Reviewer Owner | Authorized Reviewer | Control Owners |
+| Approve scoped conclusions | Governance Authority | Compliance/Assessment Team | Legal, Privacy, Business Owner |
+| Track findings and remediation | Finding/Control Owner | Appropriate Engineering/Ops/Product | Privacy, Audit |
+| Dispose/retain evidence per policy | Evidence Repository Owner | Storage/Operations | Privacy, Legal, Security |
 
-**RACI nội bộ không thay vai trò pháp lý của tổ chức**. Trong khuôn khổ GDPR, DPO có nhiệm vụ tư vấn/giám sát với yêu cầu độc lập tương ứng; không tự giao DPO quyền quyết định mục đích hoặc chấp nhận mọi rủi ro mà DPO phải giám sát.
+**Internal RACI does not alter statutory organizational roles.** Under GDPR, a DPO serves advisory/monitoring functions with independence protections; never make a DPO the decision-maker over purposes or risk acceptance that they must oversee.
 
-### 22.1. Xác minh độc lập
+### 22.1. Independent Verification
 
-Người triển khai kiểm soát có thể là người tạo evidence, nhưng kết luận về tính đầy đủ nên được review bởi người có vai trò phù hợp. Nếu cùng một người viết code, tự sinh log, tự ký `PASS` và không có kiểm tra khác cho hoạt động rủi ro cao, khả năng phát hiện sai lệch bị hạn chế.
+Control implementers may generate evidence, yet sufficiency conclusions should be reviewed by an appropriately independent role. When the same person writes code, generates logs, signs `PASS`, and receives no external check in high-risk areas, defect detection suffers.
 
-### 22.2. Handoff giữa nhóm
+### 22.2. Cross-Team Handoffs
 
-Một ticket kiểm toán nên biết: ai cung cấp artifact, ai review, ai có quyền yêu cầu sửa, khi nào kết luận và ai theo dõi finding. Không gửi email mơ hồ “nhờ các bạn gửi bằng chứng privacy” mà không có owner và phạm vi.
+An audit ticket should specify: who supplies artifacts, who reviews, who can request fixes, when conclusions are due, and who tracks findings. Never send vague emails asking “please send privacy evidence” without named owners and scope.
 
-## 23. Khoảng trống, ngoại lệ và phát hiện: không che bằng việc “đính kèm thêm”
+## 23. Gaps, Exceptions, and Findings: Never Mask by “Attaching More Files”
 
-Một hồ sơ có thể thiếu chứng cứ, có chứng cứ mâu thuẫn hoặc chứng cứ chứng minh control đang thất bại. Chúng không giống nhau.
+A dossier may lack proof, contain conflicting proof, or contain proof that a control failed. These are distinct states.
 
-### 23.1. Phân loại trạng thái
+### 23.1. Status Classification
 
-| Trạng thái | Ví dụ | Hành động |
+| Status | Example | Action |
 | --- | --- | --- |
-| **MISSING** | Không có kết quả test rút consent trên iOS | Xác định owner, bổ sung test hoặc giới hạn kết luận |
-| **STALE** | Vendor assessment cũ trước khi đổi nhà thầu phụ | Review lại theo phạm vi thay đổi |
-| **INVALID** | File không xác thực được nguồn hoặc checksum không khớp | Điều tra toàn vẹn, thay chứng cứ bằng bản hợp lệ |
-| **INCONCLUSIVE** | Test không phát hiện event nhưng công cụ không quan sát đủ đường ra | Bổ sung instrumentation/kiểm tra |
-| **CONTRADICTORY** | Policy nói không gửi vị trí, network test lại thấy GPS | Xác minh sai lệch và dừng đường xử lý khi cần |
-| **CONTROL_FAILED** | Marketing worker vẫn gửi job sau withdrawal | Xử lý sự cố/khắc phục, đánh giá ảnh hưởng |
-| **EXCEPTION_REVIEWED** | Có ngoại lệ retention đã được xem xét trong phạm vi phù hợp | Ghi căn cứ, người duyệt, hạn, kiểm soát và theo dõi |
-| **REMEDIATION_PENDING** | Patch chưa deploy và chưa retest | Không đánh dấu control effective |
-| **REMEDIATION_VERIFIED** | Đã triển khai và xác minh lại trong phạm vi | Cập nhật kết luận có giới hạn |
+| **MISSING** | No consent-withdrawal test results on iOS | Assign owner, add test, or bound conclusion |
+| **STALE** | Vendor assessment predates subprocessor change | Re-review for updated scope |
+| **INVALID** | Unauthenticated file origin or checksum mismatch | Investigate integrity; replace with valid artifact |
+| **INCONCLUSIVE** | Test saw zero events, yet monitor missed paths | Improve instrumentation/checks |
+| **CONTRADICTORY** | Policy bans location, network test sees GPS | Verify drift and halt path if needed |
+| **CONTROL_FAILED** | Marketing worker runs jobs after withdrawal | Incident/remediation, assess impact |
+| **EXCEPTION_REVIEWED** | Retention exception reviewed within valid scope | Record basis, approver, expiry, controls, monitor |
+| **REMEDIATION_PENDING** | Patch undeployed and untested | Do not mark control effective |
+| **REMEDIATION_VERIFIED** | Deployed and re-verified in scope | Update bounded conclusion |
 
-### 23.2. Không chấp nhận rủi ro để bỏ qua nghĩa vụ pháp lý
+### 23.2. Never Accept Risk to Bypass Legal Duties
 
-Nếu một yêu cầu pháp luật bắt buộc chưa được đáp ứng, một chữ ký `risk accepted` không biến hoạt động thành hợp lệ. Cần thực hiện biện pháp, thay thiết kế, dừng hoạt động hoặc thủ tục cần thiết theo luật và policy.
+If a mandatory legal requirement is unmet, a `risk accepted` sign-off does not make processing valid. Implement safeguards, redesign, halt the activity, or follow statutory procedures per law and policy.
 
-### 23.3. Tách giải pháp tạm và giải pháp cuối
+### 23.3. Separate Interim Containment From Final Remediation
 
-Một biện pháp khẩn có thể ngừng gửi dữ liệu tới vendor để giảm rủi ro ngay. Sau đó cần:
+An emergency step may block sends to a vendor immediately to cut risk. Follow up with:
 
-- Xác định phạm vi dữ liệu đã đi.
-- Kiểm tra nghĩa vụ sự cố/quyền.
-- Sửa code/cấu hình.
-- Retest trên đường hoạt động.
-- Đối soát vendor và dữ liệu lịch sử.
-- Cập nhật policy, data map, test, risk register và evidence.
+- Scoping already-transmitted data.
+- Checking incident/rights obligations.
+- Fixing code/configs.
+- Re-testing live paths.
+- Reconciling vendor and historical data.
+- Updating policies, data maps, tests, risk registers, and evidence.
 
-Không đóng finding chỉ vì PR đã merge nếu bản production chưa hoạt động như kỳ vọng.
+Never close a finding solely because a PR merged if production still misbehaves.
 
-## 24. Phát hành, thay đổi và tự làm mới bằng chứng
+## 24. Releases, Changes, and Refreshing Evidence
 
-Bằng chứng có thể đúng hôm qua nhưng sai hôm nay sau một thay đổi hệ thống.
+Evidence valid yesterday may become invalid today after a system change.
 
-### 24.1. Những thay đổi nên kích hoạt review
+### 24.1. Changes That Should Trigger Review
 
-- Thêm mục đích hoặc tái sử dụng dữ liệu cũ.
-- Thêm trường, tăng độ chi tiết, mở rộng thời hạn giữ.
-- Thêm SDK, event consumer, vendor, vùng xử lý hoặc API export.
-- Đổi nguồn consent, quy tắc rút lại hoặc privacy notice.
-- Mở dashboard mới, thay phạm vi hồ sơ công khai.
-- Thêm mô hình suy luận hoặc quyết định tự động có ảnh hưởng.
-- Đổi retention, lưu trữ, backup/restore hoặc nhà xử lý.
-- Sự cố, khiếu nại, kiểm soát thất bại, audit finding.
-- Thay quy định có liên quan hoặc nghĩa vụ hợp đồng.
+- Adding purposes or reusing historical data.
+- Adding fields, raising granularity, extending retention.
+- Adding SDKs, event consumers, vendors, regions, or export APIs.
+- Changing consent sources, withdrawal rules, or privacy notices.
+- Launching new dashboards or expanding public profiles.
+- Adding inference models or impactful automated decisions.
+- Changing retention, storage, backups/restores, or processors.
+- Incidents, complaints, control failures, audit findings.
+- Changes in applicable regulations or contractual terms.
 
-### 24.2. Cổng thay đổi có kiểm soát
+### 24.2. Controlled Change Gates
 
-| Mốc | Câu hỏi cần có bằng chứng |
+| Milestone | Questions Requiring Evidence |
 | --- | --- |
-| **Design review** | Mục đích, căn cứ, dữ liệu, bên nhận, privacy risks đã được đánh giá? |
-| **Implementation review** | Code/config thể hiện control đã duyệt? |
-| **Pre-release test** | Test tương ứng với trạng thái quyền, API, SDK, async và vendor đạt? |
-| **Release approval** | Có điểm chặn pháp lý/rủi ro chưa đóng? Người A có đúng thẩm quyền? |
-| **Post-release monitoring** | Control có hoạt động ở production, có lỗi/độ trễ không? |
-| **Periodic review** | Bằng chứng nào lỗi thời, phát sinh thay đổi hoặc ngoại lệ? |
+| **Design review** | Purpose, basis, data, recipients, privacy risks assessed? |
+| **Implementation review** | Code/configs reflect approved controls? |
+| **Pre-release test** | Tests for rights states, APIs, SDKs, async flows, vendors passed? |
+| **Release approval** | Any open legal/risk blockers? Proper authority A? |
+| **Post-release monitoring** | Controls working in production without errors/lag? |
+| **Periodic review** | Which evidence went stale, changed, or has exceptions? |
 
-### 24.3. Chính sách tự động đánh dấu bằng chứng lỗi thời
+### 24.3. Automated Stale-Evidence Flagging
 
-Một evidence `EV-115` có thể được đánh dấu `STALE` khi phát hiện phiên bản SDK, recipient configuration hoặc policy khác phiên bản đã kiểm tra. Không cần chờ người kiểm toán nhiều tháng sau mới biết.
+Evidence `EV-115` can auto-flag `STALE` whenever live SDK, recipient config, or policy versions diverge from the tested version. Do not wait months for an auditor to notice.
 
-## 25. Tình huống xuyên suốt: kiểm tra SDK phân tích tùy chọn
+## 25. End-to-End Scenario: Auditing an Optional Analytics SDK
 
-### 25.1. Bối cảnh
+### 25.1. Context
 
-Nền tảng giả định **LearningHub** có Web, Mobile, Learning API, Analytics Collector, Event Broker, Analytics Warehouse và nhà cung cấp phân tích. Người dùng được phép lựa chọn một mục đích phân tích hành vi tùy chọn theo điều kiện áp dụng.
+A hypothetical platform **LearningHub** includes Web, Mobile, Learning API, Analytics Collector, Event Broker, Analytics Warehouse, and an analytics vendor. Users can opt into an optional behavioral analytics purpose under applicable conditions.
 
-Chính sách nội bộ nêu:
+Internal policy states:
 
-> “Dữ liệu phân tích tùy chọn chỉ được xử lý khi điều kiện và lựa chọn hợp lệ đã được đáp ứng; người dùng có thể thay đổi lựa chọn và hệ thống phải tôn trọng thay đổi đó”.
+> “Optional analytics data may only be processed once valid conditions and choices are satisfied; users can change choices and the system must honor those changes.”
 
-### 25.2. Tuyên bố cần chứng minh
+### 25.2. Claims to Prove
 
-| ID | Tuyên bố |
+| ID | Claim |
 | --- | --- |
-| `CLAIM-01` | Purpose và data categories đã được xác định, đánh giá và minh bạch |
-| `CLAIM-02` | SDK không gửi event tùy chọn trước khi có điều kiện hợp lệ |
-| `CLAIM-03` | Sau DENY/WITHDRAW, những đường xử lý phụ thuộc lựa chọn không tiếp tục thực hiện theo consent đã rút |
-| `CLAIM-04` | Vendor chỉ nhận nhóm dữ liệu và mục đích đã được duyệt |
-| `CLAIM-05` | Dữ liệu lịch sử/derived data có retention và quyền phù hợp |
-| `CLAIM-06` | Các kết quả được kiểm tra trên đúng phiên bản/phạm vi cần đánh giá |
+| `CLAIM-01` | Purpose and data categories are defined, assessed, and disclosed |
+| `CLAIM-02` | SDK sends zero optional events before valid conditions exist |
+| `CLAIM-03` | After DENY/WITHDRAW, choice-dependent paths stop executing under withdrawn consent |
+| `CLAIM-04` | Vendor receives only approved data categories and purposes |
+| `CLAIM-05` | Historical/derived data has appropriate retention and rights handling |
+| `CLAIM-06` | Results are verified on the exact versions/scopes under assessment |
 
-### 25.3. Gói bằng chứng ban đầu
+### 25.3. Initial Evidence Bundle
 
-Nhóm dự án cung cấp:
+The project team provides:
 
-- `EV-01`: notice đang hiển thị trên Web.
-- `EV-02`: screenshot của công tắc OFF.
-- `EV-03`: một test tự động `GRANT=PASS`.
-- `EV-04`: hợp đồng nhà cung cấp.
-- `EV-05`: tài liệu ghi “warehouse retained for approved period”.
+- `EV-01`: notice currently displayed on Web.
+- `EV-02`: screenshot of OFF toggle.
+- `EV-03`: one automated test `GRANT=PASS`.
+- `EV-04`: vendor contract.
+- `EV-05`: doc stating “warehouse retained for approved period.”
 
-Kết luận sơ bộ: **chưa đủ**. Các điểm thiếu bao gồm:
+Preliminary assessment: **insufficient**. Gaps include:
 
-1. Không có bằng chứng notice khớp với mọi phiên bản SDK và luồng dữ liệu.
-2. Không có test DENY/WITHDRAW hoặc SDK khởi tạo trước lựa chọn.
-3. Không kiểm tra event cũ trong queue và consumer sau withdrawal.
-4. Không có payload outbound quan sát được khi gửi vendor.
-5. Retention mới là tài liệu, chưa có job run/đối soát.
-6. Chưa xác định phạm vi Android/iOS, version, môi trường và thay đổi gần nhất.
+1. No proof notices match all SDK versions and data flows.
+2. No DENY/WITHDRAW tests or pre-choice SDK init checks.
+3. No checks on stale queued events and post-withdrawal consumers.
+4. No observed outbound payloads sent to the vendor.
+5. Retention is paper-only; no job runs or reconciliations.
+6. Android/iOS coverage, versions, environments, and recent changes unspecified.
 
-### 25.4. Thu thập bằng chứng bổ sung
+### 25.4. Gathering Additional Evidence
 
-| Yêu cầu | Bằng chứng bổ sung | Kết quả minh họa |
+| Requirement | Supplemental Evidence | Illustrative Outcome |
 | --- | --- | --- |
-| CLAIM-01 | Purpose register + notice snapshot theo version + data map | VALIDATED với Web v4 |
-| CLAIM-02 | Network test trước consent và sau DENY trên Web/Android | PASS ở các build đã kiểm tra |
-| CLAIM-03 | Test withdrawal, queue retry, SDK buffer và worker policy gate | FAILED: worker xử lý event cũ |
-| CLAIM-04 | Data contract + outbound test + vendor config review | PARTIAL: cần kiểm tra một trường metadata mới |
-| CLAIM-05 | TTL config + job outcome + warehouse scan + restore test | INCONCLUSIVE: chưa có restore test |
-| CLAIM-06 | Evidence manifest nêu version/môi trường/phạm vi | PARTIAL: iOS chưa được kiểm thử |
+| CLAIM-01 | Purpose register + versioned notice snapshots + data map | VALIDATED for Web v4 |
+| CLAIM-02 | Network tests pre-consent and post-DENY on Web/Android | PASS on tested builds |
+| CLAIM-03 | Withdrawal tests, queue retries, SDK buffers, worker policy gate | FAILED: worker processes stale events |
+| CLAIM-04 | Data contract + outbound tests + vendor config review | PARTIAL: new metadata field needs check |
+| CLAIM-05 | TTL config + job outcomes + warehouse scan + restore tests | INCONCLUSIVE: no restore test yet |
+| CLAIM-06 | Evidence manifest listing versions/environments/scope | PARTIAL: iOS untested |
 
-### 25.5. Quyết định quản trị có trách nhiệm
+### 25.5. Accountable Governance Decision
 
-Không thể phát biểu “LearningHub đã tuân thủ mọi yêu cầu phân tích” khi `CLAIM-03` có control thất bại, `CLAIM-04/05` chưa được xác minh và `CLAIM-06` thiếu nền tảng iOS.
+One cannot state “LearningHub complies with all analytics requirements” while `CLAIM-03` has a failed control, `CLAIM-04/05` remain unverified, and `CLAIM-06` lacks iOS.
 
-Hướng xử lý:
+Remediation steps:
 
-1. Điều tra dữ liệu đã được xử lý sau khi người dùng rút lại và đánh giá nghĩa vụ liên quan.
-2. Chặn/hoãn hoạt động tùy chọn bị ảnh hưởng khi điều kiện xử lý không được bảo đảm.
-3. Sửa `analytics-worker` để kiểm tra choice state khi thực hiện và xử lý revision/replay.
-4. Thu hẹp payload và xác minh cấu hình vendor.
-5. Test warehouse retention, quyền dữ liệu và restore.
-6. Hoàn thiện bằng chứng trên những nền tảng thuộc phạm vi.
-7. Cập nhật findings, người chịu trách nhiệm, lịch khắc phục và kết luận sau retest.
+1. Investigate data processed after user withdrawals and assess relevant obligations.
+2. Block/suspend affected optional activities while conditions are unassured.
+3. Fix `analytics-worker` to check live choice state at execution and handle revisions/replays.
+4. Narrow payloads and verify vendor configs.
+5. Test warehouse retention, data rights, and restores.
+6. Complete evidence across all in-scope platforms.
+7. Update findings, owners, remediation schedules, and conclusions after re-testing.
 
-**Bài học:** một hồ sơ đầy đủ không phải hồ sơ có nhiều file nhất, mà là hồ sơ cho phép phát hiện lỗi và ngăn tổ chức tuyên bố sai.
+**Lesson:** a complete dossier is not the one with the most files, but the one enabling defect detection and preventing false claims.
 
-## 26. Bài tập thực hành: đánh giá một bộ hồ sơ bằng chứng
+## 26. Practical Exercise: Evaluating an Evidence Dossier
 
-### Đề bài
+### Prompt
 
-Một công ty quản lý nền tảng đào tạo có các tuyên bố:
+An edtech company makes five claims:
 
-1. Người dùng có thể rút lại đồng ý email marketing.
-2. Yêu cầu xóa dữ liệu được xử lý đúng phạm vi.
-3. Dữ liệu không bị giữ quá thời hạn đã duyệt.
-4. Không có nhà cung cấp mới nhận dữ liệu ngoài đánh giá privacy.
-5. Tính năng gợi ý cá nhân hóa được xem xét Privacy by Design.
+1. Users can withdraw marketing email consent.
+2. Deletion requests are handled within scope.
+3. Data is not kept past approved retention.
+4. No new vendor receives data without privacy review.
+5. Personalized recommendations underwent Privacy by Design.
 
-Nhóm kiểm toán nhận:
+Auditors receive:
 
-| Tệp | Nội dung |
+| File | Content |
 | --- | --- |
-| A | Screenshot trang “Unsubscribe” |
-| B | File CSV liệt kê 50 ticket xóa với cột `status=DONE` |
-| C | PDF retention policy ký cách đây một năm |
-| D | Vendor list xuất từ Procurement sáu tháng trước |
-| E | DPIA draft cho phiên bản recommendation cũ |
-| F | Kết quả integration test hiện tại của email queue nhưng chỉ có case GRANT |
-| G | Một bảng `PASS/FAIL` không ghi version, thời gian hay người review |
+| A | Screenshot of “Unsubscribe” page |
+| B | CSV listing 50 deletion tickets with `status=DONE` |
+| C | PDF retention policy signed a year ago |
+| D | Vendor list exported from Procurement six months ago |
+| E | Draft DPIA for an old recommendation version |
+| F | Current email queue integration test covering only GRANT |
+| G | A `PASS/FAIL` table lacking versions, timestamps, or reviewer |
 
-Hãy trả lời:
+Answer:
 
-1. Mỗi tuyên bố cần thêm loại bằng chứng nào?
-2. Tệp nào chứng minh **thiết kế** và tệp nào có thể kiểm chứng **thực thi thực tế**?
-3. Tại sao screenshot unsubscribe chưa chứng minh email ngừng gửi?
-4. Vì sao CSV ticket DONE không đủ để chứng minh dữ liệu đã xóa?
-5. Cần gì để kiểm tra warehouse, vendor và backup?
-6. Policy retention có cần test job và xem ngoại lệ không?
-7. Vendor list sáu tháng trước có phù hợp với SDK hiện tại không?
-8. Kết quả `GRANT=PASS` có cho biết gì về DENY/WITHDRAW?
-9. Cần ghi gì về phiên bản, thời kỳ, nguồn và phương pháp của evidence?
-10. Nếu một control FAIL, nên xử lý finding và kết luận thế nào?
-11. Làm sao giảm nguy cơ lộ dữ liệu cá nhân khi gom bằng chứng?
-12. Ai tạo evidence, ai review, ai phê duyệt kết luận và ai khắc phục?
+1. What extra evidence does each claim need?
+2. Which files evidence **design** vs. **live execution**?
+3. Why doesn’t an unsubscribe screenshot prove emails stopped?
+4. Why isn’t a CSV of DONE tickets proof of data deletion?
+5. What is needed to check warehouses, vendors, and backups?
+6. Does a retention policy need job tests and exception reviews?
+7. Does a six-month-old vendor list cover current SDKs?
+8. What does `GRANT=PASS` tell us about DENY/WITHDRAW?
+9. What must be recorded about evidence version, timeframe, source, and method?
+10. If a control FAILS, how should findings and conclusions be handled?
+11. How do you reduce PII exposure risk when gathering evidence?
+12. Who generates evidence, who reviews, who approves conclusions, and who remediates?
 
-### Gợi ý đáp án
+### Answer Hints
 
-- **Marketing withdrawal:** ledger lựa chọn, policy gate tại queue/send time, kết quả provider và test DENY/WITHDRAW.
-- **Quyền xóa:** quyết định/phạm vi, task per destination, `APPLIED/VERIFIED`, vendor result, kiểm tra ngoại lệ và phản hồi.
-- **Retention:** chính sách theo hoạt động, TTL config, job outcome, đối soát dữ liệu quá hạn, backup/restore.
-- **Vendor:** danh sách bên nhận từ thực tế outbound/SDK, review/hợp đồng có hiệu lực, change gate.
-- **Privacy by Design:** hồ sơ phương án thay thế, kiểm tra cần thiết/tương xứng, biện pháp và bằng chứng triển khai; DPIA draft không tự thành quyết định cuối.
-- **Bằng chứng yếu:** thiếu version, phạm vi, nguồn và reviewer không đủ cho một kết luận rộng.
-- **Finding:** ghi sai lệch, rủi ro, chủ sở hữu, biện pháp, hạn, retest; **không ký PASS chung**.
-- **Bảo vệ:** giữ tham chiếu/bằng chứng metadata tối thiểu, phân quyền, che dữ liệu và retention.
+- **Marketing withdrawal:** choice ledger, queue/send-time policy gates, provider outcomes, and DENY/WITHDRAW tests.
+- **Deletion rights:** decision/scope, per-target tasks, `APPLIED/VERIFIED`, vendor results, exception checks, and responses.
+- **Retention:** per-activity policy, TTL configs, job outcomes, overdue reconciliations, backups/restores.
+- **Vendors:** recipient list from live outbound/SDK checks, active reviews/contracts, change gates.
+- **Privacy by Design:** alternatives record, necessity/proportionality checks, safeguards, and implementation evidence; a draft DPIA is not a final decision.
+- **Weak evidence:** lacking version, scope, provenance, and reviewer cannot support broad claims.
+- **Findings:** document gap, risk, owner, remediation, deadline, re-test; **never sign overall PASS**.
+- **Protection:** store minimal metadata references, access controls, masking, and retention.
 
-## 27. Checklist triển khai hệ thống bằng chứng tuân thủ
+## 27. Checklist for Deploying a Compliance Evidence System
 
-### Yêu cầu và mapping
+### Requirements and Mapping
 
-- [ ] Có danh mục yêu cầu theo luật/chính sách/hợp đồng đang áp dụng.
-- [ ] Mỗi yêu cầu có control objective rõ, owner và tiêu chí đánh giá.
-- [ ] Có ma trận RCE liên kết yêu cầu, control, evidence và kết luận.
-- [ ] Đã xác định phạm vi theo hoạt động, mục đích, pháp nhân/vai trò, dữ liệu, nền tảng và thời gian.
-- [ ] Không dùng một tệp hay chứng chỉ để suy kết luận ngoài phạm vi thực tế.
+- [ ] Catalog of requirements maintained under applicable laws/policies/contracts.
+- [ ] Every requirement has a clear control objective, owner, and evaluation criteria.
+- [ ] RCE matrix links requirements, controls, evidence, and conclusions.
+- [ ] Scope defined by activity, purpose, entity/role, data, platform, and timeframe.
+- [ ] Single files or certificates never generalized outside real scope.
 
-### Thu thập và xác minh
+### Collection and Verification
 
-- [ ] Có evidence register ghi ID, nguồn, version, thời kỳ, trạng thái, owner, reviewer và giới hạn.
-- [ ] Phân biệt design, implementation, operation, assessment và remediation evidence.
-- [ ] Bằng chứng kiểm tra đúng các trạng thái quan trọng: chưa đồng ý, từ chối, rút lại, lỗi và retry.
-- [ ] Test hoặc dữ liệu runtime có kết quả, phương pháp, phạm vi và nguồn có thể tái kiểm chứng.
-- [ ] Có quy tắc xác định `VALIDATED`, `STALE`, `INCONCLUSIVE` và `FAILED`.
-- [ ] Không coi `API accepted`, `ticket closed` hoặc `policy approved` là hoàn tất của mọi đích.
+- [ ] Evidence register tracks ID, source, version, period, status, owner, reviewer, and limits.
+- [ ] Design, implementation, operational, assessment, and remediation evidence distinguished.
+- [ ] Evidence tests critical states: unasked, denied, withdrawn, errors, and retries.
+- [ ] Tests or runtime records capture outcomes, methods, scope, and reproducible sources.
+- [ ] Rules exist defining `VALIDATED`, `STALE`, `INCONCLUSIVE`, and `FAILED`.
+- [ ] `API accepted`, `ticket closed`, or `policy approved` never equated with all-target completion.
 
-### Bảo vệ chính bằng chứng
+### Protecting Evidence Itself
 
-- [ ] Tránh đưa payload cá nhân, token, giấy tờ, dữ liệu nhạy cảm vào artifact chung.
-- [ ] Phân quyền evidence theo nhiệm vụ; có dấu vết truy cập/chỉnh sửa khi cần.
-- [ ] Có retention cho từng nhóm evidence và cơ chế xóa/hạn chế phù hợp.
-- [ ] Lưu phiên bản và lịch sử đính chính quan trọng; có biện pháp toàn vẹn tương xứng.
-- [ ] Bảo đảm evidence reference vẫn truy xuất được trong thời hạn cần chứng minh.
-- [ ] Việc tạo evidence không mở rộng mục đích xử lý hoặc giám sát cá nhân ngoài nhu cầu.
+- [ ] Avoid placing personal payloads, tokens, IDs, or sensitive data into shared artifacts.
+- [ ] Evidence permissions follow task need; access/edit audit trails exist where needed.
+- [ ] Retention and disposal/restriction defined per evidence category.
+- [ ] Versions and key correction histories preserved with proportionate integrity controls.
+- [ ] Evidence references remain retrievable for the required accountability period.
+- [ ] Evidence collection never expands processing purposes or surveillance beyond need.
 
-### Vận hành và cải tiến
+### Operations and Improvement
 
-- [ ] Thay đổi purpose, schema, vendor, SDK, consumer hoặc retention kích hoạt review evidence.
-- [ ] Release gate phân biệt điều kiện pháp lý bắt buộc và chỉ số rủi ro nội bộ.
-- [ ] Có kiểm tra dữ liệu dẫn xuất, vendor, backup và các đường async thuộc phạm vi.
-- [ ] Có phương pháp sampling, giới hạn suy luận và mức độ tin cậy của kết luận.
-- [ ] Finding có owner, deadline, escalation, biện pháp và kết quả retest.
-- [ ] Risk/PIA/DPIA được nối tới bằng chứng thực thi control chứ không chỉ hồ sơ kế hoạch.
-- [ ] Kết luận được duyệt đúng thẩm quyền và ghi rõ phần chưa được kiểm tra.
-- [ ] Có kế hoạch kiểm tra định kỳ và cập nhật khi thay đổi điều kiện vận hành.
+- [ ] Changes to purpose, schema, vendor, SDK, consumer, or retention trigger evidence review.
+- [ ] Release gates separate mandatory legal conditions from internal risk scores.
+- [ ] Derived data, vendors, backups, and async paths checked within scope.
+- [ ] Sampling methods define inference limits and confidence bounds.
+- [ ] Findings carry owners, deadlines, escalation, fixes, and re-test results.
+- [ ] Risks/PIAs/DPIAs link to safeguard execution evidence, not just plans.
+- [ ] Conclusions approved within authority and disclose uninspected areas.
+- [ ] Periodic review and update plans respond to shifting operational conditions.
 
-## Tài liệu tham khảo định hướng
+## Reference Guidance
 
-- **GDPR — Regulation (EU) 2016/679:** [Văn bản chính thức tại EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), tham khảo các điều về trách nhiệm giải trình, quyền chủ thể, hồ sơ hoạt động xử lý, bảo mật và đánh giá tác động trong phạm vi GDPR.
-- **European Data Protection Board (EDPB):** [Hướng dẫn và tài liệu](https://www.edpb.europa.eu/). Dùng để nghiên cứu chi tiết nguyên tắc accountability, consent, quyền và DPIA khi GDPR áp dụng.
-- **ISO/IEC 27701:** Hệ thống quản lý thông tin quyền riêng tư; tham khảo quản trị, vai trò, hồ sơ và hoạt động kiểm soát. Xác nhận phiên bản tiêu chuẩn đang áp dụng.
-- **ISO/IEC 27001:** Tham khảo kiểm soát tài liệu, trách nhiệm, bằng chứng và đánh giá hệ thống quản lý an toàn thông tin; không thay thế nghĩa vụ privacy.
-- **ISO/IEC 29134:** Hướng dẫn về đánh giá tác động quyền riêng tư; tham khảo cách mô tả kịch bản, kết quả, biện pháp và bằng chứng thực thi.
-- **Việt Nam:** Đối chiếu luật bảo vệ dữ liệu cá nhân, văn bản quy định chi tiết và pháp luật chuyên ngành **có hiệu lực tại thời điểm xử lý**, phù hợp với loại dữ liệu, vai trò tổ chức và khu vực triển khai.
+- **GDPR — Regulation (EU) 2016/679:** [Official text on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), reference articles on accountability, subject rights, records of processing, security, and impact assessments within GDPR scope.
+- **European Data Protection Board (EDPB):** [Guidelines and documents](https://www.edpb.europa.eu/). Useful for studying accountability, consent, rights, and DPIA principles when GDPR applies.
+- **ISO/IEC 27701:** Privacy Information Management Systems; reference for governance, roles, records, and controls. Verify current applicable standard version.
+- **ISO/IEC 27001:** Reference for document controls, accountability, evidence, and ISMS audits; does not substitute for privacy obligations.
+- **ISO/IEC 29134:** Guidelines for privacy impact assessment; reference for scenarios, outcomes, safeguards, and implementation evidence.
+- **Vietnam:** Reconcile against the Personal Data Protection Law, implementing decrees, and sector regulations **in force at processing time**, matching data types, organizational roles, and deployment regions.
 
-Các tài liệu này hỗ trợ nghiên cứu và xây dựng thực hành. Không có một **biểu mẫu bằng chứng hoặc ngưỡng “PASS” phổ quát** tự động kết luận tổ chức đã tuân thủ mọi yêu cầu pháp lý.
+These references support study and practice development. No **universal evidence template or “PASS” threshold** automatically confirms compliance with all legal mandates.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bằng chứng tuân thủ không phải bộ sưu tập tài liệu mà là chuỗi kiểm chứng có trách nhiệm.** Hãy nối **yêu cầu áp dụng → chính sách → mục tiêu kiểm soát → thiết kế/triển khai → kết quả vận hành → đánh giá → kết luận có phạm vi**, với ID, phiên bản, thời gian, nguồn, người chịu trách nhiệm và các giới hạn rõ ràng. Phải nhận diện bằng chứng **thiếu, lỗi thời, mâu thuẫn hoặc chứng minh control thất bại**, không dùng một screenshot, ticket DONE hay chữ ký để khẳng định hoạt động thực tế đã hoàn tất. Privacy by Design yêu cầu **chính kho bằng chứng cũng được tối thiểu hóa, phân quyền, giữ đúng thời hạn và không tái sử dụng ngoài mục đích**, giúp tổ chức vừa giải trình trung thực vừa bảo vệ dữ liệu cá nhân.
+**Compliance evidence is not a document pile—it is an accountable verification chain.** Connect **applicable requirements → policies → control objectives → design/implementation → operational outcomes → assessment → scoped conclusions**, with explicit IDs, versions, timestamps, sources, owners, and limitations. Detect **missing, stale, contradictory, or failed-control** evidence rather than using one screenshot, DONE ticket, or signature to claim live operations are complete. Privacy by Design requires **minimizing, access-controlling, time-bounding, and purpose-limiting the evidence store itself**, enabling organizations both to demonstrate accountability honestly and to protect personal data.

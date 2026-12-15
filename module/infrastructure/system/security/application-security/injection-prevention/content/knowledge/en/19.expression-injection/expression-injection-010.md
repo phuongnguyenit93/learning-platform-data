@@ -1,30 +1,30 @@
-# Expression timeout: giới hạn thời gian đánh giá biểu thức để giảm rủi ro injection và DoS
+# Expression timeout: limiting expression evaluation time to reduce injection and DoS risks
 
-Một ứng dụng có thể đánh giá **biểu thức** để tính chiết khấu, lọc dữ liệu, quyết định quyền, xử lý template, tìm kiếm theo regex hoặc thực hiện rule trong workflow. Những biểu thức ấy đôi khi do backend định nghĩa, đôi khi được tạo từ JSON, file cấu hình, công thức đã lưu hoặc nội dung do người dùng nhập.
+An application may evaluate **expressions** to compute discounts, filter data, decide permissions, process templates, search via regex, or execute workflow rules. Those expressions are sometimes defined by the backend, and sometimes built from JSON, config files, stored formulas, or user-entered content.
 
-Nếu dữ liệu không tin cậy bị biến thành cú pháp của expression engine, ứng dụng có thể mắc **expression injection**: biểu thức tính toán bị thay đổi, truy cập hàm/thuộc tính ngoài ý định, thực hiện thao tác có side effect hoặc làm quá tải CPU, bộ nhớ và các tài nguyên phụ thuộc. Ngay cả khi một biểu thức nằm trong ngôn ngữ được cho phép, việc đánh giá vẫn có thể rất tốn kém.
+If untrusted data is turned into syntax for an expression engine, the application can suffer **expression injection**: calculations altered, unintended functions/properties accessed, side-effecting operations invoked, or CPU, memory, and dependent resources overloaded. Even when an expression stays within the allowed language, evaluating it can still be very expensive.
 
-**Expression timeout** là cơ chế đặt **ngân sách thời gian hữu hạn** cho một lần đánh giá biểu thức và xử lý có kiểm soát khi ngân sách hết. Nó là lớp **giảm thiểu ảnh hưởng** đối với biểu thức chạy lâu, treo hoặc tiêu thụ tài nguyên. Nhưng một timeout không tự chặn code injection, không xóa quyền mà engine đã có, không bảo đảm ngắt được tác vụ CPU-bound và không hoàn tác những side effect đã xảy ra.
+**Expression timeout** is a mechanism placing a **finite time budget** on a single expression evaluation and handling expiration safely. It is a **mitigation layer** against long-running, hanging, or resource-intensive expressions. However, a timeout does not block code injection on its own, does not remove privileges the engine already holds, cannot guarantee interrupting CPU-bound tasks, and cannot undo side effects that already occurred.
 
-Bài này thuộc chương **Expression injection** của module phòng chống injection. Trọng tâm là thiết kế timeout đúng theo **trust boundary** và **khả năng hủy của runtime**, kết hợp với AST/DSL allowlist, giới hạn độ phức tạp, cách ly tiến trình, quyền tối thiểu, retry budget, quan sát và kiểm thử an toàn.
+This lesson belongs to the **Expression injection** chapter of the injection prevention module. The focus is designing timeouts aligned with **trust boundaries** and **runtime cancellation capabilities**, combined with AST/DSL allowlists, complexity limits, process isolation, least privilege, retry budgets, observability, and safe testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa **request timeout**, **evaluation timeout**, **deadline**, **CPU time**, **wall-clock time** và **resource quota**.
-- Chỉ ra vì sao **timeout trả lỗi cho client không đồng nghĩa evaluator đã dừng**.
-- Xác định những bước parse, compile, evaluate, gọi helper, truy vấn dữ liệu và serialize output cần nằm trong một ngân sách tổng.
-- Thiết kế **absolute deadline** truyền qua các bước xử lý, tránh cấp lại toàn bộ thời gian sau mỗi lần retry.
-- Nhận diện cancellation **cooperative** và **preemptive**, khả năng hủy thread so với khả năng kết thúc tiến trình riêng.
-- Áp dụng mô hình worker process cô lập và xử lý timeout có kiểm soát trên Python, Node.js hoặc JVM, hiểu rõ giới hạn từng cách.
-- Kết hợp timeout với **DSL/AST giới hạn**, độ dài, depth, node count, step count, quota bộ nhớ và quyền hệ điều hành.
-- Viết các ca kiểm thử chứng minh không chỉ HTTP response đúng mà **tác vụ thực sự được dừng hoặc cô lập**, không tạo side effect và không làm nghẽn pool.
-- Phân biệt expression timeout với phòng ngừa **SSTI, regex ReDoS, SQL/NoSQL injection** và các lỗ hổng truy cập dữ liệu.
+- Explain the differences among **request timeout**, **evaluation timeout**, **deadline**, **CPU time**, **wall-clock time**, and **resource quota**.
+- Show why **returning a timeout error to the client does not mean the evaluator stopped**.
+- Identify how parse, compile, evaluate, helper calls, data queries, and output serialization fit within one overall budget.
+- Design **absolute deadlines** propagated across processing steps, avoiding resetting the full budget on each retry.
+- Distinguish **cooperative** vs. **preemptive** cancellation, and thread interruption vs. terminating a separate process.
+- Apply isolated worker processes and controlled timeout handling in Python, Node.js, or the JVM, understanding each approach's limits.
+- Combine timeouts with **bounded DSLs/ASTs**, length, depth, node count, step count, memory quotas, and OS privileges.
+- Write test cases proving not only the right HTTP response, but that **tasks genuinely stop or stay isolated**, trigger no side effects, and do not exhaust pools.
+- Distinguish expression timeouts from preventing **SSTI, regex ReDoS, SQL/NoSQL injection**, and data-access flaws.
 
-## 2. Expression injection và timeout giải quyết hai vấn đề khác nhau
+## 2. Expression injection and timeouts solve two different problems
 
-Giả sử API cho phép client gửi một biểu thức:
+Suppose an API lets clients send an expression:
 
 ~~~json
 {
@@ -32,9 +32,9 @@ Giả sử API cho phép client gửi một biểu thức:
 }
 ~~~
 
-Nếu backend đưa chuỗi trực tiếp vào một evaluator có thể gọi hàm hoặc truy cập object runtime, người dùng có thể tác động tới **cú pháp được thực thi**. Đây là vấn đề **ràng buộc quyền và khả năng của ngôn ngữ**, không phải riêng vấn đề thời gian.
+If the backend feeds the string straight into an evaluator capable of calling functions or accessing runtime objects, users can influence **the executed syntax**. That is an issue of **constraining language privileges and capabilities**, not solely a timing issue.
 
-Trong một hệ thống khác, API nhận JSON rule có cấu trúc:
+In another system, the API accepts a structured JSON rule:
 
 ~~~json
 {
@@ -44,114 +44,114 @@ Trong một hệ thống khác, API nhận JSON rule có cấu trúc:
 }
 ~~~
 
-Backend tự xử lý bằng phép so sánh có kiểu, không dùng generic evaluator. Rủi ro injection nhỏ hơn nhiều, nhưng một rule lớn gồm hàng nghìn nút lồng nhau hoặc gọi nhiều phép tính vẫn có thể gây quá tải nếu không giới hạn kích thước.
+The backend processes it with typed comparisons rather than a generic evaluator. Injection risk is much lower, yet a massive rule with thousands of nested nodes or heavy computations can still cause overload without size bounds.
 
-Hai nhóm phòng vệ cần triển khai song song:
+Two defense groups must run in parallel:
 
-| Mối đe dọa | Câu hỏi | Kiểm soát trọng tâm |
+| Threat | Question | Core control |
 | --- | --- | --- |
-| **Expression injection** | Input có trở thành cú pháp, function call hoặc property path không? | Không dùng generic eval; bind data; grammar và AST allowlist |
-| **Unauthorized capability** | Expression có đọc secret, file, network, DB hoặc gọi method không? | Context tối thiểu, function allowlist, sandbox, least privilege |
-| **Resource exhaustion** | Expression có chạy lâu, tạo dữ liệu lớn hoặc làm treo worker không? | Complexity budget, execution deadline, CPU/memory/process limits |
-| **Business logic abuse** | Rule có quyết định quyền hoặc hành động ngoài policy không? | Authorization độc lập, giới hạn loại rule và side effect |
-| **Partial side effects** | Khi timeout, dữ liệu có thể đã bị thay đổi không? | Transaction, idempotency, tách pure evaluation khỏi action |
+| **Expression injection** | Does input become syntax, function calls, or property paths? | Avoid generic eval; bind data; grammar and AST allowlists |
+| **Unauthorized capability** | Can the expression read secrets, files, network, DB, or call methods? | Minimal context, function allowlist, sandbox, least privilege |
+| **Resource exhaustion** | Can the expression run long, allocate huge data, or hang workers? | Complexity budget, execution deadline, CPU/memory/process limits |
+| **Business logic abuse** | Can rules decide permissions or actions outside policy? | Independent authorization, constrain rule types and side effects |
+| **Partial side effects** | On timeout, might data already be modified? | Transactions, idempotency, separate pure evaluation from actions |
 
-**Timeout không phải sanitizer.** Nếu evaluator đủ quyền để làm một thao tác nguy hiểm trong vài mili-giây, việc đặt thời gian 500 ms không ngăn hành động đó.
+**A timeout is not a sanitizer.** If an evaluator holds privileges to execute a dangerous operation in a few milliseconds, a 500 ms limit will not stop that action.
 
-## 3. Phân biệt các loại giới hạn thời gian
+## 3. Distinguishing types of time limits
 
-Thuật ngữ **timeout** có thể mô tả nhiều cơ chế khác nhau. Cần gọi đúng tên và nêu rõ điều gì xảy ra khi hết hạn.
+The term **timeout** can describe multiple mechanisms. Name each accurately and specify what happens when it expires.
 
-| Cơ chế | Đo điều gì? | Thường áp ở đâu? | Giới hạn |
+| Mechanism | What does it measure? | Where is it typically applied? | Limitation |
 | --- | --- | --- | --- |
-| **Request timeout** | Thời gian request được chờ | HTTP server, gateway | Client hết chờ nhưng job nền có thể vẫn chạy |
-| **Queue timeout** | Thời gian chờ nhận worker | Task queue | Không tính riêng CPU khi đang chạy |
-| **Evaluation timeout** | Thời gian dành cho evaluator | Rule engine, expression worker | Có thể chỉ là timeout chờ kết quả |
-| **Wall-clock deadline** | Thời gian trôi qua từ mốc đến hạn | Toàn bộ request/job | Bao gồm chờ I/O, scheduler và queue |
-| **CPU time limit** | Thời gian CPU thực sự đã tiêu thụ | OS/process/container | Không giới hạn mọi thời gian chờ I/O |
-| **DB statement timeout** | Thời gian một truy vấn database được phép chạy | SQL/NoSQL service | Không bao trùm evaluator tại application |
-| **RPC/client timeout** | Thời gian chờ dịch vụ phụ thuộc | HTTP/DB clients | Hủy ở client không nhất thiết hủy side effect server |
-| **Memory/process quota** | Bộ nhớ hoặc số tiến trình | cgroups, Job Objects, sandbox | Không trực tiếp thay thế deadline |
+| **Request timeout** | How long a request waits | HTTP server, gateway | Client stops waiting while background job may keep running |
+| **Queue timeout** | Time waiting for a worker | Task queue | Does not bound CPU once running |
+| **Evaluation timeout** | Time allotted to evaluator | Rule engine, expression worker | May only be a wait timeout for results |
+| **Wall-clock deadline** | Elapsed time until due timestamp | Entire request/job | Includes I/O waits, scheduler, and queue time |
+| **CPU time limit** | Actual CPU time consumed | OS/process/container | Does not bound pure I/O wait time |
+| **DB statement timeout** | Allowed runtime of a DB query | SQL/NoSQL service | Does not cover application-side evaluator |
+| **RPC/client timeout** | Time waiting on a dependency | HTTP/DB clients | Client cancel does not automatically cancel server side effects |
+| **Memory/process quota** | Memory or process count | cgroups, Job Objects, sandboxes | Does not directly replace deadlines |
 
-### 3.1. Wall-clock time khác CPU time
+### 3.1. Wall-clock time vs. CPU time
 
-Một biểu thức có thể:
+An expression may:
 
-- Chạy vòng tính toán trên CPU liên tục;
-- Chờ network call của helper;
-- Chờ lock hoặc connection pool;
-- Tạo hàng chục task con;
-- Parse đầu vào lớn;
-- Gọi dịch vụ database đang chậm.
+- Run a tight CPU calculation loop;
+- Wait on a helper's network call;
+- Wait on locks or connection pools;
+- Spawn dozens of subtasks;
+- Parse massive inputs;
+- Call a slow database service.
 
-**Wall-clock deadline** nhận thấy tất cả khoảng thời gian trôi qua. **CPU time** chỉ phản ánh CPU đã sử dụng theo cơ chế đo. Một tác vụ chờ I/O có wall-clock rất lớn nhưng dùng ít CPU; một tác vụ bận tính toán có thể nhanh chóng tiêu hết cả hai.
+**Wall-clock deadlines** count all elapsed time. **CPU time** reflects only CPU cycles used per the measurement mechanism. An I/O-bound task accumulates long wall-clock time with minimal CPU; a compute-busy task quickly burns both.
 
-Nếu yêu cầu là “trả kết quả trong tối đa 700 ms”, dùng **wall-clock deadline**. Nếu mục tiêu là “không được đốt quá nhiều CPU”, cần thêm **CPU quota** hoặc giới hạn thực thi của worker.
+If the requirement is "respond within at most 700 ms," use a **wall-clock deadline**. If the goal is "do not burn excessive CPU," add **CPU quotas** or worker execution limits.
 
-### 3.2. Timeout và deadline
+### 3.2. Timeout vs. deadline
 
-**Timeout tương đối**: cho phép chạy trong 500 ms kể từ khi bắt đầu bước hiện tại.
+**Relative timeout**: allow running for 500 ms starting from the beginning of the current step.
 
-**Deadline tuyệt đối**: toàn bộ thao tác phải hoàn tất trước một mốc thời gian nhất định.
+**Absolute deadline**: the entire operation must complete before a fixed point in time.
 
-Ví dụ:
+Example:
 
 ~~~text
-Tổng ngân sách yêu cầu: 900 ms
+Total request budget: 900 ms
 
 Parse + schema:        30 ms
-Authorization:        20 ms
-Chờ worker:          100 ms
-Evaluation:          400 ms
-Serialize response:   50 ms
-Dự phòng:            300 ms
+Authorization:         20 ms
+Worker wait:          100 ms
+Evaluation:           400 ms
+Serialize response:    50 ms
+Reserve:              300 ms
 --------------------------
-Tổng:                900 ms
+Total:                900 ms
 ~~~
 
-Các giá trị chỉ để minh họa. Nếu sau thời gian chờ worker đã tiêu 600 ms, không nên cho evaluation thêm 900 ms như một request hoàn toàn mới.
+Values are illustrative only. If waiting for a worker already consumed 600 ms, do not grant evaluation another full 900 ms as if it were a brand-new request.
 
-### 3.3. Monotonic clock
+### 3.3. Monotonic clocks
 
-Để đo khoảng thời gian trôi qua, ưu tiên đồng hồ **monotonic** của runtime (ví dụ **time.monotonic()** trong Python, **System.nanoTime()** trong Java hoặc **performance.now()** trong Node.js).
+To measure elapsed durations, prefer the runtime's **monotonic** clock (e.g., **`time.monotonic()`** in Python, **`System.nanoTime()`** in Java, or **`performance.now()`** in Node.js).
 
-Không dựa hoàn toàn vào **wall-clock timestamp** chịu ảnh hưởng chỉnh giờ hệ thống để đo thời gian giữa hai bước trong cùng tiến trình. Khi truyền deadline qua nhiều máy, có thể cần deadline dựa trên timestamp kèm thời gian còn lại và xử lý sai lệch đồng hồ một cách cẩn thận.
+Do not rely solely on **wall-clock timestamps** subject to system clock adjustments when timing between two steps in the same process. When propagating deadlines across machines, pass remaining duration or timestamp-based deadlines while carefully handling clock skew.
 
-## 4. Trust boundary: timeout phải bao quanh đúng sink
+## 4. Trust boundary: timeouts must wrap the exact sink
 
 ~~~mermaid
 flowchart TD
-    A["HTTP/queue/saved rule<br/>dữ liệu không tin cậy"] --> B["Parse, schema, size limit"]
+    A["HTTP/queue/saved rule<br/>untrusted data"] --> B["Parse, schema, size limit"]
     B --> C["Authentication, authorization"]
-    C --> D["Chọn template/DSL đã duyệt<br/>AST allowlist và cost budget"]
-    D --> E["Thiết lập deadline còn lại"]
-    E --> F["Worker với quyền tối thiểu<br/>compile và evaluate"]
-    F --> G["Kiểm tra kết quả, output quota"]
-    G --> H["Trả kết quả có kiểm soát"]
-    E --> X{"Hết deadline?"}
-    X -->|"Có"| Y["Hủy tác vụ hoặc chấm dứt<br/>worker/process cô lập"]
-    Y --> Z["Dọn tài nguyên, audit,<br/>không retry nâng quyền"]
-    F -.-> I["Helper: DB, network,<br/>regex, file, template"]
+    C --> D["Select approved template/DSL<br/>AST allowlist and cost budget"]
+    D --> E["Compute remaining deadline"]
+    E --> F["Least-privilege worker<br/>compile and evaluate"]
+    F --> G["Validate result, output quota"]
+    G --> H["Return controlled result"]
+    E --> X{"Deadline exceeded?"}
+    X -->|"Yes"| Y["Cancel task or terminate<br/>isolated worker/process"]
+    Y --> Z["Clean resources, audit,<br/>no privilege-escalating retry"]
+    F -.-> I["Helpers: DB, network,<br/>regex, file, template"]
     I -.-> X
 ~~~
 
-Các điểm cần review:
+Points to review:
 
-1. **Dữ liệu bắt nguồn từ đâu?** Request, saved formula, webhook, config hay queue đều có thể không tin cậy.
-2. **Ai quyết định grammar?** Người dùng chỉ chọn enum/value, hay gửi hẳn expression string?
-3. **Có compile trước khi tính timeout không?** Parser/optimizer cũng có thể rất tốn tài nguyên.
-4. **Engine có gọi helper ngoài không?** DB/network/helper riêng phải có timeout và quyền độc lập.
-5. **Khi request hết hạn, process đánh giá còn chạy không?**
-6. **Có giới hạn output và bộ nhớ không?** Expression có thể tạo kết quả khổng lồ rất nhanh.
-7. **Điều kiện tenant/owner có bị bỏ qua nếu timeout/fallback không?**
+1. **Where does data originate?** Requests, saved formulas, webhooks, configs, or queues can all be untrusted.
+2. **Who dictates grammar?** Do users only pick enums/values, or submit full expression strings?
+3. **Does compilation happen before the timeout?** Parsers/optimizers can also be very resource-intensive.
+4. **Does the engine call external helpers?** DB/network/custom helpers need independent timeouts and permissions.
+5. **When the request expires, does the evaluation process keep running?**
+6. **Are output and memory bounded?** Expressions can generate gigantic outputs very quickly.
+7. **Are tenant/owner constraints skipped on timeout/fallback?**
 
-**Đặt timeout ở reverse proxy chỉ chặn thời gian client được chờ.** Nếu backend vẫn tiếp tục đánh giá sau khi proxy trả lỗi, worker pool có thể bị nghẽn và tài nguyên vẫn bị tiêu thụ.
+**Setting a timeout at the reverse proxy only caps how long the client waits.** If the backend keeps evaluating after the proxy returns an error, worker pools can saturate and resources remain consumed.
 
-## 5. Nguyên tắc ưu tiên: giảm sức mạnh của expression trước
+## 5. Priority principle: reduce expression power first
 
-Một evaluator an toàn nên bắt đầu bằng **khả năng tối thiểu**, không bắt đầu bằng “cho user viết bất kỳ code nào nhưng timeout ngắn”.
+A safe evaluator should start with **minimal capabilities**, not "let users write any code with a short timeout."
 
-### 5.1. Dùng typed operation nếu chỉ cần phép toán đơn giản
+### 5.1. Use typed operations if only simple arithmetic is needed
 
 ~~~json
 {
@@ -161,7 +161,7 @@ Một evaluator an toàn nên bắt đầu bằng **khả năng tối thiểu**,
 }
 ~~~
 
-Backend có thể xử lý trực tiếp:
+The backend can handle this directly:
 
 ~~~typescript
 function calculate(
@@ -199,11 +199,11 @@ function calculate(
 }
 ~~~
 
-**Lưu ý:** TypeScript union type chỉ có hiệu lực ở compile time. JSON từ mạng cần được validate runtime theo schema để không nhận object, null, string hoặc tên operation tùy ý.
+**Note:** TypeScript union types apply only at compile time. Network JSON must be runtime-validated against a schema so arbitrary objects, nulls, strings, or operation names are rejected.
 
-Ví dụ không gọi **eval/new Function**, vì thế input không có cơ hội trở thành JavaScript grammar. Với ba phép đơn giản này, timeout cho mỗi phép tính thường không cần thiết; request-level budget và giới hạn tài nguyên vẫn hữu ích ở cấp service.
+This example never calls **`eval`/`new Function`**, so input has no path to become JavaScript grammar. With these three simple operations, per-operation timeouts are usually unnecessary; request-level budgets and resource caps still help at the service layer.
 
-### 5.2. Rule có cấu trúc tốt hơn chuỗi expression tự do
+### 5.2. Structured rules beat free-form expression strings
 
 ~~~json
 {
@@ -222,106 +222,106 @@ Ví dụ không gọi **eval/new Function**, vì thế input không có cơ hộ
 }
 ~~~
 
-Một DSL JSON có thể cho phép đúng những trường và toán tử đã được server công bố. Với dạng này, cần kiểm tra:
+A JSON DSL can expose strictly server-published fields and operators. For this form, validate:
 
-- Loại node **all/any/comparison**;
-- Tổng số node và độ sâu;
-- Danh sách field theo quyền;
-- Toán tử tương ứng kiểu field;
-- Kiểu, precision và range của value;
-- Chi phí ước tính và số phần tử mảng;
-- Hành động mà kết quả rule được phép kích hoạt.
+- Node types **`all`/`any`/`comparison`**;
+- Total node count and depth;
+- Permission-scoped field list;
+- Operators matching field types;
+- Value types, precision, and ranges;
+- Estimated cost and array element counts;
+- Actions the rule result may trigger.
 
-**Deadline chỉ là hàng rào sau cùng:** ngay cả AST đúng schema vẫn cần giới hạn công việc; nhưng AST allowlist giúp loại bỏ các năng lực khó kiểm soát như gọi hàm, truy cập thuộc tính tự do hoặc eval lồng nhau.
+**Deadlines are only a last line of defense:** even schema-valid ASTs need work limits, yet AST allowlists eliminate hard-to-control capabilities like function calls, arbitrary property access, or nested eval.
 
-## 6. Các mức cost budget cho expression
+## 6. Cost budget tiers for expressions
 
-Một ngôn ngữ biểu thức nhỏ cho phép kiểm soát chi phí ngay từ cấu trúc, trước khi cần ngắt tiến trình.
+A small expression language lets you bound cost structurally before ever needing to kill a process.
 
-| Ngân sách | Ví dụ minh họa | Ý nghĩa |
+| Budget | Illustrative example | Purpose |
 | --- | --- | --- |
-| Input byte length | Tối đa 4 KiB | Chặn payload cực lớn trước parser |
-| AST node count | Tối đa 100 node | Giới hạn độ lớn cây |
-| AST depth | Tối đa 12 tầng | Hạn chế recursion/nesting |
-| Evaluation steps | Tối đa 1.000 bước | Giới hạn công việc interpreter tự triển khai |
-| Value size | Tối đa 128 ký tự mỗi string | Hạn chế phép so sánh/transform |
-| Collection size | Tối đa 50 phần tử | Ngăn nhân chi phí qua vòng lặp |
-| Numeric magnitude | Trong range nghiệp vụ | Tránh số trung gian quá lớn |
-| Regex pattern | Chỉ literal/prefix hoặc regex DSL hạn chế | Giảm ReDoS |
-| External calls | Mặc định 0 | Không đưa IO vào evaluator thuần |
-| Result bytes | Tối đa 16 KiB | Không tạo output vô hạn |
-| Wall-clock budget | Ví dụ 200 ms cho một job nhỏ | Cắt tác vụ chậm |
-| CPU/memory budget | Theo worker và hạ tầng | Giảm tác động lên service khác |
+| Input byte length | Max 4 KiB | Block huge payloads before parser |
+| AST node count | Max 100 nodes | Limit tree size |
+| AST depth | Max 12 levels | Constrain recursion/nesting |
+| Evaluation steps | Max 1,000 steps | Cap custom interpreter work |
+| Value size | Max 128 chars per string | Limit comparison/transform cost |
+| Collection size | Max 50 elements | Prevent multiplicative loop cost |
+| Numeric magnitude | Within business range | Avoid oversized intermediates |
+| Regex pattern | Literal/prefix only or restricted regex DSL | Reduce ReDoS |
+| External calls | Default 0 | Keep I/O out of pure evaluators |
+| Result bytes | Max 16 KiB | Prevent unbounded output |
+| Wall-clock budget | E.g., 200 ms for a small job | Cut off slow tasks |
+| CPU/memory budget | Per worker and infrastructure | Limit impact on other services |
 
-Các giá trị đều là **ví dụ**, không phải tiêu chuẩn cứng. Cần đo trên dữ liệu, runtime và hạ tầng thật để chọn budget thích hợp.
+All numbers are **examples**, not rigid standards. Measure against real data, runtimes, and infrastructure to choose appropriate budgets.
 
-### 6.1. Chi phí không luôn tỷ lệ với số node
+### 6.1. Cost does not always scale linearly with node count
 
-Một AST chỉ gồm một node **regexMatch** có thể rất chậm nếu pattern và input xấu. Một node **fetchAllCustomers** có thể trả hàng triệu bản ghi. Một phép lũy thừa có thể tạo số cực lớn.
+An AST with just a single **`regexMatch`** node can run very slowly given an adversarial pattern and input. A single **`fetchAllCustomers`** node can return millions of rows. A single exponentiation can produce enormous numbers.
 
-Vì vậy, đếm node **không thay thế** việc kiểm soát chức năng của từng node. Nên từ chối các operation không cần, đặt hạn mức riêng cho hàm phức tạp, tránh IO trong evaluator và đo chi phí trên môi trường thực.
+Therefore, counting nodes **does not replace** controlling what each node can do. Reject unneeded operations, set dedicated caps on complex functions, keep I/O out of evaluators, and measure cost in real environments.
 
-### 6.2. Complexity limit nên fail closed
+### 6.2. Complexity limits should fail closed
 
-Khi parser phát hiện expression vượt độ sâu hoặc số node cho phép:
+When the parser detects an expression exceeding permitted depth or node count:
 
 ~~~text
-Input → parse giới hạn → AST vượt quota
+Input → bounded parse → AST exceeds quota
                          → REJECT
-                         → không gọi evaluator khác
+                         → never call another evaluator
 ~~~
 
-Không tự động chuyển sang **generic eval**, sandbox nới quyền hoặc một chế độ “compatibility” chỉ vì rule cũ không vượt qua giới hạn. Nếu cần migration, hãy xây quy trình chuyển đổi dữ liệu theo version và review riêng.
+Never automatically fall back to **generic eval**, a relaxed sandbox, or a "compatibility" mode merely because an old rule failed limits. If migration is needed, build a versioned, reviewed data-migration process.
 
-## 7. Hủy hợp tác và hủy cưỡng bức
+## 7. Cooperative vs. preemptive cancellation
 
 ### 7.1. Cooperative cancellation
 
-Evaluator có thể kiểm tra một tín hiệu **cancelled** hoặc **deadline exceeded** ở những checkpoint:
+An evaluator can poll a **cancelled** or **deadline exceeded** signal at checkpoints:
 
 ~~~text
-for mỗi node AST:
-    nếu đã quá deadline → hủy
-    nếu đã quá step budget → hủy
-    xử lý node được allowlist
+for each AST node:
+    if deadline exceeded → cancel
+    if step budget exceeded → cancel
+    process allowlisted node
 ~~~
 
-Đây là **cooperative cancellation**: chương trình tự kiểm tra điều kiện dừng. Nó hoạt động tốt khi mỗi bước bị giới hạn và không có phép toán đơn lẻ treo quá lâu.
+This is **cooperative cancellation**: the program checks its own stop condition. It works well when each step is bounded and no single operation hangs for long.
 
-Nhưng nếu một node gọi regex engine backtracking, native library hoặc network helper không hợp tác, thread có thể bị kẹt trước khi quay lại checkpoint.
+However, if one node invokes a backtracking regex engine, native library, or uncooperative network helper, the thread may stall before returning to a checkpoint.
 
 ### 7.2. Preemptive termination
 
-Một **worker process riêng** có thể bị hệ điều hành kết thúc khi hết budget. Điều này giúp khoanh vùng tác vụ không hợp tác tốt hơn việc chỉ chờ hoặc gửi cờ cancellation trong cùng thread.
+A **separate worker process** can be terminated by the OS when its budget expires. This isolates uncooperative tasks far better than merely waiting or setting a cancellation flag in the same thread.
 
-Tuy nhiên:
+However:
 
-- Kết thúc process không tự hoàn tác file đã ghi hoặc HTTP request đã gửi.
-- Một process có thể tạo thêm child/grandchild; chỉ kill parent chưa chắc dọn được toàn bộ.
-- Resource cleanup có thể không chạy đầy đủ khi bị kill cưỡng bức.
-- Worker có thể chia sẻ database credentials hoặc filesystem; phải giảm quyền trước khi xử lý input.
-- Tạo process cho từng request có overhead; production có thể cần prewarmed worker pool và cơ chế thay thế worker bị timeout.
+- Terminating a process does not undo files written or HTTP requests already sent.
+- A process may spawn child/grandchild processes; killing only the parent may not clean up everything.
+- Cleanup handlers may not run fully upon forced termination.
+- Workers may share database credentials or filesystems; drop privileges before handling input.
+- Spawning a process per request adds overhead; production may need a prewarmed worker pool and worker replacement after timeouts.
 
-### 7.3. So sánh thực tế
+### 7.3. Practical comparison
 
-| Cơ chế | Có bảo đảm dừng code CPU-bound không? | Rủi ro còn lại |
+| Mechanism | Guarantees stopping CPU-bound code? | Remaining risk |
 | --- | --- | --- |
-| HTTP timeout | **Không** | Backend có thể tiếp tục |
-| Promise.race timeout | **Không** | Promise bên thua vẫn chạy |
-| Java Future.get(timeout) | **Không** | Chỉ hết chờ; task có thể tiếp tục |
-| Future.cancel(true) | **Không chắc** | Phụ thuộc thread tôn trọng interrupt |
-| AbortSignal | **Phụ thuộc API** | Không ngắt JavaScript đồng bộ đang chiếm event loop |
-| Checkpoint trong AST interpreter | **Có điều kiện** | Một operation đơn lẻ có thể không hợp tác |
-| Terminate dedicated process | **Mạnh hơn cho process đó** | Side effects/descendant/host resources |
-| OS CPU/memory/process limits | **Giảm hậu quả** | Không sửa logic hoặc quyền data |
+| HTTP timeout | **No** | Backend may keep running |
+| Promise.race timeout | **No** | Losing promise continues running |
+| Java Future.get(timeout) | **No** | Only stops waiting; task may continue |
+| Future.cancel(true) | **Uncertain** | Depends on thread honoring interrupts |
+| AbortSignal | **API-dependent** | Does not preempt synchronous JS blocking event loop |
+| Checkpoints in AST interpreter | **Conditionally** | Single operation may be uncooperative |
+| Terminate dedicated process | **Stronger for that process** | Side effects/descendants/host resources |
+| OS CPU/memory/process limits | **Reduces blast radius** | Does not fix logic or data permissions |
 
-**Không dùng từ “hủy thành công” chỉ vì caller đã nhận TimeoutError.** Cần bằng chứng rằng evaluator đã dừng, worker đã được thay thế hoặc tác vụ vẫn bị cô lập và tính vào quota.
+**Never claim "cancelled successfully" just because the caller received a `TimeoutError`.** You need evidence the evaluator stopped, the worker was replaced, or the task stayed isolated and accounted against quotas.
 
-## 8. Python: deadline và step budget cho evaluator AST thuần
+## 8. Python: deadlines and step budgets for a pure AST evaluator
 
-Đối với một evaluator nhỏ do ứng dụng sở hữu, có thể kết hợp **allowlist AST**, **giới hạn số bước** và **monotonic deadline**.
+For a small application-owned evaluator, you can combine an **AST allowlist**, **step limit**, and **monotonic deadline**.
 
-Ví dụ chỉ hỗ trợ số nguyên và phép cộng/trừ/nhân. Nó **không chạy eval() hoặc exec()**:
+Example supporting only integers and addition/subtraction/multiplication. It **never calls `eval()` or `exec()`**:
 
 ~~~python
 import ast
@@ -416,35 +416,35 @@ def safe_evaluate(expression: str, timeout_ms: int = 100) -> int:
     return walk(tree.body, 0)
 ~~~
 
-### 8.1. Điều gì được kiểm soát?
+### 8.1. What is controlled?
 
-- **Không có Name, Attribute, Call, Subscript, Lambda, List hoặc Dict**: chỉ một tập AST node cụ thể được chấp nhận.
-- **Không có exponentiation, division, recursion do user yêu cầu hay function call**.
-- **Độ dài** được kiểm tra trước parser.
-- **Node count và depth** giới hạn độ phức tạp của cây.
-- **Step count** giới hạn lượt xử lý interpreter.
-- **Giá trị số nguyên** bị giới hạn ở mọi bước trung gian.
-- **Deadline monotonic** được kiểm tra trước/sau parse và trong mỗi node.
+- **No `Name`, `Attribute`, `Call`, `Subscript`, `Lambda`, `List`, or `Dict`**: only a specific set of AST nodes is accepted.
+- **No exponentiation, division, user-triggered recursion, or function calls**.
+- **Length** is checked prior to the parser.
+- **Node count and depth** cap tree complexity.
+- **Step count** caps interpreter iterations.
+- **Integer magnitudes** are bounded at every intermediate step.
+- **Monotonic deadline** is checked before/after parsing and at every node.
 
-### 8.2. Vì sao ví dụ này vẫn chưa phải hard timeout?
+### 8.2. Why is this example still not a hard timeout?
 
-Nếu **ast.parse()** hoặc một operation native chiếm CPU rất lâu, checkpoint ở Python chỉ được kiểm tra **sau khi** operation ấy trả về. Tương tự, nếu evaluator được mở rộng để gọi regex hoặc HTTP helper, một bước không hợp tác có thể bỏ qua deadline.
+If **`ast.parse()`** or a native operation hogs CPU for a long time, Python checkpoints only trigger **after** that operation returns. Similarly, if the evaluator is later extended to call regex or HTTP helpers, an uncooperative step can overrun the deadline.
 
-Đây là **soft timeout với bounded DSL**, phù hợp minh họa cho các phép tính đơn giản đã bị giới hạn. Nếu phải xử lý biểu thức phức tạp hoặc engine không tin cậy, cần **dedicated worker process** và resource limits bên ngoài.
+This is a **soft timeout with a bounded DSL**, suitable for illustrating simple constrained arithmetic. If complex expressions or untrusted engines must be handled, a **dedicated worker process** and external resource limits are required.
 
-**Đừng tự dùng signal.alarm() như một lời giải đa nền tảng hoàn chỉnh**: signal handling phụ thuộc Unix/main thread, tương tác native code và timeout ở callback. Một process cô lập dễ xác định ranh giới hơn khi threat model cao.
+**Do not rely on `signal.alarm()` as a complete cross-platform solution**: signal handling depends on Unix/main thread, interacts poorly with native code, and risks callback reentrancy. An isolated process gives clearer boundaries under higher threat models.
 
-## 9. Python: tách evaluator sang một process có thể kết thúc
+## 9. Python: isolating the evaluator into a terminable process
 
-Giả sử công thức phải được đánh giá trong worker khác, còn tiến trình web chỉ chờ trong một khoảng có hạn.
+Suppose formulas must run in a separate worker while the web process waits only for a bounded time.
 
-Ví dụ dưới đây là **kiến trúc minh họa**, không phải production sandbox. Hàm worker chỉ gọi **safe_evaluate()** từ mục 8; không eval mã bất kỳ của người dùng.
+The example below is an **architectural illustration**, not a production sandbox. The worker calls only **`safe_evaluate()`** from section 8; it never evals arbitrary user code.
 
 ~~~python
-# file rule_process.py — minh họa; các hàm đặt ở cấp module
+# file rule_process.py — illustration; functions placed at module top level
 import multiprocessing as mp
 
-# Giả sử evaluator ở mục 8 được đặt trong một module import được.
+# Assumes the evaluator from section 8 resides in an importable module.
 from bounded_expression import safe_evaluate, ExpressionBudgetExceeded
 
 def evaluate_in_child(send_conn, formula: str) -> None:
@@ -480,7 +480,7 @@ def evaluate_with_hard_boundary(formula: str, timeout_s=0.5):
 
             raise TimeoutError("expression deadline exceeded")
 
-        # Kết quả trong ví dụ luôn nhỏ và được gửi một lần.
+        # Result in this example is always small and sent once.
         if not parent_conn.poll(0.1):
             raise RuntimeError("worker exited without result")
 
@@ -501,30 +501,30 @@ if __name__ == "__main__":
     assert result == 35
 ~~~
 
-### 9.1. Ý nghĩa và hạn chế
+### 9.1. Significance and limitations
 
-**Process riêng:** Khi vượt thời gian chờ, parent có thể yêu cầu chấm dứt worker. Điều này mạnh hơn chỉ tạo một thread chờ kết quả.
+**Separate process:** When the wait expires, the parent can terminate the worker. This is stronger than spawning a thread and waiting for results.
 
-**Kết quả nhỏ:** Ví dụ gửi một tuple rất nhỏ qua Pipe. Với payload hoặc stdout lớn, phải thiết kế giao thức IPC có giới hạn byte và không gây deadlock giữa worker gửi và parent chờ join.
+**Small results:** The example sends a tiny tuple over a Pipe. For larger payloads or stdout, design a byte-capped IPC protocol that avoids deadlocks between the sending worker and the joining parent.
 
-**spawn:** Worker được tạo theo cơ chế spawn nên các hàm cần nằm ở cấp module có thể import được. Không được giả định đoạn code có thể chạy nguyên trạng trong notebook hoặc môi trường không hỗ trợ spawn như một module thông thường.
+**`spawn`:** Workers created via spawn require functions to live at importable module top level. Do not assume this runs verbatim inside notebooks or environments lacking standard module import support for `spawn`.
 
-**Chưa phải sandbox:** Child có thể có cùng UID/GID, credential, network và quyền file với parent. Nếu worker được phép chạy biểu thức không tin cậy có khả năng IO, phải tách identity, filesystem, network và quyền ngoài mã Python.
+**Not yet a sandbox:** The child may share the parent's UID/GID, credentials, network, and file permissions. If workers run untrusted I/O-capable expressions, separate identity, filesystem, network, and privileges outside Python.
 
-**Chưa quản lý toàn bộ process tree:** terminate/kill trên worker trực tiếp không chắc xử lý mọi descendant. Cần cgroups, process group/job control hoặc supervisor phù hợp.
+**Does not manage the full process tree:** `terminate`/`kill` on the direct worker may leave descendants running. Use cgroups, process groups/job control, or an appropriate supervisor.
 
-**Process creation overhead:** Production throughput cao nên xem xét pool worker tiền khởi động, giới hạn hàng đợi và cơ chế thay thế worker bị timeout. Không tạo vô hạn process theo số request.
+**Process creation overhead:** High-throughput production should consider a prewarmed worker pool, bounded queues, and replacement of timed-out workers. Never spawn unbounded processes per request.
 
-### 9.2. Không chạy generic Python eval trong worker rồi coi như an toàn
+### 9.2. Do not run generic Python eval inside a worker and call it safe
 
-Một worker có timeout nhưng còn quyền đọc secrets hoặc gọi network vẫn có thể gây hậu quả nhanh chóng. Nếu bài toán chỉ cần số và toán tử hạn chế, hãy dùng **AST interpreter nhỏ**. Nếu sản phẩm thật sự cung cấp **Python code execution**, phải thiết kế thành một dịch vụ chạy code cô lập với quyền, quota và giám sát riêng.
+A worker with a timeout that still holds permissions to read secrets or access the network can cause damage swiftly. If the task needs only bounded numbers and operators, use a **small AST interpreter**. If the product genuinely offers **Python code execution**, build a dedicated isolated code-execution service with separate privileges, quotas, and monitoring.
 
-## 10. Node.js: timeout promise không dừng JavaScript đồng bộ
+## 10. Node.js: promise timeouts do not stop synchronous JavaScript
 
-Một anti-pattern thường thấy:
+A common anti-pattern:
 
 ~~~javascript
-// KHÔNG cung cấp cơ chế dừng workSync().
+// DOES NOT provide a mechanism to stop workSync().
 const timeout = new Promise((_, reject) => {
   setTimeout(() => reject(new Error("timeout")), 200);
 });
@@ -535,46 +535,46 @@ await Promise.race([
 ]);
 ~~~
 
-Nếu **workSync()** chạy một vòng tính toán đồng bộ quá lâu trên cùng event loop, callback **setTimeout** không được thực thi trong thời gian event loop đang bị chiếm. Khi callback chạy được, công việc có thể đã hoàn tất hoặc service đã bị nghẽn.
+If **`workSync()`** runs a long synchronous computation loop on the same event loop, the **`setTimeout`** callback cannot fire while the event loop is blocked. By the time it runs, the task may have finished or stalled the service.
 
-Ngay cả với tác vụ asynchronous, Promise.race chỉ quyết định **promise nào hoàn thành trước**; nó không tự hủy promise hoặc side effect của tác vụ còn lại.
+Even for asynchronous tasks, `Promise.race` only decides **which promise settles first**; it does not cancel the losing promise or its side effects.
 
-### 10.1. AbortController chỉ hỗ trợ API biết hủy
+### 10.1. AbortController only helps cancellation-aware APIs
 
-**AbortController/AbortSignal** giúp truyền tín hiệu cancellation tới các API hỗ trợ. Khi một hàm không kiểm tra signal hoặc đang chạy CPU-bound đồng bộ, tín hiệu không phải preemption.
+**`AbortController`/`AbortSignal`** propagates cancellation signals to supporting APIs. When a function does not check the signal or runs synchronous CPU-bound code, the signal does not preempt it.
 
-Cần xác minh API đích có thật sự hỗ trợ signal và tác vụ dừng ở mức nào. Đối với helper HTTP/DB, phải đặt timeout riêng và cân nhắc khả năng server đã xử lý request trước khi client hủy.
+Verify that target APIs actually honor the signal and to what extent tasks stop. For HTTP/DB helpers, set independent timeouts and account for the possibility the server already processed the request before the client cancelled.
 
-### 10.2. Worker threads không phải sandbox bảo mật
+### 10.2. Worker threads are not a security sandbox
 
-**worker_threads** của Node.js có event loop riêng và có thể giúp di chuyển computation khỏi event loop chính. Một worker thread có thể được terminate ở cấp runtime theo API tương ứng, nhưng nó vẫn ở cùng **process** và có thể chia sẻ quyền hệ điều hành cũng như một số tài nguyên của process.
+Node.js **`worker_threads`** have their own event loops and move computation off the main event loop. A worker thread can be terminated at the runtime level via its API, yet it still lives inside the same **process** and can share OS permissions and certain process resources.
 
-Không coi worker thread là ranh giới bảo mật đủ để chạy JavaScript tùy ý từ user. Nếu threat model gồm code không tin cậy, ưu tiên tiến trình hoặc sandbox có isolation mạnh hơn.
+Do not treat worker threads as a security boundary sufficient to execute arbitrary user JavaScript. If the threat model includes untrusted code, prefer separate processes or stronger sandbox isolation.
 
-### 10.3. Dedicated child process với watchdog
+### 10.3. Dedicated child process with watchdog
 
-Một mô hình tốt hơn để giảm ảnh hưởng lên API service:
+A better model to reduce impact on the API service:
 
 ~~~text
 API process
   -> schema/authorization
-  -> queue giới hạn
-  -> dedicated rule-worker process (quyền thấp)
-  -> watchdog theo deadline
+  -> bounded queue
+  -> dedicated rule-worker process (low privilege)
+  -> watchdog enforcing deadline
       -> success: validate output
-      -> timeout: kết thúc worker và thay thế
-  -> client nhận kết quả hoặc lỗi có kiểm soát
+      -> timeout: terminate worker and replace
+  -> client receives controlled result or error
 ~~~
 
-Một lớp giám sát có thể dùng **child_process.fork()** hoặc **spawn()** với executable tuyệt đối và argument array, không gọi shell với expression string. Child chỉ nhận dữ liệu JSON có schema, không tự động compile chúng bằng **eval**.
+A supervisor layer can use **`child_process.fork()`** or **`spawn()`** with an absolute executable path and argument array, never invoking a shell with expression strings. The child receives only schema-validated JSON data, never compiling it via **`eval`**.
 
-Ví dụ pseudo-code Node.js cho cấu trúc supervision:
+Illustrative Node.js pseudocode for supervision structure:
 
 ~~~javascript
 import { fork } from "node:child_process";
 
-// Minh họa: worker module do backend sở hữu.
-// Có phần setup identity/sandbox ở tầng triển khai.
+// Illustration: backend-owned worker module.
+// Identity/sandbox setup happens at the deployment layer.
 function createWorker() {
   return fork("/opt/app/rule-worker.js", [], {
     cwd: "/opt/app",
@@ -587,19 +587,19 @@ function createWorker() {
 }
 ~~~
 
-Giới hạn kiến trúc:
+Architectural limits:
 
-- **fork** tạo Node.js child process; nó **không tự cấp UID ít quyền**.
-- IPC messages phải được validate cả ở parent và child; không dùng message để quyết định executable hoặc arbitrary code.
-- Worker cần được gắn deadline, cleanup và resource quota; ví dụ trên chỉ cho thấy cách khởi tạo.
-- Không đưa DB/cloud secrets vào **env** nếu worker không cần.
-- Production nên quản lý worker pool, thay worker bị kill, giới hạn concurrency, giám sát lỗi và xử lý kết quả trễ.
+- **`fork`** spawns a Node.js child process; it **does not automatically grant a low-privilege UID**.
+- IPC messages must be validated on both parent and child; never let messages choose executables or arbitrary code.
+- Workers need deadlines, cleanup, and resource quotas; the snippet shows only startup.
+- Omit DB/cloud secrets from **`env`** if the worker does not need them.
+- Production should manage worker pools, replace killed workers, bound concurrency, monitor failures, and discard late results.
 
-**Không có sandbox chỉ nhờ fork()**; quyền thực thi cần được cấu hình qua service/container/runtime.
+**`fork()` alone creates no sandbox**; execution privileges must be configured via the service/container/runtime.
 
-## 11. Java/JVM: Future timeout là timeout chờ, không phải kill thread
+## 11. Java/JVM: Future timeout is a wait timeout, not thread termination
 
-Java thường dùng **ExecutorService** để chạy công việc và **Future.get(timeout)** để giới hạn thời gian caller chờ:
+Java commonly uses **`ExecutorService`** to run work and **`Future.get(timeout)`** to limit how long callers wait:
 
 ~~~java
 import java.util.concurrent.*;
@@ -623,82 +623,82 @@ public final class RuleTimeoutExample {
 }
 ~~~
 
-### 11.1. Cần hiểu đúng Future.cancel(true)
+### 11.1. Understanding `Future.cancel(true)` properly
 
-- **get(timeout)** chỉ chờ đến hạn, không làm task ngừng ngay.
-- **cancel(true)** có thể yêu cầu ngắt thread đang chạy task.
-- Task cần **hợp tác với interruption**; native code, parser, regex hoặc vòng lặp không kiểm tra interrupt có thể vẫn chạy.
-- Không có cơ chế an toàn tổng quát để tùy ý dừng một thread Java trong cùng JVM rồi bảo đảm mọi state nhất quán.
-- Nếu task bỏ qua interruption, pool thread có thể bị giữ mãi và request mới bị nghẽn.
+- **`get(timeout)`** only waits until the deadline; it does not stop the task immediately.
+- **`cancel(true)`** attempts to interrupt the thread running the task.
+- The task must **cooperate with interruption**; native code, parsers, regexes, or loops ignoring interrupts can keep running.
+- There is no safe general mechanism to forcibly stop an arbitrary Java thread inside the same JVM while guaranteeing consistent object state.
+- If tasks ignore interrupts, pool threads remain occupied and new requests stall.
 
-**Không dùng Thread.stop() để “cưỡng bức” dừng mã chưa tin cậy.** Cách đó có thể để lại trạng thái object và lock không nhất quán, không phải sandbox.
+**Never use `Thread.stop()` to "forcibly" halt untrusted code.** Doing so leaves objects and locks in inconsistent states and is not a sandbox.
 
-### 11.2. JVM expression engine và extension functions
+### 11.2. JVM expression engines and extension functions
 
-Các engine như SpEL, OGNL, MVEL, JEXL hoặc template evaluators có thể cho expression truy cập property, method hoặc custom function tùy context. Một expression có thể kết thúc trước timeout nhưng vẫn gây side effect nếu quyền quá rộng.
+Engines like SpEL, OGNL, MVEL, JEXL, or template evaluators may let expressions access properties, methods, or custom functions depending on context. An expression can finish well before timeout yet still cause side effects if privileges are too broad.
 
-Phải:
+Must:
 
-1. Giữ expression template do server sở hữu hoặc sử dụng DSL/AST allowlist.
-2. Bind biến giá trị thay vì nối expression.
-3. Không expose service object, classloader, reflection hoặc helper IO không cần.
-4. Giới hạn node/biểu thức và hàm mở rộng.
-5. Với engine không có cancellation đáng tin, chạy trong **JVM worker process** riêng với OS-level limits.
+1. Keep expression templates server-owned or use a DSL/AST allowlist.
+2. Bind value variables instead of concatenating expressions.
+3. Never expose service objects, classloaders, reflection, or unneeded I/O helpers.
+4. Bound nodes/expressions and extension functions.
+5. For engines lacking reliable cancellation, run inside a separate **JVM worker process** with OS-level limits.
 
-### 11.3. Không dùng cùng thread pool cho tác vụ không kiểm soát
+### 11.3. Do not share one thread pool for uncontrolled tasks
 
-Nếu một pool xử lý cả API quan trọng và expression job, các task bị kẹt có thể chiếm hết thread, gây hiệu ứng domino.
+If a single pool serves both critical APIs and expression jobs, stuck tasks can exhaust every thread, causing a cascading outage.
 
-Cần tách pool/worker queue, đặt capacity và concurrency limit, backpressure và chính sách từ chối sớm. Khi timeout, phải biết task có bị dừng thật hay cần thay thế toàn bộ worker.
+Separate pools/worker queues, set capacity and concurrency limits, add backpressure, and enforce early rejection. On timeout, know whether tasks actually stopped or the entire worker must be replaced.
 
-## 12. Timeout ở expression engine cụ thể
+## 12. Timeouts in specific expression engines
 
-Không phải mọi engine có cùng API timeout hoặc cùng ngữ nghĩa. Khi triển khai, cần đọc tài liệu phiên bản đang dùng và thực nghiệm trên workloads đại diện.
+Not all engines share identical timeout APIs or semantics. When implementing, read docs for the exact version in use and experiment against representative workloads.
 
-| Loại engine | Cách đánh giá | Kiểm soát nên xét |
+| Engine category | Evaluation style | Controls to consider |
 | --- | --- | --- |
-| Rule DSL do ứng dụng tự viết | Duyệt AST | Step/depth/node budget + deadline check |
-| Python expression | ast parser/interpreter | AST allowlist; process isolation nếu không tin cậy |
-| JavaScript expression | JS runtime hoặc DSL | Tránh eval; process/worker isolation |
-| SpEL/OGNL/JEXL | Expression parser + evaluation context | Bind variable, limit context/capability, external timeout |
-| Template engine | Render template, helper/filter | Template source trust, helper allowlist, render budget |
-| Regex engine | Khớp pattern trên input | Giới hạn grammar/dữ liệu, engine và resource budget |
-| XPath/XQuery | Query engine trên XML | Bind variables, hạn chế expression, query timeout nếu có |
-| SQL/NoSQL query | Query plan ở database | Prepared/bind, authorization, statement timeout/index |
-| Search/filter service | Query DSL và index | Parse/query complexity, deadline, result limits |
+| Custom application rule DSL | AST walk | Step/depth/node budgets + deadline checks |
+| Python expression | ast parser/interpreter | AST allowlist; process isolation if untrusted |
+| JavaScript expression | JS runtime or DSL | Avoid eval; process/worker isolation |
+| SpEL/OGNL/JEXL | Expression parser + evaluation context | Variable binding, limit context/capabilities, external timeout |
+| Template engine | Render template, helpers/filters | Trusted template source, helper allowlist, render budget |
+| Regex engine | Pattern match on input | Grammar/data limits, linear engine, and resource budgets |
+| XPath/XQuery | Query engine on XML | Variable binding, restrict expressions, query timeout if available |
+| SQL/NoSQL query | Database query plan | Prepared/bound params, authorization, statement timeout/indexes |
+| Search/filter service | Query DSL and index | Parse/query complexity, deadline, result limits |
 
-**Không tự suy đoán rằng framework có thuộc tính tên timeout thì toàn bộ evaluation đã an toàn.** Một tùy chọn có thể chỉ điều khiển network read, kết quả chờ, truy vấn DB hoặc render I/O, không tác động tới CPU-bound expression loop.
+**Do not assume that because a framework has a property named timeout, all evaluation is safe.** An option might govern only network reads, waiting for results, DB queries, or render I/O without interrupting a CPU-bound expression loop.
 
-### 12.1. Template helper và IO
+### 12.1. Template helpers and I/O
 
-Một template expression gọi helper **lookupProfile(userId)** có thể chờ database lâu hơn render budget. Phải kiểm soát:
+A template expression calling a **`lookupProfile(userId)`** helper can block on the database longer than the render budget. Verify:
 
-- Helper có thuộc allowlist hay không.
-- Profile ID và tenant đã được authorize chưa.
-- Query có timeout và limit riêng không.
-- Cơ chế cancellation có được truyền tới DB client không.
-- Nếu render timeout sau khi helper đã update dữ liệu, có cơ chế rollback hoặc idempotency không.
+- Is the helper in the allowlist?
+- Are profile ID and tenant authorized?
+- Does the query have its own timeout and limit?
+- Is cancellation propagated to the DB client?
+- If rendering times out after a helper mutated data, is there rollback or idempotency?
 
-**Cách ít rủi ro hơn** là tải dữ liệu đã được phân quyền **trước khi render**, sau đó render một context DTO thuần với helper không có IO.
+**A lower-risk approach** is fetching authorized data **before rendering**, then rendering a pure DTO context with I/O-free helpers.
 
-### 12.2. Regex/ReDoS trong biểu thức
+### 12.2. Regex/ReDoS in expressions
 
-Một rule có operator **matches** có thể dùng regular expression. Một pattern ngắn nhưng phức tạp hoặc một input dài có thể tiêu tốn rất nhiều CPU trong engine dùng backtracking.
+A rule with a **`matches`** operator may invoke regular expressions. A short but complex pattern or a long input can burn huge CPU inside backtracking engines.
 
-Để phòng vệ:
+Defenses:
 
-- Nếu cần tìm văn bản literal, tránh regex grammar hoặc escape literal đúng ngữ cảnh.
-- Nếu thực sự hỗ trợ regex, giới hạn dialect và pattern features.
-- Chọn engine phù hợp với bảo đảm hiệu năng mong muốn, ví dụ engine có tính chất tuyến tính cho subset được hỗ trợ.
-- Giới hạn chiều dài input và chi phí của phép match.
-- Chạy trong worker/process có CPU/time limits khi cần.
-- Test trên **đúng regex engine** thực thi ở production.
+- If searching literal text, avoid regex grammar or escape literals appropriately for context.
+- If regex is genuinely supported, restrict dialects and pattern features.
+- Choose an engine matching performance guarantees, such as a linear-time engine for the supported subset.
+- Bound input length and match cost.
+- Run inside workers/processes with CPU/time limits when needed.
+- Test on the **exact regex engine** deployed in production.
 
-**Timeout cho toàn rule có thể không đánh thức được một regex match đang treo trong cùng thread.** Giới hạn grammar và isolation vẫn rất quan trọng.
+**A rule-level timeout might not wake up a regex match stuck in the same thread.** Grammar bounds and isolation remain essential.
 
-## 13. Deadline propagation qua nhiều tầng
+## 13. Deadline propagation across tiers
 
-Một request có thể đi qua:
+A request may traverse:
 
 ~~~text
 API gateway
@@ -709,19 +709,19 @@ API gateway
                   -> response formatter
 ~~~
 
-Nếu mỗi tầng được cấp nguyên **2 giây** độc lập, tổng thời gian có thể vượt xa kỳ vọng. Tệ hơn, một tầng retry sau timeout lại bắt đầu đồng hồ từ đầu.
+If every tier grants an independent **2 seconds**, total latency can far exceed expectations. Worse, a tier retrying after timeout resets the clock from zero.
 
-**Thiết kế tốt hơn:**
+**Better design:**
 
-1. Tại điểm ingress, xác định **overall budget**.
-2. Ghi nhận **deadline** hoặc **remaining budget** theo cơ chế phù hợp.
-3. Trước mỗi bước, tính phần thời gian còn lại.
-4. Mỗi phụ thuộc có timeout **không lớn hơn** phần thời gian còn lại, có margin cho cleanup/response.
-5. Khi hết deadline, từ chối thực hiện công việc mới.
-6. Hủy hoặc cô lập tác vụ đang chạy, dọn connection/process và ghi reason code.
-7. Retry chỉ khi còn ngân sách, với backoff phù hợp và bảo đảm side effect.
+1. At ingress, determine the **overall budget**.
+2. Record the **deadline** or **remaining budget** appropriately.
+3. Before each step, compute remaining time.
+4. Each dependency timeout is **no greater than** remaining time, minus a margin for cleanup/response.
+5. Once deadline expires, refuse starting new work.
+6. Cancel or isolate running work, clean connections/processes, and log reason codes.
+7. Retry only while budget remains, with appropriate backoff and side-effect safety.
 
-### 13.1. Ví dụ tính thời gian còn lại
+### 13.1. Example computing remaining time
 
 ~~~python
 import time
@@ -738,152 +738,152 @@ def process_request():
     if remaining <= 0.05:
         raise TimeoutError("deadline exceeded before evaluation")
 
-    # Gửi tới worker với budget còn lại trừ margin.
+    # Send to worker with remaining budget minus margin.
     return call_rule_worker(timeout_seconds=remaining - 0.05)
 ~~~
 
-**Chú ý:** Đoạn code minh họa cách tính budget, không triển khai đầy đủ worker cancellation hoặc transaction. **call_rule_worker** phải thật sự áp giới hạn và xử lý cancellation, không chỉ dùng tham số timeout để chờ HTTP.
+**Note:** This snippet illustrates budget calculation, not full worker cancellation or transaction handling. **`call_rule_worker`** must genuinely enforce the limit and handle cancellation, rather than using timeout merely to wait on HTTP.
 
-### 13.2. Deadline truyền giữa máy
+### 13.2. Propagating deadlines across machines
 
-Nếu hệ thống truyền timestamp deadline qua RPC, đồng hồ các máy có thể lệch nhau. Một cách triển khai là truyền **remaining duration** hoặc giao thức deadline có chuẩn xác phù hợp, đồng thời luôn kẹp giá trị nhận được vào **ngân sách tối đa của service nội bộ**.
+If timestamps cross RPC boundaries, machine clocks can drift. One approach passes **remaining duration** or uses a well-calibrated deadline protocol while always clamping received values to **internal service maximum budgets**.
 
-Không tin một deadline cực lớn do client gửi. Server phải tự giới hạn thời gian theo policy; client không thể được quyền xin thời gian vô hạn bằng cách thay header.
+Never trust an enormous deadline sent by a client. The server must enforce maximum time per policy; clients cannot grant themselves infinite execution by altering headers.
 
-## 14. Retry, cancellation và side effect
+## 14. Retries, cancellation, and side effects
 
-### 14.1. Một lần timeout có thể đã tạo side effect
+### 14.1. A timeout may have already produced side effects
 
-Giả sử expression engine có helper:
+Suppose an expression engine exposes a helper:
 
 ~~~text
 when condition is true:
   issueRefund(orderId)
 ~~~
 
-Nếu job hết deadline **sau khi helper gửi yêu cầu hoàn tiền**, caller có thể trả timeout trong khi giao dịch vẫn được xử lý. Nếu retry không kiểm soát, hoàn tiền có thể bị thực hiện hai lần.
+If the job hits its deadline **after the helper sent the refund request**, the caller may return a timeout error while the transaction still completes. An uncontrolled retry could issue the refund twice.
 
-**Thiết kế an toàn hơn:**
+**Safer design:**
 
-- Tách **pure expression evaluation** khỏi **side-effect actions**.
-- Evaluation chỉ trả một quyết định dữ liệu có kiểu.
-- Backend kiểm tra authorization trước khi thực hiện action.
-- Side effect sử dụng idempotency key, transaction/outbox hoặc cơ chế nghiệp vụ phù hợp.
-- Khi timeout hoặc trạng thái không rõ, không mặc định retry gây side effect ngay.
-- Có reconciliation để phân biệt “chưa thực hiện” và “đã thực hiện nhưng response thất lạc”.
+- Separate **pure expression evaluation** from **side-effect actions**.
+- Evaluation returns only a typed data decision.
+- The backend verifies authorization before executing actions.
+- Side effects use idempotency keys, transactions/outbox patterns, or appropriate business safeguards.
+- On timeout or ambiguous state, never automatically retry side-effecting steps immediately.
+- Implement reconciliation to distinguish "not executed" from "executed with lost response."
 
-### 14.2. Timeout không rollback tự động
+### 14.2. Timeouts do not roll back automatically
 
-Nếu một expression đã ghi file, update database hoặc gửi HTTP request, kill worker không tự hoàn tác tác động đó. Rollback chỉ có thể áp dụng trong phạm vi transaction hoặc cơ chế bù trừ được thiết kế, và không phải mọi side effect đều rollback được.
+If an expression wrote a file, updated a database, or sent an HTTP request, killing the worker does not undo those effects. Rollback applies only within designed transactions or compensating workflows, and not all side effects are reversible.
 
-Vì thế, **helper có side effect không nên được expose cho biểu thức do user kiểm soát**. Thời gian thực thi là chính sách resource, không phải chính sách quyền hành động.
+Therefore, **side-effecting helpers should not be exposed to user-controlled expressions**. Execution time is a resource policy, not an action-authorization policy.
 
-### 14.3. Lỗi timeout phải fail closed
+### 14.3. Timeout errors must fail closed
 
-Với biểu thức làm điều kiện cấp quyền:
+For expressions gating permissions:
 
 ~~~text
-Rule trả true   -> xét cấp quyền sau khi kiểm tra policy
-Rule trả false  -> từ chối
-Rule bị timeout -> từ chối hoặc trạng thái "không quyết định"
+Rule returns true   -> evaluate granting access after policy checks
+Rule returns false  -> deny
+Rule times out      -> deny or "undecided" state
 ~~~
 
-Không chuyển timeout thành **true** để “trải nghiệm người dùng không bị gián đoạn”. Quyết định xử lý timeout phải phù hợp bài toán, nhưng với authorization/security-sensitive checks, không được mặc định cấp quyền khi không đánh giá được rule.
+Never flip timeouts to **`true`** just to "avoid disrupting user experience." Timeout handling must fit the problem, yet for authorization/security-sensitive checks, never grant access by default when a rule fails to evaluate.
 
-Với tính năng ít rủi ro như gợi ý giao diện, có thể hiển thị giá trị mặc định an toàn. Cần xác định và kiểm thử fallback cho từng use case, không dùng một chính sách chung cho mọi biểu thức.
+For low-risk features like UI suggestions, a safe default value can be shown. Define and test fallback behavior per use case rather than applying one policy globally.
 
-## 15. Resource limits ngoài timeout
+## 15. Resource limits beyond timeouts
 
-### 15.1. CPU, memory và process count
+### 15.1. CPU, memory, and process count
 
-Một biểu thức có thể cấp phát bộ nhớ cực lớn trong thời gian rất ngắn. Timeout 1 giây không ngăn service bị OOM trước khi đồng hồ hết.
+An expression can allocate massive memory in a very short window. A 1-second timeout will not save a service from OOM before the clock runs out.
 
-Giải pháp bao gồm:
+Solutions include:
 
-- **cgroups** trên Linux hoặc **Job Objects** trên Windows;
-- Resource requests/limits trong container và worker quota;
-- Heap/memory limits theo runtime;
-- Giới hạn số tiến trình, thread và file descriptor;
-- Output/result size limits;
-- Queue capacity và concurrency limit;
-- Rate limit theo user, tenant và loại workload.
+- **cgroups** on Linux or **Job Objects** on Windows;
+- Container resource requests/limits and worker quotas;
+- Runtime heap/memory caps;
+- Limits on process, thread, and file descriptor counts;
+- Output/result size caps;
+- Queue capacity and concurrency limits;
+- Rate limits per user, tenant, and workload class.
 
-Một tiến trình quyền thấp vẫn có thể gây DoS. Least privilege cần kết hợp **resource privilege** và **data privilege**.
+Even a low-privilege process can cause DoS. Least privilege must combine **resource privileges** and **data privileges**.
 
-### 15.2. Queue và backpressure
+### 15.2. Queues and backpressure
 
-Nếu 1.000 request đều tạo evaluator job rồi chờ timeout, hệ thống có thể tiêu thụ hết bộ nhớ/worker slots ngay cả khi mỗi job có deadline ngắn.
+If 1,000 requests spawn evaluator jobs waiting for timeouts, the system can exhaust memory/worker slots even with short per-job deadlines.
 
-Thiết kế:
+Design:
 
 ~~~text
 Ingress rate limit
-  -> queue hữu hạn
-     -> worker pool hữu hạn
+  -> bounded queue
+     -> bounded worker pool
         -> timeout / quota
-           -> reject overload trước khi nhận thêm
+           -> reject overload before accepting more
 ~~~
 
-Không tạo queue vô hạn hoặc spawn process không giới hạn. Có thể áp quota theo tenant để một tenant không giữ hết worker của các tenant khác.
+Never create unbounded queues or spawn unlimited processes. Enforce per-tenant quotas so one tenant cannot monopolize workers across other tenants.
 
-### 15.3. Isolated worker và bí mật
+### 15.3. Isolated workers and secrets
 
-Một worker bị timeout có thể đã được điều khiển trong thời gian trước đó. Vì thế worker nên:
+A timed-out worker may have been steered beforehand. Workers should therefore:
 
-- Chạy dưới UID/service identity ít quyền;
-- Không có DB/cloud/admin credentials nếu không cần;
-- Không mount secret hoặc runtime socket nhạy cảm;
-- Không có network egress nếu job chỉ tính toán;
-- Có filesystem read-only và scratch riêng có quota;
-- Có process-group/container lifecycle rõ để dọn descendant;
-- Trả kết quả qua một giao thức IPC được validate.
+- Run under a least-privilege UID/service identity;
+- Hold no DB/cloud/admin credentials unless required;
+- Mount no secrets or sensitive runtime sockets;
+- Have no network egress if jobs are pure computation;
+- Use read-only filesystems and quota-bounded scratch space;
+- Have clear process-group/container lifecycles to clean descendants;
+- Return results over a validated IPC protocol.
 
-**Timeout ngắn không thay thế quyền tối thiểu.** Một biểu thức được cấp quyền mạng/file rộng có thể hoàn thành hành động nguy hiểm trước timeout.
+**Short timeouts do not replace least privilege.** An expression granted broad network/file rights can finish dangerous actions before timing out.
 
-## 16. Chọn mức timeout theo SLO và loại tác vụ
+## 16. Choosing timeout levels per SLO and workload class
 
-Không có một con số đúng cho mọi expression evaluator. Thời gian 100 ms có thể đủ cho rule arithmetic nhỏ nhưng không phù hợp một công thức phân tích dữ liệu lớn có chủ đích.
+No single number fits every expression evaluator. 100 ms may suffice for small arithmetic rules yet fail an intended large data-analysis formula.
 
-Nên xác định:
+Determine:
 
-1. **Workload class:** Rule đơn giản, template render, regex search, XQuery hoặc report.
-2. **SLO tổng:** Thời gian khách hàng chờ cho toàn request, không chỉ evaluator.
-3. **Phân vị latency:** p50, p95, p99 trong dữ liệu và hạ tầng đại diện.
-4. **Tail behavior:** GC pause, cold start, congestion, network delay.
-5. **Safety margin:** Thời gian cho cleanup, serialization, ghi log, trả phản hồi.
-6. **CPU/memory limits:** Những nguồn chi phí không được giải quyết bằng một đồng hồ.
-7. **Failure semantics:** Timeout trả lỗi nào, có retry không, có side effect không.
-8. **Tenant quotas:** Tác vụ đắt tiền không làm nghẽn tài nguyên chung.
+1. **Workload class:** Simple rule, template render, regex search, XQuery, or report.
+2. **Overall SLO:** Total client wait across the request, not just the evaluator.
+3. **Latency percentiles:** p50, p95, p99 on representative data and infrastructure.
+4. **Tail behavior:** GC pauses, cold starts, congestion, network latency.
+5. **Safety margin:** Time for cleanup, serialization, logging, and response.
+6. **CPU/memory limits:** Cost dimensions not controlled by wall clocks alone.
+7. **Failure semantics:** What error timeouts return, retry rules, side effects.
+8. **Tenant quotas:** Expensive tasks must not starve shared resources.
 
-Ví dụ phân tầng chính sách minh họa:
+Illustrative tiered policy example:
 
-| Lớp tác vụ | Thiết kế ưu tiên | Kiểm soát thời gian |
+| Workload class | Preferred design | Timing control |
 | --- | --- | --- |
-| Kiểm tra ngưỡng giá | Typed logic | Request deadline, rất ít CPU |
-| Rule JSON 20 node | AST interpreter bounded | Step count + deadline ngắn |
-| Template email server-owned | Context tối thiểu, helper pure | Render budget + output quota |
-| Regex do user định nghĩa | DSL regex hạn chế hoặc engine phù hợp | Pattern budget + process limits |
-| XQuery báo cáo nội bộ | Query template + bind | Query timeout riêng, limit kết quả |
-| Mã người dùng tự do | Worker sandbox chuyên dụng | Hard deadline + CPU/memory + network isolation |
+| Price threshold check | Typed logic | Request deadline, minimal CPU |
+| 20-node JSON rule | Bounded AST interpreter | Step count + short deadline |
+| Server-owned email template | Minimal context, pure helpers | Render budget + output quota |
+| User-defined regex | Restricted regex DSL or linear engine | Pattern budget + process limits |
+| Internal report XQuery | Query template + binding | Dedicated query timeout, result limit |
+| Arbitrary user code | Dedicated sandboxed worker | Hard deadline + CPU/memory + network isolation |
 
-Không dùng các con số trong ví dụ làm mức mặc định cho production. Chúng cần được hiệu chỉnh theo profile hạ tầng, tập dữ liệu và mức độ rủi ro.
+Do not adopt the numbers in examples blindly as production defaults. Calibrate them to infrastructure profiles, datasets, and risk levels.
 
-## 17. Test oracle: cần chứng minh điều gì sau timeout?
+## 17. Test oracle: what must be proved after a timeout?
 
-Một test timeout đáng tin phải phân biệt:
+A reliable timeout test must distinguish:
 
-- **Caller không còn chờ**;
-- **Evaluator đã nhận cancellation**;
-- **Evaluator đã thực sự dừng**;
-- **Worker không còn giữ tài nguyên**;
-- **Không có side effect ngoài phép**;
-- **Hệ thống có thể tiếp nhận request mới**.
+- **Caller stopped waiting**;
+- **Evaluator received cancellation**;
+- **Evaluator genuinely stopped**;
+- **Worker no longer holds resources**;
+- **No out-of-policy side effects occurred**;
+- **System can still accept new requests**.
 
-Một HTTP 408/504 hoặc exception TimeoutError chỉ chứng minh một phần của chuỗi trên.
+An HTTP 408/504 or a `TimeoutError` exception proves only part of that chain.
 
-### 17.1. Fixture an toàn
+### 17.1. Safe fixtures
 
-Sử dụng một evaluator chỉ có phép cộng/trừ/nhân với các rule giả lập, không có quyền file/network, cùng dữ liệu test:
+Use an evaluator supporting only addition/subtraction/multiplication with simulated rules, zero file/network access, and test data:
 
 ~~~json
 {
@@ -896,114 +896,114 @@ Sử dụng một evaluator chỉ có phép cộng/trừ/nhân với các rule g
 }
 ~~~
 
-Tạo một worker test có thể:
+Build a test worker able to:
 
-- Hoàn thành ngay với giá trị hợp lệ;
-- Chủ động chờ một khoảng ngắn có giới hạn;
-- Giả lập không kiểm tra cancellation bằng một tác vụ cô lập;
-- Trả lỗi parse hoặc vượt AST node budget;
-- Phát kết quả lớn hơn quota dưới môi trường thử nghiệm.
+- Complete immediately on valid values;
+- Deliberately sleep/wait for a short bounded duration;
+- Simulate ignoring cancellation via an isolated task;
+- Return parse errors or exceed AST node budgets;
+- Emit outputs larger than quota inside the test environment.
 
-Không cần thực thi shell thật hoặc đọc bí mật để kiểm tra hành vi timeout.
+There is no need to execute real shells or read secrets to test timeout behavior.
 
-### 17.2. Ma trận kiểm thử
+### 17.2. Test matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| ET-01 | Rule đơn giản, dưới deadline | Kết quả chính xác |
-| ET-02 | Rule vừa đúng ngưỡng thời gian | Chính sách boundary rõ, không race gây sai quyền |
-| ET-03 | Rule vượt deadline | Trả lỗi có kiểm soát, không cấp quyền |
-| ET-04 | AST quá nhiều node | Từ chối trước evaluation |
-| ET-05 | AST quá sâu | Từ chối theo depth budget |
-| ET-06 | String quá dài | Từ chối trước parser |
-| ET-07 | Numeric value rất lớn | Chặn theo range/precision |
-| ET-08 | Toán tử ngoài allowlist | Từ chối, không gọi eval |
-| ET-09 | Function call không được phép | Từ chối dù chạy nhanh |
-| ET-10 | Property path đến secret | Không có khả năng truy cập |
-| ET-11 | Expression chứa syntax của runtime | Được xử lý như dữ liệu hoặc bị từ chối theo grammar |
-| ET-12 | Parser chậm | Budget bao gồm compile/parse |
-| ET-13 | Interpreter cooperative | Kiểm tra deadline tại checkpoint |
-| ET-14 | Operation native không cooperative | Supervisor dừng/cô lập worker |
-| ET-15 | HTTP request timeout | Backend không tiếp tục job vô hạn |
-| ET-16 | Promise.race timeout | Test chứng minh công việc không tự bị hủy |
-| ET-17 | Java Future timeout | Kiểm tra task ngừng hay còn giữ thread |
-| ET-18 | Process timeout | Worker bị terminate/replaced an toàn |
-| ET-19 | Worker có descendant process | Cơ chế supervisor dọn đúng process group |
-| ET-20 | Worker trả kết quả muộn | Bỏ kết quả sau deadline, không áp dụng side effect |
-| ET-21 | Client hủy request | Cancellation đi qua các bước cần thiết |
-| ET-22 | DB/helper call chậm | Timeout phụ thuộc không vượt remaining deadline |
-| ET-23 | Retry sau timeout | Không cấp lại toàn bộ ngân sách |
-| ET-24 | Action đã được phát trước timeout | Không retry gây double action |
-| ET-25 | Authorization rule timeout | Fail closed |
-| ET-26 | Saved rule từ user | Revalidate trên consumer trước evaluation |
-| ET-27 | Rule thuộc tenant B | User tenant A không dùng được context B |
-| ET-28 | Biểu thức tạo output lớn | Output quota chặn trước OOM |
-| ET-29 | 100 job đồng thời trong staging | Queue/concurrency limit áp dụng |
-| ET-30 | Worker pool đầy | Backpressure/reject, không tạo job vô hạn |
-| ET-31 | Process tiêu thụ nhiều CPU | CPU quota hạn chế tác động |
-| ET-32 | Process dùng nhiều bộ nhớ | Memory limit bảo vệ host |
-| ET-33 | Helper gọi network trong sandbox không cần mạng | Egress bị chặn |
-| ET-34 | Worker bị kill | Không giữ credential/FD/socket nhạy cảm |
-| ET-35 | Log lỗi timeout | Không lộ expression/secret/PII |
-| ET-36 | Engine/runtime nâng cấp | Timeout/cancellation regression vẫn PASS |
+| ET-01 | Simple rule under deadline | Accurate result |
+| ET-02 | Rule right at boundary duration | Clear boundary policy, no race causing wrong privilege |
+| ET-03 | Rule exceeds deadline | Controlled error returned, no privilege granted |
+| ET-04 | AST with too many nodes | Rejected prior to evaluation |
+| ET-05 | Overly deep AST | Rejected by depth budget |
+| ET-06 | Overly long string | Rejected prior to parser |
+| ET-07 | Huge numeric value | Blocked by range/precision |
+| ET-08 | Out-of-allowlist operator | Rejected, never eval-ed |
+| ET-09 | Disallowed function call | Rejected even if fast |
+| ET-10 | Property path to secret | Inaccessible |
+| ET-11 | Expression containing runtime syntax | Handled as data or rejected per grammar |
+| ET-12 | Slow parser | Budget covers compile/parse |
+| ET-13 | Cooperative interpreter | Checks deadline at checkpoints |
+| ET-14 | Uncooperative native operation | Supervisor stops/isolates worker |
+| ET-15 | HTTP request timeout | Backend does not run job indefinitely |
+| ET-16 | Promise.race timeout | Test proves work is not auto-cancelled |
+| ET-17 | Java Future timeout | Verifies whether task stops or holds thread |
+| ET-18 | Process timeout | Worker safely terminated/replaced |
+| ET-19 | Worker spawns descendant process | Supervisor cleans up full process group |
+| ET-20 | Worker returns late result | Post-deadline result discarded, no side effect applied |
+| ET-21 | Client cancels request | Cancellation propagates across needed steps |
+| ET-22 | Slow DB/helper call | Dependency timeout never exceeds remaining deadline |
+| ET-23 | Retry after timeout | Does not re-grant full budget |
+| ET-24 | Action emitted prior to timeout | Retry does not double-execute action |
+| ET-25 | Authorization rule timeout | Fails closed |
+| ET-26 | User-saved rule | Revalidated by consumer prior to evaluation |
+| ET-27 | Tenant B rule | Tenant A user cannot use B's context |
+| ET-28 | Expression generating huge output | Output quota blocks prior to OOM |
+| ET-29 | 100 concurrent jobs in staging | Queue/concurrency limits enforced |
+| ET-30 | Worker pool saturated | Backpressure/rejection, no unbounded job growth |
+| ET-31 | CPU-heavy process | CPU quota caps impact |
+| ET-32 | Memory-heavy process | Memory limit protects host |
+| ET-33 | Helper calls network in offline sandbox | Egress blocked |
+| ET-34 | Killed worker | Retains no sensitive credentials/FDs/sockets |
+| ET-35 | Timeout error logs | Leaks no expressions/secrets/PII |
+| ET-36 | Engine/runtime upgrade | Timeout/cancellation regressions still PASS |
 
-### 17.3. Kiểm tra kết quả và side effect
+### 17.3. Verifying outcomes and side effects
 
-Một test có thể kiểm tra:
+A test can assert:
 
 ~~~text
-Input: rule hợp lệ nhưng được cấu hình chờ quá hạn
+Input: valid rule configured to stall past deadline
 Expected response: timeout_error
 
 Expected side effects:
-  Không có record bị thay đổi
-  Không có network call ngoài allowlist
-  Không tạo file ngoài scratch
-  Không có job tiếp tục chạy sau cleanup
-  Worker slot được giải phóng
-  Request tiếp theo vẫn xử lý bình thường
+  No records modified
+  No network calls outside allowlist
+  No files created outside scratch
+  No jobs keep running after cleanup
+  Worker slot freed
+  Subsequent request processes normally
 ~~~
 
-Đối với Java/Node in-process cancellation, một test phải quan sát **worker lifecycle** chứ không chỉ trạng thái Promise/Future.
+For Java/Node in-process cancellation, tests must observe **worker lifecycle** rather than Promise/Future state alone.
 
-**Các trường hợp kiểm thử tốn tài nguyên nên chạy trong môi trường cô lập, có quota và giới hạn thời gian.** Không chạy stress expression hoặc regex nặng trực tiếp lên production.
+**Resource-heavy test cases should run in isolated environments with quotas and time bounds.** Never run stress expressions or heavy regexes directly against production.
 
 ### 17.4. Property-based testing
 
-Sinh expression từ grammar được cho phép và xác minh:
+Generate expressions from the permitted grammar and verify:
 
-- AST được chấp nhận không có node ngoài allowlist.
-- Giá trị trung gian nằm trong range.
-- Tổng bước xử lý không vượt budget.
-- Kết quả bằng reference evaluator thuần trên cùng input.
-- Không nhận helper/path ngoài policy.
-- Khi deadline đã hết, evaluator không bắt đầu bước mới.
-- Mọi trường hợp bị từ chối đều không làm thay đổi dữ liệu/ quyền của tenant.
+- Accepted ASTs contain zero nodes outside the allowlist.
+- Intermediate values stay within range.
+- Total steps never exceed budget.
+- Results match a pure reference evaluator on identical input.
+- No out-of-policy helpers/paths are accepted.
+- Once deadline expires, the evaluator starts no new step.
+- Rejected cases never alter tenant data or permissions.
 
-Property-based tests rất hữu ích nhưng không thay thế kiểm thử khả năng preempt native code hoặc process cleanup.
+Property-based tests are valuable yet do not replace testing native-code preemption or process cleanup.
 
-## 18. Monitoring và xử lý sự cố
+## 18. Monitoring and incident response
 
-### 18.1. Các chỉ số hữu ích
+### 18.1. Useful metrics
 
-Theo dõi:
+Track:
 
-- **evaluation_duration_ms** theo loại expression và version;
-- **compile_duration_ms**, **queue_wait_ms**, **dependency_wait_ms**;
-- Tỷ lệ timeout trên tổng job;
-- Số job bị terminate và số worker phải thay;
-- CPU/memory peak, OOM kills và process count;
-- AST node/depth/step distribution;
-- Tỷ lệ rejection do schema, grammar, quota và authorization;
-- Số timeout theo tenant/endpoint;
-- Số late results và retry attempts;
-- Lỗi cleanup hoặc worker vẫn sống sau deadline.
+- **`evaluation_duration_ms`** by expression type and version;
+- **`compile_duration_ms`**, **`queue_wait_ms`**, **`dependency_wait_ms`**;
+- Timeout rate over total jobs;
+- Terminated jobs and replaced workers count;
+- Peak CPU/memory, OOM kills, and process counts;
+- AST node/depth/step distributions;
+- Rejection rates by schema, grammar, quota, and authorization;
+- Timeouts per tenant/endpoint;
+- Late results and retry attempts;
+- Cleanup failures or workers still alive past deadlines.
 
-Nên phân biệt **timeout do tải hệ thống** với **timeout do expression phức tạp**, vì cách khắc phục khác nhau. Mọi kết luận phải dựa trên dữ liệu quan sát và cấu hình hạ tầng thực tế.
+Distinguish **timeouts caused by system load** from **timeouts caused by complex expressions**, as remediation differs. Base every conclusion on observed telemetry and actual infrastructure config.
 
-### 18.2. Logging an toàn
+### 18.2. Safe logging
 
-Log có thể ghi:
+Logs can record:
 
 ~~~json
 {
@@ -1017,152 +1017,152 @@ Log có thể ghi:
 }
 ~~~
 
-Không ghi nguyên expression hoặc toàn bộ context nếu có PII, token, secret hay thông tin nhạy cảm. Khi cần forensic, dùng retention và access control riêng.
+Avoid logging full expressions or full contexts if they include PII, tokens, secrets, or sensitive details. When needed for forensics, enforce separate retention and access controls.
 
-Không trả stack trace, đường dẫn sandbox, tên hàm nội bộ hoặc chi tiết evaluator cho client.
+Never return stack traces, sandbox paths, internal function names, or evaluator internals to clients.
 
-### 18.3. Cảnh báo timeout hàng loạt
+### 18.3. Alerting on timeout spikes
 
-Tỷ lệ timeout tăng đột biến có thể do:
+Sudden timeout spikes can stem from:
 
-- Một loại rule mới đắt tiền;
-- Phiên bản engine thay đổi;
-- Helper network/database chậm;
-- Worker pool quá nhỏ hoặc queue bị đầy;
-- Regex input gây backtracking;
-- Một tenant gửi quá nhiều job;
-- Lỗi cleanup giữ lại các process cũ.
+- A new expensive rule type;
+- An engine version change;
+- Slow network/database helpers;
+- Undersized worker pools or full queues;
+- Backtracking regex inputs;
+- One tenant flooding jobs;
+- Cleanup bugs leaving stale processes running.
 
-Các response hợp lệ như 408/504 không phải bằng chứng hệ thống đã dừng tiêu hao tài nguyên. Cần xem worker liveness, CPU và pool occupancy.
+Valid responses like 408/504 are not proof the system stopped burning resources. Check worker liveness, CPU, and pool occupancy.
 
-## 19. Những sai lầm thường gặp
+## 19. Common mistakes
 
-### “Đặt 200 ms là hết nguy cơ expression injection”
+### "Setting 200 ms removes expression injection risk"
 
-Không đúng. Một expression có quyền gọi API nhạy cảm có thể hành động rất nhanh. Phòng injection bằng grammar/AST, biến được bind và context tối thiểu; timeout chỉ giảm ảnh hưởng về thời gian.
+Incorrect. An expression privileged to call sensitive APIs can act very fast. Prevent injection via grammar/AST, bound variables, and minimal context; timeouts only bound duration.
 
-### “Promise.race tạo hard timeout cho eval trong JavaScript”
+### "Promise.race creates a hard timeout for eval in JavaScript"
 
-Không. Promise.race không hủy tác vụ thua cuộc; nếu JavaScript đồng bộ chặn event loop thì timer callback cũng không thể chạy đúng lúc.
+False. `Promise.race` does not cancel the losing task; if synchronous JavaScript blocks the event loop, the timer callback cannot even fire on time.
 
-### “Future.get(timeout) đã giết thread Java”
+### "Future.get(timeout) kills the Java thread"
 
-Không. Nó chỉ ngừng chờ; cancel(true) yêu cầu interruption và phụ thuộc code hợp tác. Task không hợp tác có thể vẫn giữ thread.
+False. It only stops waiting; `cancel(true)` requests interruption and relies on cooperative code. Uncooperative tasks can hold threads indefinitely.
 
-### “Kiểm tra deadline sau mỗi node là đủ với mọi ngôn ngữ”
+### "Checking deadline after each node suffices for every language"
 
-Không. Một node có thể gọi regex backtracking, native function hoặc IO không hợp tác. Cần hạn chế loại operation và có process-level isolation khi cần.
+False. A single node can invoke backtracking regexes, native functions, or uncooperative I/O. Restrict operation types and add process-level isolation when needed.
 
-### “Kết thúc child process là mọi tác động đã rollback”
+### "Killing the child process rolls back everything"
 
-Không. File write, HTTP request và DB transaction có thể đã xảy ra. Cần tách pure evaluation khỏi action, dùng idempotency và rollback/reconciliation phù hợp.
+False. File writes, HTTP requests, and DB transactions may have already occurred. Separate pure evaluation from actions, using idempotency and appropriate rollback/reconciliation.
 
-### “Một timeout cho mỗi dependency là đủ”
+### "One timeout per dependency is enough"
 
-Không. Các bước cộng dồn có thể vượt SLO, nhất là khi retry. Cần overall deadline, truyền remaining budget và margin cho cleanup.
+False. Chained steps add up and can breach SLOs, especially with retries. Use an overall deadline, passing remaining budgets and leaving cleanup margins.
 
-### “Timeout ở gateway khiến backend không chạy nữa”
+### "A gateway timeout stops the backend from running"
 
-Không nhất thiết. Gateway trả lỗi không tự chấm dứt worker hoặc cancel DB query. Cần propagation và supervisor.
+Not necessarily. A gateway returning an error does not terminate workers or cancel DB queries. Implement propagation and supervision.
 
-### “Giới hạn số AST node là không cần timeout”
+### "Limiting AST node count removes the need for timeouts"
 
-Không. Một node có thể có chi phí lớn, còn parser/native function có thể treo. AST budget và time/resource budget bổ sung cho nhau.
+False. A single node can be costly, and parsers/native functions can hang. AST budgets and time/resource budgets complement each other.
 
-### “Process riêng luôn là sandbox hoàn chỉnh”
+### "A separate process is always a complete sandbox"
 
-Không. Child có thể kế thừa UID, secrets, FD, network và filesystem. Cần least privilege, isolation và OS quotas phù hợp.
+False. Children can inherit UIDs, secrets, FDs, network, and filesystems. Enforce least privilege, isolation, and OS quotas.
 
-### “Timeout rồi retry với worker quyền cao hơn cho chắc”
+### "On timeout, retry on a higher-privilege worker just to be sure"
 
-Nguy hiểm. Việc fallback có thể phá policy và tạo double side effect. Lỗi timeout nên được xử lý như lỗi/quota exhaustion, không như lý do nâng quyền.
+Dangerous. Falling back breaks policy and risks duplicate side effects. Handle timeouts as failures/quota exhaustion, never as reasons to escalate privileges.
 
-### “Nếu rule dùng để cấp quyền bị timeout thì mặc định true”
+### "If an authorization rule times out, default to true"
 
-Sai đối với security-sensitive decision. Khi không đánh giá được, fail closed hoặc trả trạng thái không quyết định theo policy, không tự cấp quyền.
+Wrong for security-sensitive decisions. When evaluation fails, fail closed or return an undecided status per policy—never auto-grant privileges.
 
-### “Kết quả trễ đến sau timeout vẫn có thể dùng”
+### "Late results arriving after timeout can still be applied"
 
-Không nên áp dụng kết quả trễ vào state hoặc action khi request/job đã hết deadline nếu không có policy đối soát riêng. Cần request/job ID và trạng thái để loại bỏ stale result hoặc xử lý idempotent.
+Never apply stale results to state or actions once a request/job expires unless a dedicated reconciliation policy permits it. Use request/job IDs and state checks to discard stale results or handle idempotently.
 
-## 20. Checklist review triển khai Expression timeout
+## 20. Code review checklist for Expression timeout implementation
 
-- [ ] Đã xác định expression source, engine, grammar, context và capability thực tế.
-- [ ] Không chuyển input chưa tin cậy trực tiếp vào generic eval/exec/Function.
-- [ ] Ưu tiên typed operation hoặc AST/DSL với field/operator/function allowlist.
-- [ ] Có giới hạn input size, AST node count/depth, step count và numeric/collection range.
-- [ ] Timeout bao gồm cả parse/compile/evaluate, không chỉ đợi network response.
-- [ ] Dùng monotonic clock để đo khoảng thời gian trong cùng runtime.
-- [ ] Có overall deadline và remaining budget, không reset khi retry.
-- [ ] Đã phân biệt timeout chờ kết quả với cancellation thật sự.
-- [ ] Với cooperative evaluator, mỗi operation được cho phép đều có chi phí giới hạn.
-- [ ] Với native/CPU-bound/untrusted code, đã xét dedicated worker process.
-- [ ] Có process group/supervisor để dọn child và descendant khi timeout.
-- [ ] Có CPU/memory/process/output limits; queue và concurrency được giới hạn.
-- [ ] Worker không có secret, network, filesystem hoặc service credential ngoài nhu cầu.
-- [ ] Không expose helper có side effect hay dynamic evaluation ngoài policy.
-- [ ] Có timeout riêng cho DB/network/helper và truyền cancellation khi API hỗ trợ.
-- [ ] Timeout trong authorization/security policy được xử lý fail closed.
-- [ ] Side effect được tách khỏi pure evaluation, có transaction/idempotency khi cần.
-- [ ] Không tự retry bằng quyền cao hơn hoặc kéo dài timeout vô hạn.
-- [ ] Context/cache/result giữa tenant được cô lập, late results không bị áp sai.
-- [ ] Regression test đo worker lifecycle và side effects, không chỉ HTTP status.
-- [ ] Có metrics về latency, timeout, node/depth, CPU, OOM, queue, cleanup failure.
-- [ ] Error/log không làm lộ expression, secrets hoặc nội dung cá nhân.
-- [ ] Giới hạn được đo đạc và điều chỉnh trên đúng engine/runtime/hạ tầng.
+- [ ] Identified actual expression source, engine, grammar, context, and capabilities.
+- [ ] Never pass untrusted input straight into generic `eval`/`exec`/`Function`.
+- [ ] Preferred typed operations or AST/DSL with field/operator/function allowlists.
+- [ ] Bounded input size, AST node count/depth, step count, and numeric/collection ranges.
+- [ ] Timeout covers parse/compile/evaluate, not just waiting on network responses.
+- [ ] Monotonic clock used to measure durations within the same runtime.
+- [ ] Overall deadline and remaining budget propagated, never reset on retry.
+- [ ] Distinguished wait timeouts from genuine cancellation.
+- [ ] For cooperative evaluators, every allowed operation has bounded cost.
+- [ ] For native/CPU-bound/untrusted code, evaluated dedicated worker processes.
+- [ ] Process group/supervisor cleans up children and descendants on timeout.
+- [ ] CPU/memory/process/output limits enforced; queues and concurrency capped.
+- [ ] Workers hold no unneeded secrets, network, filesystem, or service credentials.
+- [ ] No side-effecting helpers or dynamic evaluation exposed outside policy.
+- [ ] Independent timeouts for DB/network/helpers, propagating cancellation where APIs support it.
+- [ ] Timeouts in authorization/security policies fail closed.
+- [ ] Side effects separated from pure evaluation, with transactions/idempotency as needed.
+- [ ] No automatic retries with higher privileges or infinite timeout extensions.
+- [ ] Contexts/caches/results isolated across tenants; late results cannot misapply.
+- [ ] Regression tests observe worker lifecycle and side effects, not HTTP status alone.
+- [ ] Metrics cover latency, timeouts, nodes/depth, CPU, OOM, queues, cleanup failures.
+- [ ] Errors/logs leak no expressions, secrets, or personal content.
+- [ ] Limits measured and tuned on the exact engine/runtime/infrastructure.
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-assessment questions
 
-**Câu 1.** Tại sao một expression chạy 10 ms vẫn có thể nguy hiểm dù timeout là 200 ms?
+**Question 1.** Why can an expression running for 10 ms still be dangerous despite a 200 ms timeout?
 
-**Trả lời:** Vì expression injection có thể gây đọc secret, gọi hàm có side effect hoặc thay đổi logic trong thời gian rất ngắn. Timeout không hạn chế capability; phải dùng AST/DSL allowlist, context tối thiểu và authorization.
+**Answer:** Expression injection can read secrets, invoke side-effecting functions, or alter logic very quickly. Timeouts do not restrict capabilities; AST/DSL allowlists, minimal contexts, and authorization are required.
 
-**Câu 2.** So sánh **Future.get(timeout)** với việc kết thúc một worker process riêng.
+**Question 2.** Compare **`Future.get(timeout)`** with terminating a separate worker process.
 
-**Trả lời:** Future.get chỉ giới hạn thời gian caller chờ. cancel(true) yêu cầu interruption nhưng task có thể không hợp tác. Kết thúc process riêng cho phép OS dừng process đó mạnh hơn, nhưng vẫn cần dọn descendants, tài nguyên và xử lý side effects.
+**Answer:** `Future.get` only bounds how long the caller waits. `cancel(true)` requests interruption, yet uncooperative tasks may ignore it. Terminating a separate process lets the OS stop it more forcefully, though descendants, resources, and side effects still need cleanup.
 
-**Câu 3.** Vì sao không thể coi Promise.race với timer là hard timeout cho JavaScript đồng bộ?
+**Question 3.** Why cannot `Promise.race` with a timer serve as a hard timeout for synchronous JavaScript?
 
-**Trả lời:** Timer cần event loop được chạy. Code đồng bộ CPU-bound có thể chiếm event loop, khiến callback timeout không được gọi đúng hạn; Promise.race cũng không hủy tác vụ còn lại.
+**Answer:** Timers need the event loop to run. Synchronous CPU-bound code blocks the event loop so the timeout callback cannot fire on schedule; `Promise.race` also never cancels the remaining work.
 
-**Câu 4.** Nếu engine chỉ cho phép một node regexMatch, có cần resource budget không?
+**Question 4.** If an engine permits only a single `regexMatch` node, is a resource budget still needed?
 
-**Trả lời:** Có. Chi phí một regex match có thể rất lớn tùy pattern, input và engine. Cần hạn chế grammar/length, dùng engine phù hợp, time/CPU budget và isolation nếu cần.
+**Answer:** Yes. A single regex match can be extremely costly depending on pattern, input, and engine. Constrain grammar/length, pick a suitable engine, and enforce time/CPU budgets and isolation if needed.
 
-**Câu 5.** Vì sao overall deadline tốt hơn việc đặt mỗi bước trong pipeline một timeout cố định?
+**Question 5.** Why is an overall deadline better than setting a fixed timeout on each step in a pipeline?
 
-**Trả lời:** Timeout riêng có thể cộng dồn và bị reset khi retry. Overall deadline giúp các bước dùng phần ngân sách còn lại, tránh vượt giới hạn tổng và chừa thời gian cleanup.
+**Answer:** Individual timeouts add up and reset across retries. An overall deadline lets downstream steps consume only the remaining budget, avoiding blowing past total limits and leaving cleanup margin.
 
-**Câu 6.** Một worker bị kill sau 500 ms nhưng đã gửi HTTP request thay đổi dữ liệu lúc 100 ms. Kill có hoàn tác thay đổi không?
+**Question 6.** A worker is killed after 500 ms, yet already sent a data-modifying HTTP request at 100 ms. Does killing undo that change?
 
-**Trả lời:** Không. Timeout/kill không tự rollback side effect. Cần tách pure evaluation khỏi hành động, authorization độc lập, idempotency, transaction hoặc reconciliation.
+**Answer:** No. Timeouts/kills do not automatically roll back side effects. Separate pure evaluation from actions, enforce independent authorization, and use idempotency, transactions, or reconciliation.
 
-**Câu 7.** Khi một rule quyết định quyền bị timeout, nên trả true để tránh ảnh hưởng trải nghiệm người dùng không?
+**Question 7.** When a permission-deciding rule times out, should it return `true` to avoid hurting user experience?
 
-**Trả lời:** Không. Với security-sensitive decision, không thể cấp quyền khi chưa đánh giá được. Nên fail closed hoặc trả trạng thái không quyết định theo chính sách.
+**Answer:** No. For security-sensitive decisions, never grant access when evaluation fails. Fail closed or return an undecided status per policy.
 
-**Câu 8.** AST step count có thay thế được timeout không?
+**Question 8.** Can an AST step count replace timeouts?
 
-**Trả lời:** Không hoàn toàn. Một operation có thể chạy rất lâu hoặc không hợp tác. Step count tốt cho interpreter với primitive operations bị giới hạn, còn timeout và process/OS quota giúp kiểm soát các nguồn chi phí khác.
+**Answer:** Not completely. A single operation can run long or be uncooperative. Step counts work well for interpreters with bounded primitive operations, while timeouts and process/OS quotas control other cost dimensions.
 
-**Câu 9.** Tại sao một child process riêng vẫn không đủ để chạy expression tùy ý từ user?
+**Question 9.** Why is a separate child process still insufficient to execute arbitrary user expressions?
 
-**Trả lời:** Child có thể kế thừa UID/GID, secret, socket, filesystem và quyền mạng. Process isolation cần đi cùng least privilege, credential minimization, resource quotas và output validation.
+**Answer:** Children can inherit UIDs/GIDs, secrets, sockets, filesystems, and network rights. Process isolation must pair with least privilege, credential minimization, resource quotas, and output validation.
 
-**Câu 10.** Một rule được lưu bằng SQL prepared statement rồi worker chạy lại nhiều ngày sau. Cần kiểm tra gì trước evaluation?
+**Question 10.** A rule is stored via SQL prepared statement and executed by a worker days later. What must be verified prior to evaluation?
 
-**Trả lời:** Cần revalidate schema/AST, owner/tenant, policy/version, giới hạn độ phức tạp, deadline và context quyền tại thời điểm chạy. Lưu an toàn không khiến expression trở thành trusted code.
+**Answer:** Revalidate schema/AST, owner/tenant, policy/version, complexity bounds, deadline, and permission context at execution time. Safe storage does not turn an expression into trusted code.
 
-**Câu 11.** Tại sao cùng một timeout có thể hiệu quả với một rule arithmetic nhưng không hiệu quả với template gọi network helper?
+**Question 11.** Why might the same timeout work for an arithmetic rule yet fail for a template calling a network helper?
 
-**Trả lời:** Arithmetic bounded dễ kiểm tra checkpoint và kết thúc nhanh, còn network helper có thể chờ ngoài evaluator và không hỗ trợ cancellation. Cần timeout riêng cho dependency, propagation và giới hạn khả năng helper.
+**Answer:** Bounded arithmetic checks checkpoints easily and exits quickly, whereas network helpers can block outside the evaluator without supporting cancellation. Dependencies need their own timeouts, propagation, and restricted helper capabilities.
 
-**Câu 12.** Sau khi request trả TimeoutError, những bằng chứng nào còn cần để kết luận hệ thống đã xử lý an toàn?
+**Question 12.** After a request returns `TimeoutError`, what evidence is still required to conclude the system handled it safely?
 
-**Trả lời:** Xác minh evaluator dừng hoặc cô lập, worker slot được giải phóng, không có descendant còn chạy, không có side effect ngoài phép, late result bị bỏ và tài nguyên CPU/memory không tiếp tục bị tiêu hao.
+**Answer:** Verify the evaluator stopped or stayed isolated, the worker slot was released, no descendants remain running, no out-of-policy side effects occurred, late results are discarded, and CPU/memory consumption ceased.
 
-## Kết luận
+## Conclusion
 
-**Expression timeout là một lớp giới hạn tài nguyên và thời gian, không phải biện pháp trực tiếp ngăn expression injection.** Phòng vệ đúng bắt đầu từ việc **không chuyển dữ liệu chưa tin cậy thành mã**, ưu tiên typed logic hoặc DSL/AST với grammar và capability allowlist, rồi bổ sung **độ phức tạp có giới hạn, monotonic deadline, cancellation được kiểm chứng, worker cô lập và OS resource quotas**.
+**Expression timeout is a resource- and time-bounding layer, not a direct defense against expression injection.** Sound protection starts by **not turning untrusted data into code**, preferring typed logic or a DSL/AST with grammar and capability allowlists, then adding **bounded complexity, monotonic deadlines, verified cancellation, isolated workers, and OS resource quotas**.
 
-Đặc biệt, cần nhớ rằng **hết thời gian chờ của caller không đồng nghĩa công việc đã dừng**, còn việc kill process **không tự hoàn tác side effect**. Hệ thống an toàn phải truyền ngân sách thời gian qua các tầng, fail closed cho quyết định quyền, giới hạn retry, theo dõi late jobs và kiểm thử cả tác vụ thực thi lẫn dữ liệu/quyền mà chúng có thể ảnh hưởng.
+In particular, remember that **the caller's wait expiring does not mean work has stopped**, and killing a process **does not automatically undo side effects**. Safe systems propagate time budgets across tiers, fail closed on authorization decisions, cap retries, discard late jobs, and test both actual execution and the data/privileges they can touch.

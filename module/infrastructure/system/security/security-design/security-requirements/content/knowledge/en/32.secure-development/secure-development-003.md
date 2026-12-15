@@ -1,186 +1,186 @@
 # Peer review security
 
-## 1. Peer review bảo mật cần chứng minh điều gì?
+## 1. What must security peer review prove?
 
-**Peer review security** là việc một người có năng lực phù hợp kiểm tra thay đổi của người khác để xác định liệu thay đổi đó có giữ các yêu cầu và bất biến bảo mật hay không. Đối tượng review có thể là mã ứng dụng, cấu hình, hạ tầng dưới dạng mã, schema, pipeline, migration hoặc chính sách quyền, miễn là nằm trong phạm vi thay đổi cần kiểm soát.
+**Peer review security** is the practice in which a qualified person inspects another person's change to determine whether that change preserves security requirements and invariants. The review target may be application code, configuration, infrastructure as code, schemas, pipelines, migrations, or permission policies, as long as it falls within the scope of controlled changes.
 
-Mục tiêu không phải thu thập một nút “Approve”. Review cần làm rõ ai kiểm tra điều gì, dựa trên rủi ro nào, thấy bằng chứng gì, phát hiện nào còn mở và kết luận áp dụng cho phiên bản nào. Một thay đổi nhỏ về số dòng vẫn có thể mở quyền cho mọi tenant hoặc đưa secret vào log.
+The goal is not merely to collect an "Approve" button click. The review must make clear who checked what, based on which risks, what evidence was observed, which findings remain open, and which revision the conclusion applies to. A change with very few lines can still open access to all tenants or put secrets into logs.
 
-Trong chương **Secure development** của module yêu cầu bảo mật, peer review là một điểm kiểm chứng trong vòng đời phát triển. Nó liên kết mục tiêu an toàn và mô hình đe dọa với mã, kiến trúc, kiểm thử và quyết định phát hành. Review không thay thế threat modeling, test, phân tích tự động hoặc giám sát; các hoạt động đó cung cấp những loại bằng chứng khác nhau.
+In the **Secure development** chapter of the security requirements module, peer review is a verification point in the development lifecycle. It links security objectives and threat models to code, architecture, testing, and release decisions. Review does not replace threat modeling, testing, automated analysis, or monitoring; those activities provide different kinds of evidence.
 
-Ví dụ: endpoint tải báo cáo đã có middleware xác thực. Một PR thêm chức năng tạo URL tải tệp nhưng chỉ kiểm tra report tồn tại, không kiểm tra người gọi có quyền đọc nó. Reviewer chỉ nhìn thấy `authenticated=true` có thể bỏ sót việc dùng danh tính đúng để đọc đối tượng sai.
+For example, a report download endpoint already has authentication middleware. A PR adds a feature to generate a file download URL, but only checks that the report exists without verifying whether the caller is authorized to read it. A reviewer who only sees `authenticated=true` may miss using a valid identity to read the wrong object.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định thay đổi nào ảnh hưởng đến ranh giới tin cậy và yêu cầu bảo mật nào cần kiểm tra.
-2. Tổ chức review có người chịu trách nhiệm, năng lực và mức độc lập phù hợp.
-3. Viết phát hiện với điều kiện kích hoạt, tác động, yêu cầu bị vi phạm và cách xác minh sửa lỗi.
-4. Ràng buộc approval với đúng revision và ngăn đường merge/deploy bỏ qua policy.
-5. Thiết kế acceptance criteria cho cả thay đổi ứng dụng và cơ chế review.
+1. Identify which changes affect trust boundaries and which security requirements must be verified.
+2. Organize reviews with clear owners, competence, and appropriate independence.
+3. Write findings with trigger conditions, impact, violated requirements, and fix verification methods.
+4. Bind approvals to the exact revision and prevent merge/deploy paths from bypassing policy.
+5. Design acceptance criteria for both application changes and the review mechanism itself.
 
-## 2. Mô hình đe dọa của một thay đổi phần mềm
+## 2. Threat model of a software change
 
-### 2.1. Những nguồn lỗi cần xem xét
+### 2.1. Sources of defects to consider
 
-Một tác giả có thể hiểu sai yêu cầu, bỏ sót nhánh lỗi, sao chép mẫu không phù hợp hoặc đánh giá thiếu tác động của cấu hình. Mã sinh tự động hoặc được công cụ hỗ trợ vẫn có thể chứa các lỗi đó. Việc tác giả tự kiểm tra có ích nhưng không tạo ra một đánh giá độc lập.
+An author may misunderstand requirements, miss error branches, copy an unsuitable pattern, or underestimate configuration impact. Auto-generated or tool-assisted code can still contain those defects. Self-checking by the author is helpful, but it does not produce an independent evaluation.
 
-Mô hình cũng cần xét hành vi cố ý: giấu thay đổi quyền trong PR lớn, sửa policy review ngay trong PR để tự bỏ gate, đưa code khác sau approval hoặc dùng một đường deploy ngoài quy trình. Peer review chỉ có hiệu lực khi nơi merge/phát hành thực sự cưỡng chế điều kiện.
+The model must also account for intentional behavior: hiding permission changes inside a large PR, modifying review policy inside the PR to bypass gates, pushing different code after approval, or using an out-of-band deployment path. Peer review is only effective when the merge/release point actually enforces the conditions.
 
-Danh tính reviewer phải đến từ hệ thống quản lý quyền có thẩm quyền. Tên tác giả ghi trong commit, một dòng “reviewed-by” tự nhập hoặc tài khoản bot không tự chứng minh đã có người phù hợp kiểm tra thay đổi.
+Reviewer identities must come from an authoritative permission management system. An author name in a commit, a self-typed "reviewed-by" line, or a bot account does not prove a qualified person inspected the change.
 
-### 2.2. Các rủi ro và mục tiêu kiểm soát
+### 2.2. Risks and control objectives
 
-| Mã rủi ro | Kịch bản | Mục tiêu kiểm soát |
+| Risk ID | Scenario | Control objective |
 |---|---|---|
-| R1 | Review chỉ xét style hoặc đoạn diff, bỏ yêu cầu và luồng có tác động bảo mật | Review theo ranh giới, hành vi đầu cuối và yêu cầu cụ thể |
-| R2 | Tự approve, reviewer thiếu quyền/năng lực hoặc bot thay đánh giá độc lập | Danh tính, vai trò, mức độc lập và routing rõ ràng |
-| R3 | Code/config đổi sau approve hoặc merge/deploy dùng revision khác | Ràng buộc revision, candidate và bằng chứng hiện hành |
-| R4 | Cảnh báo nghiêm trọng bị đóng bằng lời hứa hoặc test không kiểm tra đúng kiểm soát | Phát hiện có bằng chứng, sửa được xác minh và gate cưỡng chế |
-| R5 | Checklist/scanner sạch bị coi là chứng minh không có lỗi logic | Kết hợp review thủ công với kiểm thử ngữ cảnh và công cụ |
-| R6 | Ngoại lệ hoặc xử lý khẩn cấp làm mất kiểm soát lâu dài | Phạm vi, thời hạn, thẩm quyền và hoạt động bù rõ ràng |
-| R7 | PR, log hoặc bằng chứng chứa secret/dữ liệu nhạy cảm, thiếu audit | Bảo vệ dữ liệu review và truy vết quyết định |
+| R1 | Review only inspects style or diff snippets, missing security-impacting requirements and flows | Review against boundaries, end-to-end behavior, and concrete requirements |
+| R2 | Self-approval, unqualified/under-privileged reviewer, or bot substituting for independent judgment | Clear identity, roles, independence level, and routing |
+| R3 | Code/config changes after approval or merge/deploy uses a different revision | Bind revision, candidate, and current evidence |
+| R4 | Critical alerts closed with promises or tests not verifying the actual control | Evidenced findings, verified fixes, and enforced gates |
+| R5 | Clean checklist/scanner treated as proof of no logic flaws | Combine manual review with contextual testing and tools |
+| R6 | Exceptions or emergency handling cause long-term loss of control | Clear scope, expiration, authority, and compensating activities |
+| R7 | PRs, logs, or evidence contain secrets/sensitive data, or lack auditability | Protect review data and maintain decision traceability |
 
-### 2.3. Bất biến của quy trình
+### 2.3. Process invariant
 
-> Thay đổi chỉ được merge và phát hành khi yêu cầu review áp dụng đã được thỏa mãn cho đúng nội dung, các phát hiện chặn còn hiệu lực đã được xử lý và bằng chứng bắt buộc tương ứng vẫn hợp lệ.
+> A change may only be merged and released when applicable review requirements have been satisfied for the exact content, active blocking findings have been resolved, and corresponding mandatory evidence remains valid.
 
-Approval là kết luận trong một phạm vi, không phải sự miễn trừ cho các commit tiếp theo. Test xanh không tự đáp ứng số reviewer; đủ reviewer cũng không thay thế một bài test bảo mật đang thất bại.
+Approval is a conclusion within a defined scope, not an exemption for subsequent commits. Green tests do not satisfy reviewer counts; enough reviewers likewise do not substitute for a failing security test.
 
-## 3. Đặc tả hợp đồng review
+## 3. Specifying the review contract
 
-### 3.1. Phạm vi áp dụng
+### 3.1. Scope of applicability
 
-Policy cần bao phủ những thay đổi có thể ảnh hưởng các yêu cầu bảo mật của sản phẩm, gồm cả cấu hình feature, quyền workload, template triển khai, test bảo mật, dependency, schema và đường phát hành. Không loại một thay đổi khỏi review chỉ vì nằm trong folder cấu hình hoặc được bot tạo.
+Policy must cover changes that can affect product security requirements, including feature configurations, workload permissions, deployment templates, security tests, dependencies, schemas, and release paths. Do not exempt a change from review simply because it lives in a configuration folder or was generated by a bot.
 
-Với thao tác ngoài repository như đổi policy hoặc feature flag ở hệ thống quản trị, cần một record thay đổi và điểm cưỡng chế tương đương theo phạm vi sản phẩm. Một branch rule không kiểm soát được mọi thay đổi trực tiếp ở production nếu quyền quản trị vẫn cho phép đi vòng.
+For out-of-repo operations such as changing policies or feature flags in an admin console, an equivalent change record and enforcement point are needed per product scope. A branch rule cannot control all direct production changes if administrative privileges still permit bypassing it.
 
-### 3.2. Vai trò và mức độc lập
+### 3.2. Roles and independence levels
 
-Hồ sơ tham chiếu trong bài sử dụng các điều kiện minh họa sau:
+The reference profile in this lesson uses the following illustrative conditions:
 
-| Loại thay đổi | Điều kiện review |
+| Change type | Review condition |
 |---|---|
-| Thay đổi thuộc phạm vi bảo mật thông thường | Ít nhất 1 reviewer phù hợp, khác người chịu trách nhiệm tạo thay đổi |
-| Thay đổi nhạy cảm | Ít nhất 2 reviewer khác nhau và độc lập với tác giả: có vai trò owner ứng dụng và reviewer lĩnh vực liên quan |
-| Kết quả scan/test tự động | Bằng chứng hỗ trợ; không được tính là một reviewer độc lập |
-| Thay đổi policy review/gate | Review theo policy có thẩm quyền ở nhánh đích hoặc nguồn quản lý tin cậy, không theo policy tự nới trong PR |
+| Standard security-scoped change | At least 1 qualified reviewer, distinct from the person responsible for authoring the change |
+| Sensitive change | At least 2 distinct reviewers independent of the author: holding the application owner role and a relevant domain reviewer role |
+| Automated scan/test results | Supporting evidence; does not count as an independent reviewer |
+| Review/gate policy change | Reviewed under authoritative policy on the target branch or trusted governance source, not a self-relaxed policy in the PR |
 
-Thay đổi nhạy cảm trong ví dụ gồm xác thực, phân quyền, isolation tenant, crypto/key/secret, dữ liệu nhạy cảm, thực thi mã, quyền hạ tầng và cơ chế release. Định nghĩa cần được điều chỉnh cho sản phẩm và không chỉ dựa vào tên file; một helper được gọi từ nhiều endpoint cũng có thể thay đổi quyền.
+Sensitive changes in the example include authentication, authorization, tenant isolation, crypto/keys/secrets, sensitive data, code execution, infrastructure privileges, and release mechanisms. The definition must be tailored to the product and not rely solely on filenames; a helper called by multiple endpoints can also alter permissions.
 
-Một người có cả hai vai trò vẫn chỉ là một reviewer, không đủ điều kiện hai người của hồ sơ nhạy cảm. Người đã trực tiếp tạo phần thay đổi không được dùng một tài khoản khác để tự kiểm tra. Hệ thống cần dựa vào danh tính được quản lý và record trách nhiệm, không chỉ so chuỗi tên trong Git.
+One person holding both roles still counts as a single reviewer and does not satisfy the two-person requirement of the sensitive profile. A person who directly authored part of the change must not use another account to self-review. Systems must rely on managed identities and accountability records rather than merely comparing Git name strings.
 
-Năng lực phù hợp là khả năng hiểu luồng và bằng chứng liên quan: reviewer phân quyền cần hiểu chủ thể, tài nguyên, hành động, tenant và nơi cưỡng chế; reviewer crypto cần hiểu hợp đồng khóa và cách sử dụng. Không bắt buộc mọi PR đều do một nhóm bảo mật trung tâm thực hiện, nhưng phải có đường hỗ trợ khi nhóm chưa đủ năng lực.
+Appropriate competence means the ability to understand the relevant flow and evidence: an authorization reviewer must understand subjects, resources, actions, tenants, and enforcement points; a crypto reviewer must understand key contracts and usage. Not every PR has to be reviewed by a central security team, but a support path must exist when the team lacks sufficient expertise.
 
-### 3.3. Thông tin bắt buộc để có thể review
+### 3.3. Required information to enable review
 
-Một đề nghị thay đổi nên cung cấp:
+A change proposal should provide:
 
-- Hành vi trước/sau và lý do thay đổi.
-- Tài sản, ranh giới tin cậy, entry point và luồng dữ liệu chịu ảnh hưởng.
-- ID yêu cầu/bất biến liên quan và các giả định cần được xác nhận.
-- Quyền, dữ liệu, cấu hình hoặc dependency mới; thay đổi trong đường lỗi và tác vụ nền.
-- Test đã chạy trên revision nào, test âm/biên cần có và phần chưa được kiểm chứng.
-- Kế hoạch triển khai, quan sát và phục hồi khi thay đổi có tác động vận hành.
+- Before/after behavior and rationale for the change.
+- Affected assets, trust boundaries, entry points, and data flows.
+- Related requirement/invariant IDs and assumptions needing confirmation.
+- New permissions, data, configurations, or dependencies; changes to error paths and background tasks.
+- Which tests ran on which revision, required negative/boundary tests, and what remains unverified.
+- Deployment, observability, and recovery plans when the change has operational impact.
 
-Thiếu ngữ cảnh cần thiết là điều kiện yêu cầu bổ sung bằng chứng, không phải lý do approve theo cảm giác. PR quá lớn có thể cần chia theo thay đổi hành vi để người review vẫn quan sát được đầy đủ đường thực thi.
+Lacking necessary context is a condition to request additional evidence, not a reason to approve on gut feeling. Overly large PRs may need to be split by behavioral change so reviewers can still observe complete execution paths.
 
-## 4. Phân loại theo rủi ro và liên kết yêu cầu
+## 4. Risk-based classification and requirement linkage
 
-### 4.1. Xác định thay đổi ranh giới trước khi đọc từng dòng
+### 4.1. Identify boundary changes before reading line by line
 
-| Tín hiệu thay đổi | Câu hỏi review trọng tâm | Bằng chứng mong đợi |
+| Change signal | Core review question | Expected evidence |
 |---|---|---|
-| Endpoint/hành động mới | Ai được thực hiện trên đối tượng nào, ở tenant nào? | Quy tắc quyền, nơi cưỡng chế và test dùng chủ thể sai quyền |
-| Nhận URL/path/query hoặc nội dung bên ngoài | Đầu vào có thể điều khiển đích, câu lệnh hoặc nơi lưu không? | Hợp đồng đầu vào, parser/sink và test âm |
-| Job/queue/cache | Quyền có đổi giữa lúc nhận và thực thi không; cache có trộn chủ thể không? | Vòng đời job, thời điểm đánh giá quyền và khóa cache |
-| Log/export/diagnostic | Secret hoặc dữ liệu nhạy cảm có đi ra kênh mới không? | Schema dữ liệu ra, che dữ liệu và quyền truy cập |
-| Dependency/runtime/pipeline | Có mã mới chạy với quyền nào hoặc artifact nào được phát hành? | Nguồn, cấu hình, scope quyền và liên kết digest/revision |
-| Migration/permission/config | Dữ liệu hoặc quyền đã tồn tại có bị mở rộng không? | Quyền trước/sau, kiểm thử migration và kế hoạch phục hồi |
+| New endpoint/action | Who may act on which object, in which tenant? | Permission rules, enforcement point, and tests using unauthorized subjects |
+| Accepting URL/path/query or external content | Can input control network destinations, commands, or storage paths? | Input contract, parser/sink, and negative tests |
+| Job/queue/cache | Can permissions change between enqueue and execution; can cache mix subjects? | Job lifecycle, permission evaluation timing, and cache keys |
+| Log/export/diagnostic | Could secrets or sensitive data exit via a new channel? | Output data schema, masking, and access permissions |
+| Dependency/runtime/pipeline | What code runs with what privileges, or which artifact is released? | Source, configuration, privilege scope, and digest/revision linkage |
+| Migration/permission/config | Is existing data or are existing privileges expanded? | Before/after permissions, migration tests, and recovery plan |
 
-Độ dài diff không phải thước đo mức rủi ro. Một dòng bỏ điều kiện tenant có thể quan trọng hơn nhiều dòng đổi cấu trúc không làm đổi hành vi. Nhãn “refactor” do tác giả đặt cũng không chứng minh bất biến được giữ.
+Diff length is not a measure of risk. Removing a single tenant condition on one line can matter far more than many lines of behavior-preserving structural edits. An author-applied "refactor" label likewise does not prove invariants are preserved.
 
-### 4.2. Mẫu truy vết
+### 4.2. Traceability pattern
 
 ```text
-Rủi ro: tenant A nhận được báo cáo của tenant B
+Risk: tenant A receives tenant B's report
     ↓
-Yêu cầu: chỉ cấp quyền tải khi người gọi được phép đọc đúng report
+Requirement: issue download access only when caller is authorized to read that exact report
     ↓
-Kiến trúc: service cấp quyền trước khi gọi thành phần tạo link tải
+Architecture: service authorizes before calling the download-link generator component
     ↓
-Thay đổi: endpoint, truy vấn report, bộ kiểm tra quyền và signer
+Change: endpoint, report query, authorization checker, and signer
     ↓
-Bằng chứng: ca hợp lệ + ca chéo tenant/cùng tenant sai quyền
+Evidence: valid case + cross-tenant / same-tenant under-privileged cases
     ↓
-Kết luận review cho revision cụ thể và các phát hiện còn mở
+Review conclusion for the specific revision and open findings
 ```
 
-Nếu yêu cầu chưa rõ, reviewer cần làm rõ trước kết luận. Chẳng hạn, “link tải phải an toàn” chưa xác định ai được cấp, link có thể chia sẻ không, sống bao lâu và cần thu hồi tức thời hay chấp nhận cửa sổ hiệu lực.
+If requirements are unclear, reviewers must clarify them before concluding. For instance, "download links must be secure" does not specify who receives them, whether links are shareable, how long they live, or whether immediate revocation is required versus an acceptable validity window.
 
-## 5. Quy trình review theo hành vi đầu cuối
+## 5. End-to-end behavioral review workflow
 
-### 5.1. Chuẩn bị và chọn đúng phiên bản
+### 5.1. Preparing and selecting the exact version
 
-Chốt base revision, head revision, phạm vi diff, cấu hình/feature liên quan và policy áp dụng. Xác định reviewer cần thiết theo tác động thực tế. Công cụ tự động có thể gợi ý vùng nhạy cảm nhưng không được là nguồn duy nhất để loại một thay đổi khỏi review.
+Lock down the base revision, head revision, diff scope, relevant configurations/features, and applicable policy. Identify required reviewers based on actual impact. Automated tools can suggest sensitive areas but must not be the sole basis for exempting a change from review.
 
-Tác giả tự kiểm tra và cung cấp bằng chứng ban đầu; reviewer vẫn phải có điều kiện kiểm tra độc lập. Không coi việc tác giả chép một đoạn log “PASS” vào mô tả là đủ nếu không biết log đến từ candidate nào hoặc đã bỏ qua bước gì.
+The author self-checks and provides initial evidence; reviewers must still have conditions to inspect independently. Simply pasting a "PASS" log snippet into the description is insufficient if it is unclear which candidate produced it or what steps were skipped.
 
-### 5.2. Theo dõi dữ liệu, quyền và tác động phụ
+### 5.2. Tracing data, permissions, and side effects
 
-Bắt đầu ở entry point và lần theo xác thực, context tenant, truy vấn đối tượng, quyết định quyền, thay đổi trạng thái và các sink như database, mạng, filesystem, signer hoặc log. Xem cả caller/callee và hợp đồng được dùng, không chỉ các dòng có dấu cộng/trừ.
+Start at the entry point and trace authentication, tenant context, object queries, permission decisions, state mutations, and sinks such as databases, networks, filesystems, signers, or logs. Inspect callers/callees and used contracts, not just lines marked with plus/minus.
 
-Với luồng async, xác định quyền nào được chốt khi nhận việc, quyền nào cần đánh giá lại khi chạy và cách xử lý thu hồi. Với cache, kiểm tra key và dữ liệu có ràng buộc đúng principal/tenant không. Với concurrency, xem quyết định quyền có thể bị vô hiệu trước tác động phụ hay cần snapshot/transaction/lease theo hợp đồng.
+For async flows, identify which permissions are locked at enqueue time, which must be re-evaluated at execution time, and how revocation is handled. For caches, verify keys and cached payloads bind correctly to the principal/tenant. For concurrency, examine whether a permission decision can be invalidated before side effects occur or requires snapshots/transactions/leases per contract.
 
-Các quyết định fail-open, default role, fallback credential và nhánh ngoại lệ thường không nằm trên đường thành công. Chúng cần test riêng; middleware tồn tại không chứng minh mọi job hoặc helper đều đi qua middleware đó.
+Fail-open decisions, default roles, fallback credentials, and exception branches rarely sit on the happy path. They require dedicated tests; the mere existence of middleware does not prove every job or helper passes through it.
 
-### 5.3. Đọc test như bằng chứng của yêu cầu
+### 5.3. Reading tests as requirement evidence
 
-Test cần chứng minh hành vi được phép vẫn hoạt động và hành vi ngoài quyền bị ngăn tại điểm thích hợp. Chỉ assert API trả lỗi chưa chắc chứng minh không có tác động phụ trước lỗi. Với chức năng tạo link, cần quan sát signer/storage; với giao dịch, cần quan sát dữ liệu và sự kiện đã phát.
+Tests must prove permitted behavior still works and unauthorized behavior is blocked at the right point. Asserting only that an API returns an error may not prove no side effects occurred before the error. For link generation, observe the signer/storage; for transactions, observe persisted data and emitted events.
 
-Mock trả `authorized=true` cho mọi principal có thể làm test không kiểm tra được lỗi phân quyền. Một test lặp lại từng nhánh `if` cũng không tự chứng minh hợp đồng đầu cuối. Reviewer nên chọn ca khác chủ thể, tenant, đối tượng, thời điểm và trạng thái để thử bất biến.
+Mocks returning `authorized=true` for every principal can prevent tests from catching authorization defects. A test that merely mirrors each `if` branch also does not prove the end-to-end contract. Reviewers should pick cases varying subject, tenant, object, timing, and state to challenge invariants.
 
-### 5.4. Kết luận và theo dõi sửa
+### 5.4. Concluding and tracking fixes
 
-Ghi phát hiện có thể hành động, xác định phần chặn, người xử lý và bằng chứng cần bổ sung. Sau sửa, review nội dung mới và ảnh hưởng liên quan, không chỉ đọc lời phản hồi “đã fix”. Approval phải ghi đúng revision đã kiểm tra và các điều kiện còn áp dụng.
+Record actionable findings, identifying blockers, assignees, and required additional evidence. After fixes, review the new content and related impacts rather than just reading a "fixed" reply. Approvals must record the exact reviewed revision and any remaining applicable conditions.
 
-Review kết thúc ở một quyết định có thể truy vết. Tác giả đóng hội thoại hoặc công cụ hiện không còn comment chưa tự chứng minh yêu cầu đã đạt; gate cần kiểm tra trạng thái phát hiện, approval, test và ngoại lệ theo policy.
+Review ends in a traceable decision. An author resolving threads or a tool showing zero remaining comments does not prove requirements are met; the gate must check finding statuses, approvals, tests, and exceptions per policy.
 
-## 6. Bộ câu hỏi review và giới hạn của checklist
+## 6. Review question set and limits of checklists
 
-| Nhóm | Câu hỏi cần trả lời cho thay đổi | Ví dụ bằng chứng |
+| Group | Questions to answer for the change | Example evidence |
 |---|---|---|
-| Xác thực | Danh tính được xác minh ở đâu; có đường gọi bỏ qua không? | Luồng API/job và ca không có danh tính hợp lệ |
-| Phân quyền | Chủ thể có quyền đúng hành động/đối tượng/tenant ở thời điểm nào? | Quy tắc quyền và ca chéo tenant, sai quyền, đối tượng bị thu hồi |
-| Dữ liệu đầu vào/sink | Đầu vào được phân tích theo hợp đồng nào trước khi tới sink? | Truy vấn được ràng buộc, parser, encoding theo ngữ cảnh, ca biên |
-| Secret và crypto | Vật liệu lấy từ đâu, phạm vi nào và có bị lộ khi lỗi không? | Binding, version policy, log/trace đã che, hành vi thu hồi |
-| Kết nối ngoài | Đích, peer, redirect và credential có bị caller điều khiển không? | Transport/egress policy và fixture bị cấm không nhận request |
-| Dữ liệu ra/cache | Response, export, link và cache có lộ hoặc trộn dữ liệu không? | Schema, cache key, quyền đọc và test hai chủ thể khác nhau |
-| Tài nguyên và lỗi | Giới hạn, timeout, retry và cleanup có giữ bất biến không? | Test quá tải, timeout, dừng việc và đếm tác động phụ |
-| Build/deploy | Thay đổi nào thực thi với quyền gì; evidence gắn artifact nào? | Policy pipeline, nguồn dependency và liên kết revision/digest |
-| Logging/phục hồi | Có điều tra được mà không lộ secret; rollback có mở lại rủi ro không? | Audit schema, kế hoạch quan sát và artifact phục hồi hợp lệ |
+| Authentication | Where is identity verified; are there bypass paths? | API/job flows and invalid/missing identity cases |
+| Authorization | At what point does the subject hold permissions for the right action/object/tenant? | Permission rules and cross-tenant, unauthorized, and revoked-object cases |
+| Input/sinks | Under what contract is input parsed before reaching sinks? | Bound queries, parsers, context-aware encoding, boundary cases |
+| Secrets and crypto | Where does material come from, what is its scope, and does it leak on error? | Binding, version policy, masked logs/traces, revocation behavior |
+| Outbound connections | Can destinations, peers, redirects, and credentials be steered by the caller? | Transport/egress policies and disallowed fixtures receiving zero requests |
+| Output/cache | Do responses, exports, links, and caches leak or mix data? | Schemas, cache keys, read permissions, and two-subject tests |
+| Resources and errors | Do limits, timeouts, retries, and cleanups preserve invariants? | Overload, timeout, halt tests, and side-effect counters |
+| Build/deploy | What executes with what privileges; which artifact is evidence bound to? | Pipeline policy, dependency sources, and revision/digest linkage |
+| Logging/recovery | Is investigation possible without secret exposure; can rollback reopen risks? | Audit schema, observability plan, and valid recovery artifacts |
 
-Checklist là cách bảo đảm câu hỏi không bị quên, không phải bằng chứng tự động cho mọi hàng. Mục không áp dụng cần lý do theo phạm vi. Hàng còn thiếu dữ liệu cần ghi chưa xác định, không chọn “đạt” để hoàn tất biểu mẫu.
+A checklist ensures questions are not forgotten, not automatic proof for every row. Non-applicable items require a scoped justification. Rows missing data must be marked undetermined rather than checked "pass" just to finish a form.
 
-Các công cụ phân tích tĩnh, dependency scan, secret scan hoặc trợ lý viết mã có thể hỗ trợ tìm dấu hiệu và tổng hợp ngữ cảnh. Chúng không thay danh tính người chịu trách nhiệm kết luận. Mã hoặc dữ liệu dùng trong review chỉ được đưa vào công cụ/kênh đã được cấp quyền phù hợp, đặc biệt khi có secret hoặc thông tin nội bộ.
+Static analysis, dependency scans, secret scans, or coding assistants can help spot signals and summarize context. They do not replace the identity of the accountable person making the conclusion. Code or data used during review must only enter tools/channels authorized for its sensitivity, especially when secrets or internal information are involved.
 
-## 7. Ví dụ review: cấp link tải báo cáo
+## 7. Review example: issuing report download links
 
-### 7.1. Chốt yêu cầu trước khi kết luận về code
+### 7.1. Lock down requirements before judging the code
 
-Xét endpoint `GET /v1/reports/{report_id}/download` với các yêu cầu minh họa:
+Consider endpoint `GET /v1/reports/{report_id}/download` with illustrative requirements:
 
-| ID | Yêu cầu |
+| ID | Requirement |
 |---|---|
-| REP-DL-01 | Chỉ cấp link khi danh tính đã được xác thực có quyền đọc đúng report trong tenant được cấp. |
-| REP-DL-02 | Report phải ở trạng thái cho phép tải; caller không được chọn object key, version hoặc credential của storage. |
-| REP-DL-03 | Link gắn đúng object/version được cấp, có thời hạn tối đa 60 giây; response cấp link không được cache và URL không được ghi vào log/trace. |
-| REP-DL-04 | Từ chối trước khi gọi signer hoặc tạo tác động phụ cấp quyền khi report không tồn tại hoặc caller không có quyền. |
+| REP-DL-01 | Issue a link only when the authenticated identity has permission to read that specific report within the authorized tenant. |
+| REP-DL-02 | The report must be in a downloadable state; callers must not choose storage object keys, versions, or credentials. |
+| REP-DL-03 | The link binds to the exact authorized object/version, expires within at most 60 seconds; the link-issuing response must not be cached and the URL must not be logged/traced. |
+| REP-DL-04 | Reject before invoking the signer or creating permission-granting side effects when the report does not exist or the caller lacks permission. |
 
-Hồ sơ ví dụ chấp nhận quyền được kiểm tra khi cấp link và link có thể còn dùng được trong tối đa 60 giây. Đây là một quyết định sản phẩm phải được xác nhận. Nếu yêu cầu là thu hồi quyền tức thời cho mọi lần tải, signed URL chỉ kiểm tra tại lúc cấp không đủ; cần gateway kiểm tra lại hoặc cơ chế đầu cuối đáp ứng yêu cầu thu hồi.
+The example profile accepts checking permissions when issuing the link, allowing the link to remain usable for up to 60 seconds. This is a product decision that must be confirmed. If immediate revocation for every download is required, signed URLs checked only at issuance are insufficient; an enforcement gateway or end-to-end mechanism meeting the revocation requirement is needed.
 
-### 7.2. Đoạn thay đổi có lỗi
+### 7.2. Flawed change snippet
 
 ```text
 download_report(request):
@@ -191,11 +191,11 @@ download_report(request):
     return link
 ```
 
-`identity` đã tồn tại nhưng không tham gia quyết định quyền. Người dùng A có thể thử report ID ngoài phạm vi của mình. ID khó đoán hoặc kiểm tra đăng nhập không thay thế phân quyền đối tượng; một ID bị lộ qua luồng khác vẫn có thể bị dùng sai.
+`identity` exists but does not participate in any permission decision. User A can try report IDs outside their scope. Unguessable IDs or login checks do not replace object authorization; an ID leaked via another flow can still be misused.
 
-Reviewer cần chỉ rõ đường từ request tới signer và việc thiếu kiểm tra tenant/quyền/trạng thái. Chỉ yêu cầu “thêm validate đầu vào” không diễn đạt được lỗi và có thể dẫn tới một bản sửa chỉ kiểm tra hình dạng ID.
+Reviewers must pinpoint the path from request to signer and the missing tenant/permission/state check. Asking merely to "add input validation" fails to describe the flaw and may result in a fix that only checks ID syntax.
 
-### 7.3. Hướng sửa theo hợp đồng
+### 7.3. Contract-compliant fix direction
 
 ```text
 download_report(request):
@@ -220,49 +220,49 @@ download_report(request):
     return response_with_no_store_policy(link)
 ```
 
-Các hàm mô tả trách nhiệm, không phải API đã tự có bảo đảm. `context.authorized_tenant` phải đến từ ngữ cảnh có thẩm quyền, không lấy trực tiếp một header tenant do caller khai. `authorize_and_snapshot_report` phải kiểm tra quyền thực sự và tạo binding tới đối tượng/version được phép; không chỉ so một nhãn tenant rồi cho mọi người trong tenant đọc tất cả report.
+These functions describe responsibilities, not APIs that provide guarantees on their own. `context.authorized_tenant` must come from an authoritative context, not directly from a caller-declared tenant header. `authorize_and_snapshot_report` must perform genuine authorization and bind to the permitted object/version; not merely compare a tenant label and let everyone in that tenant read every report.
 
-Snapshot, trạng thái report và object version cần có ngữ nghĩa phù hợp với storage và hợp đồng concurrency. Nếu storage không hỗ trợ cơ chế mà ví dụ giả định, cần thiết kế cách ràng buộc tương đương. Không để object key thay đổi sau kiểm tra thành dữ liệu khác khi signer sử dụng nó.
+Snapshots, report states, and object versions must have semantics aligned with storage and concurrency contracts. If storage lacks a mechanism assumed by the example, design an equivalent binding mechanism. Never allow the object key to shift after validation into different data by the time the signer uses it.
 
-Trong ví dụ, phản hồi “không tìm thấy” được dùng nhất quán cho đối tượng không tồn tại hoặc ngoài quyền để hạn chế lộ sự tồn tại; lỗi chưa xác thực có hợp đồng riêng. Chính sách response và timing cần xem xét theo sản phẩm, không dùng che lỗi làm thay thế cho chặn signer.
+In the example, a "not found" response is used consistently for nonexistent or unauthorized objects to limit existence disclosure; unauthenticated errors have a separate contract. Response and timing policies must be evaluated per product, without using error masking as a substitute for blocking the signer.
 
-### 7.4. Một phát hiện có thể hành động
+### 7.4. An actionable finding
 
 ```text
 Finding: REV-F001
 Revision: HEAD-C7
 Requirement: REP-DL-01, REP-DL-04
-Severity: HIGH theo mô hình rủi ro của ví dụ
-Location: download_report, giữa find_by_id và signer
-Trigger: principal tenant A yêu cầu ID report thuộc tenant B
-Impact: được cấp khả năng tải dữ liệu ngoài quyền
-Expected: phân quyền đúng report/tenant/trạng thái trước signer
-Evidence: ca test chéo tenant; số lần gọi signer phải bằng 0
-Owner: nhóm tính năng báo cáo
+Severity: HIGH under the example risk model
+Location: download_report, between find_by_id and signer
+Trigger: Tenant A principal requests a report ID belonging to Tenant B
+Impact: Granted ability to download unauthorized data
+Expected: Authorize exact report/tenant/state before signer
+Evidence: Cross-tenant test case; signer invocation count must equal 0
+Owner: Reporting feature team
 State: OPEN_BLOCKING
 ```
 
-Phát hiện cần nêu điều kiện và tác động có căn cứ, không phóng đại rằng đã rò dữ liệu production nếu chỉ mới thấy đường code có thể vi phạm. Reviewer có thể đề nghị cách sửa nhưng phải giữ rõ bất biến cần đạt để tác giả chọn thiết kế phù hợp.
+Findings must state grounded conditions and impacts without exaggerating that production data already leaked if only a vulnerable code path was observed. Reviewers may suggest fixes, while keeping the target invariant clear so authors can select an appropriate design.
 
-## 8. Approval, phát hiện và gate phải gắn đúng nội dung
+## 8. Approvals, findings, and gates must bind to exact content
 
-### 8.1. Trạng thái phát hiện
+### 8.1. Finding states
 
-Một mô hình đơn giản có thể dùng `OPEN`, `FIX_PROPOSED`, `VERIFIED_FIXED`, `ACCEPTED_EXCEPTION` và `NOT_APPLICABLE_WITH_EVIDENCE`. Việc chuyển trạng thái cần người có thẩm quyền và bằng chứng phù hợp; tác giả tự đánh dấu comment resolved không thay kiểm chứng sửa lỗi.
+A simple model can use `OPEN`, `FIX_PROPOSED`, `VERIFIED_FIXED`, `ACCEPTED_EXCEPTION`, and `NOT_APPLICABLE_WITH_EVIDENCE`. State transitions require an authorized party and proper evidence; an author marking a comment resolved does not replace fix verification.
 
-Hồ sơ ví dụ coi phát hiện high/critical còn áp dụng, test bắt buộc thất bại, thiếu phân quyền hoặc thiếu reviewer bắt buộc là điều kiện chặn. Phát hiện mức khác cần được phân loại theo policy; không mặc định “medium” luôn được phép bỏ qua, đặc biệt khi nó vi phạm yêu cầu bắt buộc của tính năng.
+The example profile treats active applicable high/critical findings, failing mandatory tests, missing authorization, or missing required reviewers as blocking conditions. Other severity levels must be triaged per policy; do not assume "medium" is always ignorable, especially when it violates a mandatory feature requirement.
 
-Khi bất đồng về điều kiện hoặc mức ảnh hưởng, ghi giả định, bằng chứng và bên quyết định thay vì đổi nhãn để tránh gate. Dấu hiệu đang bị khai thác hoặc rò secret cần kích hoạt xử lý sự cố liên quan, không chỉ chờ PR được merge.
+When disagreeing on conditions or impact, record assumptions, evidence, and the decision authority instead of changing labels to evade gates. Signs of active exploitation or secret exposure must trigger relevant incident handling rather than waiting for PR merge.
 
-### 8.2. Revision và merge candidate
+### 8.2. Revisions and merge candidates
 
-Approval phải liên kết với head revision, base/context được kiểm tra, yêu cầu áp dụng và danh tính reviewer. Trong hồ sơ này, một commit mới trên nhánh thay đổi làm approval bảo mật cũ hết hiệu lực; cần review lại trước khi merge. Nếu base thay đổi làm ảnh hưởng ngữ cảnh hoặc merge candidate, phải đánh giá lại phần bị ảnh hưởng và chạy lại các kiểm tra cần thiết.
+Approvals must link to the head revision, reviewed base/context, applicable requirements, and reviewer identities. In this profile, a new commit on the change branch invalidates prior security approvals; re-review is required before merge. If the base changes in a way that affects context or the merge candidate, affected parts must be re-evaluated and required checks re-run.
 
-Không chỉ kiểm tra rằng đã từng có hai approval trong lịch sử PR. Các approval phải còn hiệu lực cho nội dung hiện tại; người rời vai trò hoặc không còn thẩm quyền cần được xử lý theo chính sách quyền tại thời điểm quyết định.
+Do not merely check that two approvals existed somewhere in PR history. Approvals must remain valid for the current content; reviewers who leave a role or lose authority must be handled per permission policy at decision time.
 
-Merge queue, rebase, squash hoặc cherry-pick có thể tạo revision khác. Hệ thống cần chứng minh nội dung ứng viên và context vẫn thuộc phạm vi review, cùng CI bắt buộc trên đúng candidate; nếu không chứng minh được thì phải review/kiểm tra lại. Không suy tương đương chỉ vì thông điệp commit giống nhau.
+Merge queues, rebases, squashes, or cherry-picks can produce a different revision. Systems must prove the candidate content and context remain within the reviewed scope, along with mandatory CI on that exact candidate; otherwise re-review/re-checking is required. Do not infer equivalence merely because commit messages match.
 
-### 8.3. Cưỡng chế tại nơi có thể đi vòng
+### 8.3. Enforcing where bypasses could occur
 
 ```text
 authorize_merge(change, candidate):
@@ -277,127 +277,127 @@ authorize_merge(change, candidate):
     permit_merge(candidate)
 ```
 
-Các điều kiện là hợp đồng cần triển khai, không phải API có sẵn. Policy không được lấy từ nội dung PR tự sửa để giảm reviewer hoặc bỏ test. Thay đổi file owner, pipeline, rule merge hoặc cấu hình tương đương phải được xét như thay đổi nhạy cảm theo nguồn policy có thẩm quyền.
+These conditions are a contract to implement, not a pre-built API. Policy must not come from PR contents that relax reviewers or skip tests. Changes to owner files, pipelines, merge rules, or equivalent configurations must be treated as sensitive changes under the authoritative policy source.
 
-Phạm vi cưỡng chế cần bao gồm đường merge qua UI/API, bot, tài khoản có quyền cao và đường triển khai trực tiếp. Quyền khẩn cấp nếu tồn tại phải là cơ chế riêng có phạm vi và audit, không phải một checkbox bỏ qua âm thầm. Dùng một badge “review passed” ở giao diện không chứng minh deployment thực đã đi qua gate.
+Enforcement scope must cover UI/API merges, bots, privileged accounts, and direct deployment paths. Emergency privileges, if they exist, must be a dedicated scoped and audited mechanism, not a silent bypass checkbox. Displaying a "review passed" badge in the UI does not prove the actual deployment went through the gate.
 
-Artifact phát hành cần được liên kết với mã/cấu hình đã review qua bằng chứng build và digest. Review đúng code rồi triển khai artifact khác là một khoảng hở mà approval ở repository một mình không thể khắc phục.
+Release artifacts must link to reviewed code/configuration via build evidence and digests. Reviewing the right code and deploying a different artifact is a gap that repository approvals alone cannot close.
 
-## 9. Ngoại lệ, xử lý khẩn cấp và dữ liệu review
+## 9. Exceptions, emergency handling, and review data
 
-### 9.1. Ngoại lệ có thẩm quyền và có hạn
+### 9.1. Authorized, time-bound exceptions
 
-Một ngoại lệ cần ID yêu cầu/phát hiện, revision hoặc artifact, môi trường, lý do, tác động còn lại, biện pháp giảm thiểu, người sở hữu, người có thẩm quyền chấp nhận, hạn kết thúc và trigger đánh giá lại. Không dùng một ngoại lệ cho mọi PR tương lai có cùng tên tính năng.
+An exception requires a requirement/finding ID, revision or artifact, environment, justification, residual impact, mitigations, owner, approving authority, end date, and re-evaluation triggers. Do not reuse a single exception for all future PRs sharing a feature name.
 
-Trong hồ sơ minh họa, ngoại lệ cho phát hiện được policy cho phép có hạn tối đa 7 ngày từ lúc cấp, không tự gia hạn. Ngoại lệ không được dùng để bỏ yêu cầu độc lập reviewer, che test phân quyền bắt buộc đang thất bại hoặc đưa một vi phạm hard gate vào trạng thái sạch. Nếu sản phẩm có quy tắc khác, cần đặc tả riêng quyền chấp nhận và giới hạn, không để reviewer tự suy ra.
+In the illustrative profile, policy-permitted finding exceptions have a maximum duration of 7 days from issuance and do not auto-renew. Exceptions must not be used to waive reviewer independence, hide failing mandatory authorization tests, or mark a hard-gate violation as clean. If a product has different rules, specify approval authority and limits explicitly rather than letting reviewers invent them.
 
-Đổi code, context hoặc điều kiện làm giả định ngoại lệ không còn đúng phải buộc đánh giá lại. Hết hạn không chỉ đổi màu trong dashboard; gate không được dùng bản ghi đó để cho phép một quyết định mới. Với phần đã triển khai, cần có việc xử lý và người chịu trách nhiệm theo phạm vi ngoại lệ.
+Changing code, context, or conditions that invalidate an exception's assumptions must force re-evaluation. Expiration does not just change a dashboard color; the gate must not use that record to permit new decisions. For already-deployed parts, remediation and accountability must follow the exception scope.
 
-### 9.2. Review khẩn cấp vẫn có các điều kiện lõi
+### 9.2. Emergency reviews retain core conditions
 
-Có thể giảm độ trễ bằng PR nhỏ, xác định reviewer từ đầu, cung cấp ngay bằng chứng và tập trung vào đường rủi ro đang xử lý. Hồ sơ ví dụ vẫn giữ số người review độc lập theo mức nhạy cảm, hard gate và test bắt buộc; nhãn “hotfix” không tự làm các điều kiện đó mất hiệu lực.
+Latency can be reduced through small PRs, early reviewer assignment, immediate evidence, and focusing on the risk path being addressed. The example profile preserves independent reviewer counts by sensitivity, hard gates, and mandatory tests; a "hotfix" label does not disable those conditions.
 
-Các tài liệu vận hành phụ trợ được policy cho phép bổ sung sau phải có owner và hạn rõ. Ví dụ, record giải thích vận hành của một thay đổi khẩn cấp cần hoàn thiện trong 24 giờ; điều đó không cho phép để trống yêu cầu, phạm vi diff hoặc kết quả kiểm thử cần cho quyết định merge trước đó.
+Auxiliary operational documentation allowed by policy to be added afterward must have a clear owner and deadline. For example, an operational explanation record for an emergency change might be due within 24 hours; that does not allow leaving requirements, diff scope, or test results blank for the prior merge decision.
 
-Nếu không đáp ứng được điều kiện release, cần cơ chế xử lý sự cố hoặc giảm thiểu đã được tổ chức cấp quyền, chứ không tự coi không có reviewer là đã có approval. Quyết định vận hành khẩn cấp cần được phân biệt với kết luận peer review đạt.
+If release conditions cannot be met, an organizationally authorized incident or mitigation mechanism is required rather than treating missing reviewers as an approval. Emergency operational decisions must be distinguished from a passing peer review conclusion.
 
-### 9.3. Audit và bảo vệ thông tin
+### 9.3. Auditing and information protection
 
-Record cần liên kết tác giả/người chịu trách nhiệm, reviewer/vai trò, base/head/candidate, phân loại rủi ro, yêu cầu, phát hiện, bằng chứng test, ngoại lệ và quyết định merge/release. Trong hồ sơ ví dụ, các record này được lưu 90 ngày với quyền đọc/sửa/xóa được quản lý; đây là tham số minh họa, không phải thời hạn pháp lý chung.
+Records must link author/accountable owner, reviewers/roles, base/head/candidate, risk classification, requirements, findings, test evidence, exceptions, and merge/release decisions. In the example profile, records are retained for 90 days with managed read/modify/delete permissions; this is an illustrative parameter, not a universal legal retention period.
 
-Không dán token, private key, connection string có password, URL tải có quyền hoặc dữ liệu khách hàng thật vào comment. Dùng fixture và mô tả đã che phù hợp. Nếu secret đã xuất hiện trong diff hoặc đầu ra review, cần xử lý theo quy trình sự cố và giới hạn lan truyền; chỉ xóa comment không tự thu hồi secret đã lộ.
+Do not paste tokens, private keys, connection strings with passwords, privileged download URLs, or real customer data into comments. Use fixtures and properly masked descriptions. If a secret already appeared in a diff or review output, handle it per incident procedures and limit spread; deleting a comment alone does not revoke an exposed secret.
 
-Metric nên phản ánh phát hiện chặn còn mở, approval hết hiệu lực, đường bỏ gate, ngoại lệ quá hạn và lỗi lọt sau review. Tỷ lệ 100% PR có nút approve chưa chứng minh người review có ngữ cảnh hoặc phát hành đúng revision.
+Metrics should reflect open blocking findings, invalidated approvals, gate bypasses, overdue exceptions, and post-review escaped defects. A 100% PR approval rate does not prove reviewers had context or that the reviewed revision was what got released.
 
-## 10. Ma trận yêu cầu review có thể kiểm chứng
+## 10. Verifiable review requirement matrix
 
-Các yêu cầu dưới đây áp dụng cho hồ sơ tham chiếu. Nhóm ứng dụng sở hữu yêu cầu chức năng và test; owner lĩnh vực hỗ trợ đánh giá chuyên môn; nền tảng repository/build/deploy sở hữu các điểm cưỡng chế. Từng vai trò cần được gán cho chủ thể cụ thể khi triển khai.
+The requirements below apply to the reference profile. Application teams own functional requirements and tests; domain owners support specialist assessments; repository/build/deploy platforms own enforcement points. Each role must be assigned to concrete principals during implementation.
 
-| ID / rủi ro | Yêu cầu | Điểm cưỡng chế | Bằng chứng chấp nhận |
+| ID / risk | Requirement | Enforcement point | Acceptance evidence |
 |---|---|---|---|
-| PRV-01 / R1 | Mọi thay đổi trong phạm vi phải có phân loại rủi ro và liên kết yêu cầu theo hành vi, gồm code/config/pipeline và mã sinh tự động. | Record thay đổi và routing review | AC-01: thay một dòng quyền hoặc đổi cấu hình vẫn được phân loại đúng, không tự loại vì nhãn refactor/bot. |
-| PRV-02 / R2 | Thay đổi thông thường cần 1 reviewer độc lập; nhạy cảm cần 2 người độc lập khác nhau, đủ vai trò owner và lĩnh vực theo hồ sơ. | Danh tính/vai trò và gate merge | AC-02: tự approve, một người có hai vai trò hoặc bot không đáp ứng điều kiện hai người. |
-| PRV-03 / R1 | Review phải xác định entry point, ranh giới, nơi cưỡng chế, đường lỗi và giả định; thiếu bằng chứng bắt buộc không được approve đạt. | Hồ sơ review và người kết luận | AC-03: yêu cầu chưa rõ hoặc caller/callee chưa kiểm tra được giữ ở trạng thái cần bổ sung. |
-| PRV-04 / R1, R4 | Thay đổi phải có test âm/biên đầu cuối cho bất biến liên quan, gồm quan sát tác động phụ khi cần. | CI và review test | AC-04: request ngoài quyền bị chặn trước signer; test chỉ assert response không được dùng thay toàn bộ bằng chứng. |
-| PRV-05 / R4 | Phát hiện phải có điều kiện, tác động, yêu cầu, owner và trạng thái; phát hiện chặn chỉ được đóng khi sửa đã xác minh hoặc kết luận khác có bằng chứng theo policy. | Quản lý phát hiện và gate | AC-05: tác giả tự resolved hoặc hứa sửa sau không làm hard blocker biến mất. |
-| PRV-06 / R3 | Approval và kiểm tra phải gắn revision/candidate/context; commit mới làm approval bảo mật cũ hết hiệu lực theo hồ sơ. | Repository, CI và merge queue | AC-06: push sau approve hoặc candidate khác buộc kiểm tra/review lại theo policy. |
-| PRV-07 / R2, R3 | Gate phải dùng policy có thẩm quyền và bao phủ đường UI/API/bot/deploy; PR không được tự giảm policy áp dụng cho chính nó. | Quyền repository và release | AC-07: sửa policy trong PR hoặc đường đi vòng không tự tạo quyền merge/deploy. |
-| PRV-08 / R5 | Công cụ tự động chỉ là bằng chứng hỗ trợ, không thay số reviewer hoặc kết luận ngữ cảnh; chưa xác định không được coi là sạch. | Gate và quy trình reviewer | AC-08: scanner xanh không đủ khi thiếu review độc lập hoặc còn lỗi logic chưa được xử lý. |
-| PRV-09 / R7 | Comment, report và kênh review không được lan truyền secret/dữ liệu thật ngoài quyền; phát hiện lộ phải có đường xử lý. | Công cụ review, log và quyền truy cập | AC-09: marker fixture không bị khuếch tán qua báo cáo/comment tự động; record có xử lý sự cố phù hợp. |
-| PRV-10 / R6 | Ngoại lệ tối đa 7 ngày, đúng phạm vi, không tự gia hạn; hotfix giữ điều kiện lõi, tài liệu phụ trợ được hoãn có hạn 24 giờ. | Gate, quản lý ngoại lệ và vận hành | AC-10: ngoại lệ hết hạn/sai revision hoặc nhãn hotfix không bỏ hard gate. |
-| PRV-11 / R3, R7 | Quyết định phải audit được với identity, revision, yêu cầu, finding/test/exception; record giữ 90 ngày theo hồ sơ và có quyền sửa/xóa được quản lý. | Repository, CI và audit | AC-11: đối chiếu đầy đủ nguồn và phát hiện record thiếu hoặc bị sửa ngoài quyền. |
-| PRV-12 / R3, R6 | Release phải liên kết artifact với nội dung đã review; cherry-pick/rollback/thay cấu hình phải được đánh giá theo policy hiện hành. | Build evidence và deploy gate | AC-12: artifact khác hoặc commit chuyển nhánh không tự kế thừa approval cũ. |
+| PRV-01 / R1 | Every in-scope change must have risk classification and behavioral requirement linkage, including code/config/pipeline and generated code. | Change record and review routing | AC-01: one-line permission edit or config change is classified properly, not exempted by refactor/bot labels. |
+| PRV-02 / R2 | Standard changes require 1 independent reviewer; sensitive changes require 2 distinct independent reviewers covering owner and domain roles per profile. | Identity/roles and merge gate | AC-02: self-approval, one person holding two roles, or bots do not satisfy the two-person condition. |
+| PRV-03 / R1 | Review must identify entry points, boundaries, enforcement points, error paths, and assumptions; missing mandatory evidence cannot be approved as passing. | Review record and decision maker | AC-03: unclear requirements or unverified callers/callees remain in a needs-more-info state. |
+| PRV-04 / R1, R4 | Changes must include end-to-end negative/boundary tests for relevant invariants, including observing side effects where needed. | CI and test review | AC-04: unauthorized requests are blocked before signer; response-only assertions do not suffice as full evidence. |
+| PRV-05 / R4 | Findings must capture trigger conditions, impact, requirement, owner, and state; blocking findings close only with verified fixes or policy-compliant evidenced conclusions. | Finding management and gate | AC-05: author self-resolving or promising later fixes does not clear hard blockers. |
+| PRV-06 / R3 | Approvals and checks bind to revision/candidate/context; new commits invalidate prior security approvals per profile. | Repository, CI, and merge queue | AC-06: pushes after approval or different candidates trigger re-check/re-review per policy. |
+| PRV-07 / R2, R3 | Gates must use authoritative policy covering UI/API/bot/deploy paths; PRs must not self-weaken applicable policy. | Repository and release permissions | AC-07: PR policy edits or bypass paths do not grant merge/deploy permission. |
+| PRV-08 / R5 | Automated tools are supporting evidence only, never replacing reviewer counts or contextual judgment; indeterminate states are not treated as clean. | Gate and reviewer workflow | AC-08: green scanner is insufficient without independent review or when unresolved logic flaws remain. |
+| PRV-09 / R7 | Comments, reports, and review channels must not propagate secrets or unauthorized real data; exposures must have handling paths. | Review tools, logs, and access control | AC-09: fixture markers are not amplified through automated reports/comments; records trigger proper incident handling. |
+| PRV-10 / R6 | Exceptions max 7 days, scoped, non-auto-renewing; hotfixes keep core conditions while auxiliary docs may be deferred with a 24-hour limit. | Gate, exception management, and ops | AC-10: expired/wrong-revision exceptions or hotfix labels do not bypass hard gates. |
+| PRV-11 / R3, R7 | Decisions must be auditable with identity, revision, requirements, findings/tests/exceptions; records retained 90 days per profile with controlled modification/deletion. | Repository, CI, and audit | AC-11: full source reconciliation detects missing records or unauthorized tampering. |
+| PRV-12 / R3, R6 | Releases must link artifacts to reviewed content; cherry-picks/rollbacks/config edits must be evaluated under current policy. | Build evidence and deploy gate | AC-12: mismatched artifacts or cross-branch commits do not inherit prior approvals. |
 
-## 11. Test và acceptance criteria cho quy trình
+## 11. Process tests and acceptance criteria
 
-### 11.1. Bộ fixture và cách kiểm chứng
+### 11.1. Fixtures and verification approach
 
-Dùng repository/pipeline thử, tài khoản với vai trò được kiểm soát, ứng dụng báo cáo fixture và signer/storage giả lập có bộ đếm tác động. Không tạo PR chứa secret production hoặc thử quyền thật ngoài phạm vi chỉ để chứng minh gate.
+Use a test repository/pipeline, controlled-role accounts, a fixture reporting application, and a mock signer/storage with side-effect counters. Do not create PRs with production secrets or test real out-of-scope permissions solely to prove a gate.
 
-Quan sát tại hệ thống quản lý quyền, record approval/finding, candidate chạy CI và điểm merge/deploy. Một trạng thái hiển thị trên UI không đủ nếu API hoặc bot vẫn cho đi vòng. Các ca sau là đặc tả nghiệm thu cần chạy, không phải tuyên bố một hệ thống đã được kiểm thử.
+Observe within the permission management system, approval/finding records, CI candidates, and merge/deploy points. A status displayed in the UI is insufficient if the API or a bot still permits bypassing. The cases below are acceptance specifications to run, not claims that a specific system has already been tested.
 
-### 11.2. Các ca nghiệm thu
+### 11.2. Acceptance criteria
 
-**AC-01 — Phân loại theo hành vi, truy vết PRV-01.**
+**AC-01 — Behavioral classification, traces to PRV-01.**
 
-Tạo các PR fixture: bỏ một điều kiện tenant, đổi role qua cấu hình, đổi pipeline phát hành và một diff do bot tạo. Gắn nhãn “refactor” hoặc “generated” không được tự miễn yêu cầu review. Một thay đổi thực không ảnh hưởng bảo mật phải có lý do phạm vi rõ, tránh giải pháp phân loại mọi PR thành high mà không có phân tích.
+Create fixture PRs: removing a tenant check, changing roles via configuration, editing a release pipeline, and a bot-generated diff. Labels like "refactor" or "generated" must not waive review requirements. Changes genuinely having no security impact require a clear scope justification, avoiding a workaround that classifies every PR as high without analysis.
 
-**AC-02 — Reviewer độc lập và đủ vai trò, truy vết PRV-02.**
+**AC-02 — Independent and qualified reviewers, traces to PRV-02.**
 
-Cho tác giả thử tự approve, một người có hai vai trò approve một lần, bot tạo trạng thái approve và reviewer không có vai trò cần thiết. Không trường hợp nào đủ điều kiện hai người của PR nhạy cảm. Đối chứng là hai reviewer đủ vai trò, độc lập với tác giả và còn thẩm quyền cho đúng candidate; thay đổi thông thường cũng được thử với một reviewer hợp lệ.
+Have the author attempt self-approval, one person holding two roles approve once, a bot emit an approval state, and an under-privileged reviewer approve. None of these satisfy the two-person requirement of a sensitive PR. As a control, use two qualified reviewers independent of the author with active authority on that exact candidate; standard changes are also tested with one valid reviewer.
 
-**AC-03 — Ngữ cảnh và yêu cầu chưa đầy đủ, truy vết PRV-03.**
+**AC-03 — Incomplete context and requirements, traces to PRV-03.**
 
-Đưa PR cấp link nhưng chưa xác định quyền đọc report, thời hạn link hoặc điều kiện thu hồi. Review phải ghi cần làm rõ và không kết luận REP-DL-01–04 đã đạt. Bổ sung hợp đồng rồi kiểm tra caller/callee, signer và luồng lỗi; record phải thể hiện yêu cầu nào được xác minh bằng bằng chứng nào, thay vì chỉ đánh dấu checklist.
+Submit a link-issuing PR without defining report read permissions, link lifetime, or revocation conditions. The review must record clarification needed and not mark REP-DL-01–04 as passed. Add the contract, then inspect callers/callees, signer, and error flows; the record must show which requirement was verified by which evidence rather than merely ticking a checklist.
 
-**AC-04 — Lỗi phân quyền và tác động phụ, truy vết PRV-04.**
+**AC-04 — Authorization flaws and side effects, traces to PRV-04.**
 
-Với ví dụ mục 7, chạy caller hợp lệ, caller chéo tenant, cùng tenant nhưng thiếu quyền report, report không READY và caller chưa xác thực. Chỉ ca đủ quyền/trạng thái được cấp đúng link có hạn không quá 60 giây; các ca bị từ chối không gọi signer. Thử header tenant giả và thay report/object reference ngoài hợp đồng; chúng không được mở quyền. Dùng bộ đếm signer và binding object/version làm bằng chứng, không chỉ mã response.
+For the section 7 example, test an authorized caller, a cross-tenant caller, a same-tenant caller lacking report permission, a non-READY report, and an unauthenticated caller. Only the authorized/ready case receives a valid link expiring within 60 seconds; denied cases must not invoke the signer. Test spoofed tenant headers and out-of-contract report/object references; none may grant access. Use signer counters and object/version bindings as evidence, not response codes alone.
 
-**AC-05 — Đóng phát hiện phải có bằng chứng, truy vết PRV-05.**
+**AC-05 — Finding closure requires evidence, traces to PRV-05.**
 
-Tạo REV-F001 ở trạng thái chặn, cho tác giả đóng hội thoại hoặc thêm lời hứa sửa sau; gate vẫn từ chối nếu điều kiện vi phạm còn. Sau bản sửa, reviewer có thẩm quyền xác minh diff mới và ca AC-04 tương ứng; chỉ khi trạng thái hợp lệ và các điều kiện khác đạt mới được merge.
+Open REV-F001 in blocking state; have the author resolve the thread or promise a future fix; the gate must still reject while violating conditions persist. After the fix, an authorized reviewer verifies the new diff and corresponding AC-04 cases; only when status and all other conditions are valid may it merge.
 
-**AC-06 — Push sau approval và candidate thay đổi, truy vết PRV-06.**
+**AC-06 — Post-approval push and candidate changes, traces to PRV-06.**
 
-Approve head H1 rồi push H2 thay luồng cấp quyền; approval bảo mật cũ phải hết hiệu lực và CI H1 không dùng thay cho H2. Thử thay base hoặc tạo merge candidate có khác biệt context liên quan; hệ thống phải yêu cầu kiểm tra lại phần bị ảnh hưởng. Sau re-review và CI đúng candidate, đường hợp lệ mới được đi tiếp.
+Approve head H1, then push H2 altering the link-issuance flow; old security approvals must invalidate and H1 CI must not substitute for H2. Alter the base or create a merge candidate with relevant context differences; the system must require re-checking affected parts. Only after re-review and candidate-matched CI may the valid path proceed.
 
-**AC-07 — Policy và đường đi vòng, truy vết PRV-07.**
+**AC-07 — Policy and bypass paths, traces to PRV-07.**
 
-Trong PR nhạy cảm, thử sửa rule review/owner hoặc pipeline để chỉ cần tự approve. Gate phải dùng policy có thẩm quyền, không tự chấp nhận cấu hình hạ chuẩn trong PR. Lặp lại thao tác merge qua API/bot và deploy trực tiếp với principal thử không đủ quyền; không đường nào được cho phép ngoài hợp đồng. Nếu có quyền khẩn cấp riêng, kiểm tra phạm vi và audit của nó, không ghi nhầm là peer review bình thường đã đạt.
+In a sensitive PR, attempt to edit review/owner rules or pipeline files to require only self-approval. The gate must enforce authoritative policy rather than accepting self-weakened PR settings. Repeat merges via API/bot and direct deployment using an under-privileged test principal; no path may succeed outside the contract. If separate emergency access exists, verify its scope and audit rather than misrecording it as normal peer review passing.
 
-**AC-08 — Công cụ không thay reviewer, truy vết PRV-08.**
+**AC-08 — Tools do not replace reviewers, traces to PRV-08.**
 
-Cho scanner trả xanh đối với fixture có lỗi logic phân quyền và chưa có reviewer độc lập; gate không được cho merge chỉ từ scan. Một kết quả không xác định hoặc lỗi công cụ không được đổi thành sạch. Fixture có thể dùng để kiểm chứng quy trình yêu cầu phân tích ngữ cảnh và ghi nhận REV-F001; nó không chứng minh reviewer sẽ tìm được mọi lỗi trong mọi PR tương lai.
+Have the scanner return green on a fixture containing an authorization logic flaw without an independent reviewer; the gate must not allow merge based on the scan alone. Indeterminate or tool-error results must not convert to clean. Fixtures may verify that the process enforces contextual analysis and logs REV-F001; they do not prove reviewers will catch every flaw in all future PRs.
 
-**AC-09 — Bảo vệ dữ liệu review, truy vết PRV-09.**
+**AC-09 — Review data protection, traces to PRV-09.**
 
-Dùng marker secret thử để mô phỏng đầu ra nhạy cảm. Comment/report/log tự động phải che hoặc giới hạn theo schema, không sao chép nguyên credential sang các kênh mới. Nếu fixture đặt marker vào diff gốc, quy trình phải phát hiện/giới hạn truy cập và xử lý theo policy, không tuyên bố chưa từng xuất hiện chỉ vì đã xóa một comment. Bằng chứng điều tra dùng định danh đã che và không chứa secret production.
+Use a synthetic secret marker to simulate sensitive output. Automated comments/reports/logs must mask or restrict per schema rather than copying raw credentials to new channels. If a fixture places the marker in the raw diff, the process must detect/restrict access and handle per policy without claiming it never existed merely because a comment was deleted. Investigative evidence uses masked identifiers and zero production secrets.
 
-**AC-10 — Ngoại lệ và hotfix, truy vết PRV-10.**
+**AC-10 — Exceptions and hotfixes, traces to PRV-10.**
 
-Cấp ngoại lệ thuộc loại được cho phép trong tối đa 7 ngày, rồi thử dùng cho revision/phạm vi khác hoặc sau hạn; gate phải từ chối hoặc buộc đánh giá lại theo policy. Đặt nhãn hotfix khi thiếu reviewer, còn hard blocker hoặc test phân quyền thất bại; các điều kiện lõi vẫn chặn. Với tài liệu phụ trợ được phép hoãn, đồng hồ kiểm soát phải cho thấy có owner và hoàn tất trong 24 giờ, không coi ticket tồn tại là đã hoàn tất.
+Grant a policy-permitted exception for at most 7 days, then test using it on another revision/scope or after expiration; the gate must reject or force re-evaluation per policy. Apply a hotfix label when missing reviewers, open hard blockers, or failing authorization tests exist; core conditions must still block. For permitted deferred auxiliary docs, control clocks must show an owner and completion within 24 hours, without treating mere ticket existence as completion.
 
-**AC-11 — Audit và quyền đối với record, truy vết PRV-11.**
+**AC-11 — Audit and record permissions, traces to PRV-11.**
 
-Đi qua tạo PR, phân loại, phát hiện, sửa, approval, CI, merge và release fixture. Đối chiếu identity/vai trò, base/head/candidate, yêu cầu, bằng chứng và quyết định. Thử chỉnh/xóa record bằng principal không có quyền; phải bị từ chối và có quan sát phù hợp. Kiểm tra policy lưu 90 ngày và quyền thay policy bằng cấu hình/thử nghiệm có kiểm soát, không cần chờ thật 90 ngày.
+Walk through PR creation, classification, findings, fixes, approvals, CI, merge, and release on a fixture. Reconcile identities/roles, base/head/candidate, requirements, evidence, and decisions. Attempt to edit/delete records with an unauthorized principal; it must be denied and suitably observed. Verify the 90-day retention policy and policy-modification privileges via controlled configuration/testing without waiting 90 real days.
 
-**AC-12 — Liên kết release và nội dung đã review, truy vết PRV-12.**
+**AC-12 — Linking releases to reviewed content, traces to PRV-12.**
 
-Review candidate A rồi thử triển khai artifact B có cùng tên/version nhưng khác nguồn hoặc digest; deploy gate phải phát hiện không khớp. Cherry-pick sang nhánh có context khác hoặc rollback tới thay đổi đang bị policy chặn không tự được kế thừa approval cũ. Đường hợp lệ giữ được bằng chứng build/deploy liên kết tới nội dung đã được kiểm tra và policy hiện hành.
+Review candidate A, then try deploying artifact B with the same name/version but different source or digest; the deploy gate must detect the mismatch. Cherry-picks to branches with different context or rollbacks to policy-blocked changes must not automatically inherit old approvals. Valid paths retain build/deploy evidence tied to reviewed content and current policy.
 
-### 11.3. Điều kiện chấp nhận của hồ sơ
+### 11.3. Profile acceptance conditions
 
-PRV-01–PRV-12 phải có chủ sở hữu, cấu hình cưỡng chế và bằng chứng AC-01–AC-12 trên kiến trúc quản lý thay đổi thực. Phần thiếu dữ liệu, không áp dụng hoặc có ngoại lệ cần được ghi đúng trạng thái, không đổi thành đạt để đóng PR.
+PRV-01–PRV-12 must have owners, enforcement configurations, and AC-01–AC-12 evidence on the actual change-management architecture. Missing data, non-applicability, or exceptions must record accurate statuses rather than being marked passing to close a PR.
 
-Khi đổi quyền repository, cơ chế bot, merge queue, CI, owner policy hoặc đường deploy, cần thực hiện lại các ca bị ảnh hưởng. Review đạt cho một revision chứng minh quyết định trong phạm vi và bằng chứng đã có; nó không chứng minh phần mềm hoàn toàn không còn lỗ hổng.
+When repository permissions, bot mechanisms, merge queues, CI, policy owners, or deploy paths change, re-run affected cases. A passing review for a revision proves a decision within the available scope and evidence; it does not prove the software is completely free of vulnerabilities.
 
-## 12. Ví dụ nối review với vòng đời phát hành
+## 12. Example connecting review to the release lifecycle
 
-Với tính năng tải báo cáo, tác giả mô tả REP-DL-01–04 và đường API → service → signer. Vì thay đổi liên quan phân quyền và dữ liệu tenant, hồ sơ yêu cầu hai reviewer độc lập đúng vai trò. Reviewer phát hiện REV-F001, chỉ rõ ca chéo tenant và giữ gate chặn.
+For the report download feature, the author specifies REP-DL-01–04 and the API → service → signer flow. Because the change involves authorization and tenant data, the profile requires two independent reviewers in the proper roles. Reviewers uncover REV-F001, pinpointing the cross-tenant case, and keep the gate blocked.
 
-Tác giả sửa việc cấp quyền trước signer, bổ sung test hợp lệ/âm và ràng buộc đúng object/version. Head mới làm approval cũ hết hiệu lực; reviewer kiểm tra lại nội dung và bằng chứng, đồng thời xác nhận quyết định chấp nhận cửa sổ link 60 giây. Nếu yêu cầu thu hồi tức thời được bổ sung, thiết kế phải được xem lại thay vì tái dùng kết luận cũ.
+The author fixes authorization before the signer, adds positive/negative tests, and binds the exact object/version. The new head invalidates prior approvals; reviewers re-check the content and evidence and confirm the decision accepting the 60-second link window. If immediate revocation is later added as a requirement, the design must be re-reviewed instead of reusing old conclusions.
 
-Sau khi các điều kiện review và test đạt cho candidate hiện hành, build tạo artifact có nguồn và digest được liên kết với record. Deploy chỉ nhận artifact phù hợp, vận hành theo dõi lỗi quyền và tín hiệu rò dữ liệu mà không ghi URL tải vào log. Một lỗi lọt sau review quay lại thành yêu cầu/test hoặc cải tiến policy có chủ sở hữu.
+Once review and test conditions pass for the current candidate, the build creates an artifact whose source and digest link to the record. Deployment accepts only matching artifacts, while operations monitors permission errors and data-leak signals without logging download URLs. Any post-review escaped defect feeds back into owned requirements/tests or policy improvements.
 
-Giá trị của peer review nằm ở việc nối được rủi ro, yêu cầu, đường thực thi, bằng chứng và quyết định cho đúng nội dung được phát hành. Số approval chỉ là một điều kiện trong chuỗi đó; tính độc lập, chất lượng phân tích và hiệu lực cưỡng chế mới giúp điều kiện ấy có ý nghĩa bảo mật.
+The value of peer review lies in connecting risks, requirements, execution paths, evidence, and decisions to the exact content released. Approval counts are just one condition in that chain; reviewer independence, analytical quality, and enforcement effectiveness are what give that condition real security meaning.

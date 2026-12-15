@@ -1,94 +1,94 @@
-# Tampering audit trail: phát hiện can thiệp dấu vết kiểm toán trong PAM
+# Tampering audit trail: detecting audit trail interference in PAM
 
-Một hệ thống PAM có thể ghi nhận đầy đủ thao tác quản trị nhưng vẫn để lại khoảng trống điều tra nếu người có quyền cao có thể sửa, xóa hoặc làm gián đoạn chính các bản ghi đó. Khi nguồn log bị can thiệp, dashboard yên lặng không còn đồng nghĩa với hệ thống an toàn.
+A PAM system may thoroughly log administrative operations yet still leave investigative blind spots if high-privilege users can modify, delete, or disrupt those very records. When log sources are tampered with, a quiet dashboard no longer means a safe system.
 
-Trong chương Threat detection, bài học này tập trung vào việc nhận diện hành vi can thiệp audit trail và phân biệt nó với lỗi thu thập thông thường. Phạm vi gồm tài khoản quản trị, tài khoản dịch vụ, vault, cơ chế JIT/JEA, phiên đặc quyền và các hệ thống đích nhạy cảm. Mục tiêu là giữ được bằng chứng đủ tin cậy để xác định quyền nào đã được sử dụng, bởi ai, trong điều kiện nào và có khoảng trống nào chưa giải thích được.
+Within the Threat detection chapter, this lesson focuses on identifying audit trail tampering and distinguishing it from routine collection faults. Scope covers administrative accounts, service accounts, vaults, JIT/JEA mechanisms, privileged sessions, and sensitive target systems. The goal is preserving trustworthy evidence to determine which privileges were used, by whom, under what conditions, and what unexplained gaps exist.
 
-## 1. Audit trail là gì và tampering bao gồm những gì?
+## 1. What is an audit trail and what does tampering include?
 
-**Audit trail** là chuỗi bằng chứng giúp tái dựng một hoạt động. Trong PAM, chuỗi đó thường bắt đầu trước khi người dùng đăng nhập vào máy đích và kết thúc sau khi quyền được thu hồi:
+An **audit trail** is the chain of evidence that allows reconstructing an activity. In PAM, that chain typically begins before a user logs into a target host and ends after privileges are revoked:
 
-1. Người dùng yêu cầu quyền đặc biệt và cung cấp lý do.
-2. Chính sách hoặc người phê duyệt cho phép một phạm vi và thời hạn.
-3. PAM phát hành quyền JIT, cấp phiên hoặc cho phép truy xuất credential.
-4. Người dùng thực hiện thao tác trên hệ thống đích.
-5. PAM và hệ thống đích ghi nhận diễn biến.
-6. Quyền hết hạn hoặc bị thu hồi; credential được xử lý theo chính sách.
-7. Bằng chứng được chuyển tới nơi lưu trữ và hệ thống phát hiện.
+1. User requests special privileges and provides a reason.
+2. Policy or approver permits a scope and duration.
+3. PAM issues JIT privileges, grants a session, or permits credential retrieval.
+4. User performs operations on the target system.
+5. PAM and the target system record events.
+6. Privileges expire or are revoked; credentials are handled per policy.
+7. Evidence moves to storage and detection systems.
 
-Một bản ghi đăng nhập đơn lẻ không thể thay thế toàn bộ chuỗi trên. Nó có thể cho biết tài khoản nào đăng nhập, nhưng chưa chắc cho biết người thực tế đứng sau tài khoản dùng chung, phê duyệt liên quan hoặc thao tác trong phiên.
+A single login record cannot replace the full chain above. It may show which account logged in, yet rarely reveals the real person behind a shared account, related approvals, or in-session operations.
 
-**Tampering audit trail** là hành vi làm thay đổi giá trị chứng minh của chuỗi bằng chứng. Hành vi này rộng hơn việc sửa nội dung một dòng log.
+**Tampering audit trail** is acting to alter the evidentiary value of that evidence chain. This behavior extends beyond editing the text of one log line.
 
-| Dạng can thiệp | Ví dụ trong PAM | Giá trị bằng chứng bị ảnh hưởng |
+| Tampering form | PAM example | Affected evidentiary value |
 |---|---|---|
-| Sửa nội dung | Thay danh tính người yêu cầu hoặc kết quả thực thi | Độ chính xác, khả năng quy trách nhiệm |
-| Xóa hoặc cắt đuôi | Một đoạn recording hoặc phần cuối chuỗi sự kiện biến mất | Tính đầy đủ |
-| Ngừng tạo log | Tắt cấu hình ghi sự kiện quản trị | Khả năng quan sát tại nguồn |
-| Chặn vận chuyển | Ngắt forwarder hoặc thay tuyến gửi log | Khả năng quan sát ở trung tâm |
-| Chèn hoặc phát lại | Gửi lại sự kiện cũ như một sự kiện mới | Tính mới, thứ tự, số lượng |
-| Làm sai thời gian | Thời gian máy đích lệch mạnh so với bộ thu | Khả năng ghép timeline |
-| Đổi chính sách lưu trữ | Rút ngắn retention hoặc cấp quyền xóa cho người vận hành | Khả năng bảo tồn |
-| Can thiệp bộ phát hiện | Tắt rule hoặc tạo ngoại lệ bao trùm tài khoản quản trị | Khả năng phát cảnh báo |
+| Content modification | Changing requester identity or execution outcome | Accuracy, accountability |
+| Deletion or truncation | A recording segment or tail of an event stream vanishes | Completeness |
+| Stopping log generation | Disabling administrative event logging config | Source-side visibility |
+| Blocking transport | Stopping forwarders or rerouting log shipping | Central visibility |
+| Injection or replay | Re-sending old events as new events | Freshness, ordering, counts |
+| Time manipulation | Target host clock skewed sharply from collectors | Timeline reconstruction |
+| Altering retention policy | Shortening retention or granting delete rights to operators | Preservation |
+| Interfering with detectors | Disabling rules or creating blanket admin exceptions | Alerting capability |
 
-Không phải mọi tình huống trên đều chứng minh có tấn công. Forwarder có thể dừng vì lỗi đĩa, recording có thể thiếu vì gián đoạn mạng và thời gian có thể lệch do cấu hình. Phát hiện phải chỉ ra điều quan sát được, sau đó dùng bằng chứng bổ sung để xác định nguyên nhân.
+Not every situation above proves an attack. Forwarders can stop from disk faults, recordings can drop from network outages, and clocks can drift from misconfiguration. Detections must state what was observed, then use corroborating evidence to determine the cause.
 
-### Phân biệt “không có sự kiện” với “không có hoạt động”
+### Distinguishing "no events" from "no activity"
 
-Giả sử SIEM không nhận được thao tác từ một máy chủ trong 20 phút. Có ít nhất ba khả năng:
+Suppose the SIEM receives no operations from a server for 20 minutes. At least three possibilities exist:
 
-- Không có thao tác nào thuộc phạm vi cần ghi.
-- Có thao tác, nhưng cơ chế tạo hoặc chuyển log bị lỗi.
-- Có thao tác, và một chủ thể cố tình làm mất dấu vết.
+- No auditable operations occurred.
+- Operations occurred, yet log generation or shipping failed.
+- Operations occurred, and an actor deliberately erased traces.
 
-Chỉ nhìn vào số lượng log bằng không không phân biệt được ba khả năng này. Cần biết máy có còn hoạt động, phiên PAM có còn mở, nguồn log có phát heartbeat và bộ thu có đang nhận dữ liệu từ các nguồn khác hay không.
+Looking solely at zero log counts cannot separate these three possibilities. You need to know whether the machine is still running, whether PAM sessions remain open, whether log sources emit heartbeats, and whether collectors are receiving data from other sources.
 
-## 2. Xác định điều cần bảo vệ trước khi xây rule
+## 2. Defining what needs protection before building rules
 
-Một audit trail đáng tin phải đáp ứng nhiều thuộc tính riêng biệt.
+A trustworthy audit trail must satisfy several distinct properties.
 
-| Thuộc tính | Câu hỏi cần trả lời | Giới hạn cần nhớ |
+| Property | Question to answer | Limitation to remember |
 |---|---|---|
-| Tính toàn vẹn | Bản ghi có bị thay đổi sau mốc bảo vệ không? | Không chứng minh nội dung ban đầu là đúng |
-| Tính xác thực nguồn | Bằng chứng đến từ chủ thể hoặc thiết bị nào? | Nguồn đã bị chiếm quyền có thể tạo dữ liệu sai |
-| Tính đầy đủ | Những sự kiện bắt buộc có bị thiếu không? | Log tự nó khó chứng minh sự kiện chưa từng được tạo |
-| Tính thứ tự | Có thể xác định thứ tự trong một luồng không? | Nhiều nguồn không tự nhiên có một thứ tự toàn cục |
-| Tính mới | Sự kiện có bị phát lại hoặc gửi quá muộn không? | Dữ liệu đến trễ có thể là backfill hợp lệ |
-| Khả năng bảo tồn | Bằng chứng có còn đọc được trong thời gian cần thiết không? | Hash hợp lệ không giúp khôi phục một file đã mất |
-| Khả năng quy trách nhiệm | Tài khoản kỹ thuật có gắn được với người và yêu cầu quyền không? | Tài khoản dùng chung cần lớp liên kết danh tính |
+| Integrity | Were records altered after protection checkpoints? | Does not prove initial content was truthful |
+| Source authenticity | Which principal or device produced the evidence? | A compromised source can emit false data |
+| Completeness | Are mandatory events missing? | Logs alone struggle to prove an event was never generated |
+| Ordering | Can order within a stream be established? | Multiple sources do not naturally share one global order |
+| Freshness | Were events replayed or delivered too late? | Late data can be legitimate backfill |
+| Preservation | Will evidence remain readable as long as needed? | A valid hash cannot restore a deleted file |
+| Accountability | Can technical accounts tie back to humans and requests? | Shared accounts need an identity-linking layer |
 
-Ví dụ, một file log có hash trùng khớp với hash vừa được tính lại chỉ cho thấy hai phép tính đang nhìn cùng một nội dung. Nếu kẻ can thiệp có thể sửa cả file và nơi lưu hash, phép so sánh đó không tạo ra một mốc tin cậy độc lập.
+For example, a log file matching a freshly recomputed hash only shows both computations looked at the same bytes. If a tamperer can alter both the file and where the hash sits, that comparison creates no independent anchor of trust.
 
-Ngược lại, hash của file đã được ghi nhận trước đó tại một nơi độc lập, được bảo vệ tốt, có thể giúp phát hiện thay đổi về sau. Nó vẫn không chứng minh hệ thống đích đã ghi đủ mọi hành động trước thời điểm tạo hash.
+Conversely, a file hash recorded earlier in a separate, well-protected location helps detect subsequent alterations. Still, it does not prove the target system logged every action prior to hashing.
 
-## 3. Threat model: ai có thể tác động tới bằng chứng?
+## 3. Threat model: who can affect evidence?
 
-Trong PAM, tài khoản có đặc quyền thường có khả năng ảnh hưởng tới hệ điều hành, dịch vụ nền hoặc cấu hình mạng. Vì vậy không nên đặt toàn bộ niềm tin vào log nằm trên chính máy mà tài khoản đó quản trị.
+In PAM, privileged accounts often hold the power to affect operating systems, background services, or network configurations. Therefore, never place full trust in logs residing on the very host that account administers.
 
-Các chủ thể cần xem xét gồm:
+Principals to consider include:
 
-- Người dùng có quyền quản trị máy đích.
-- Người quản trị nền tảng PAM hoặc vault.
-- Tài khoản dịch vụ của agent, forwarder và connector.
-- Người vận hành collector, SIEM và kho recording.
-- Người quản lý khóa ký, khóa mã hóa và chính sách retention.
-- Một kẻ tấn công đã chiếm được một trong các danh tính trên.
+- Users with administrative rights on target hosts.
+- PAM or vault platform administrators.
+- Service accounts for agents, forwarders, and connectors.
+- Operators of collectors, SIEM, and recording repositories.
+- Managers of signing keys, encryption keys, and retention policies.
+- An attacker who has compromised any of the identities above.
 
-Mỗi chủ thể có phạm vi tác động khác nhau. Người quản trị máy đích có thể thay đổi log cục bộ nhưng chưa chắc sửa được bản sao đã gửi sang kho độc lập. Người vận hành kho tập trung có thể tác động tới bản sao trung tâm nhưng chưa chắc sửa được checkpoint đã gửi tới một miền quản trị khác.
+Each principal has a different blast radius. A target-host administrator can modify local logs yet may be unable to alter copies already shipped to an independent store. A central-repository operator can alter central copies yet may be unable to modify checkpoints shipped to another administrative domain.
 
-### Những ranh giới tin cậy quan trọng
+### Critical trust boundaries
 
 ~~~text
-Người dùng / tài khoản dịch vụ
+User / service account
              |
              v
-PAM: yêu cầu quyền -> phê duyệt -> cấp quyền / mở phiên
+PAM: request privilege -> approve -> grant / open session
              |                          |
              |                          v
-             |                    Hệ thống đích
+             |                    Target system
              |                          |
              v                          v
-      Audit của PAM              Log tại nguồn
+       PAM auditing                Source logs
              \                          /
               \                        /
                v                      v
@@ -97,42 +97,42 @@ PAM: yêu cầu quyền -> phê duyệt -> cấp quyền / mở phiên
                   +------+------+
                   |             |
                   v             v
-             SIEM / rule   Kho bằng chứng
+             SIEM / rules  Evidence store
                                 |
                                 v
-                    Checkpoint độc lập
+                     Independent checkpoint
 ~~~
 
-Sơ đồ thể hiện các đường bằng chứng, không khẳng định mọi hệ thống PAM đều có cùng cơ chế recording hoặc cùng mức bảo vệ. Khi triển khai, cần chỉ rõ thành phần nào do ai quản trị và tài khoản nào có thể thay đổi từng thành phần.
+The diagram illustrates evidence paths; it does not assert every PAM platform offers identical recording mechanisms or protection levels. During deployment, specify who administers each component and which accounts can alter each component.
 
-### Phân tách nhiệm vụ để giảm điểm mù
+### Separation of duties to shrink blind spots
 
-Một thiết kế có ích là tách quyền quản trị máy đích, quyền cấu hình thu thập, quyền sửa rule và quyền quản lý retention. Tài khoản ghi log chỉ cần quyền ghi phù hợp; tài khoản đọc phục vụ điều tra không cần quyền xóa.
+A helpful design separates target-host administration, collection configuration, rule editing, and retention management. Log-writing accounts need only write permissions; investigative read accounts need no delete permissions.
 
-Tuy nhiên, phân tách vai trò trên giấy không đủ nếu cùng một tài khoản quản trị cấp cao có thể tự cấp lại mọi quyền. Cần xem cả đường nâng quyền, cơ chế break-glass, quyền quản trị khóa và nhật ký thay đổi quyền ở lớp điều khiển.
+However, role separation on paper fails if the same high-tier admin account can re-grant itself every right. Examine elevation paths, break-glass mechanisms, key-management rights, and control-plane permission-change logs.
 
-## 4. Thu thập bằng chứng để có thể phát hiện sự can thiệp
+## 4. Collecting evidence to make tampering detectable
 
-### 4.1. Đừng chỉ thu log hành động của người dùng
+### 4.1. Collect more than just user action logs
 
-Ngoài sự kiện truy cập đặc quyền, cần thu cả các sự kiện cho biết hệ thống ghi nhận có đang hoạt động đúng hay không:
+Alongside privileged access events, collect events showing whether logging systems themselves are working properly:
 
-| Nhóm bằng chứng | Trường hợp sử dụng |
+| Evidence group | Use case |
 |---|---|
-| Yêu cầu quyền, phê duyệt, cấp và thu hồi JIT | Đối chiếu phạm vi quyền với hoạt động thực tế |
-| Mở, đóng và trạng thái phiên PAM | Xác định lúc nào đáng lẽ phải có dữ liệu phiên |
-| Metadata recording và manifest | Kiểm tra sự tồn tại, số đoạn và hash của recording |
-| Truy xuất, thay đổi và luân chuyển credential | Ghép vòng đời bí mật với phiên hoặc ứng dụng |
-| Khởi động, dừng, lỗi và heartbeat của agent | Phân biệt khoảng yên lặng với mất khả năng quan sát |
-| Thay đổi cấu hình audit, route, filter và rule | Phát hiện can thiệp vào đường thu thập hoặc phát hiện |
-| Hoạt động quản trị kho lưu trữ và khóa | Theo dõi khả năng thay đổi hoặc xóa bằng chứng |
-| Mốc thời gian tiếp nhận ở collector | Nhận diện độ trễ và chênh lệch thời gian nguồn |
+| Privilege requests, approvals, JIT grants and revocations | Reconcile privilege scope against actual activity |
+| PAM session open, close, and state events | Determine when session data should exist |
+| Recording metadata and manifests | Verify recording existence, segment counts, and hashes |
+| Credential reads, changes, and rotations | Tie secret lifecycles to sessions or apps |
+| Agent start, stop, error, and heartbeat events | Separate quiet periods from lost visibility |
+| Audit, route, filter, and rule config edits | Detect tampering along collection or detection paths |
+| Repository and key administration activity | Watch for potential evidence modification or deletion |
+| Collector ingestion timestamps | Spot latency and source clock skew |
 
-Heartbeat chỉ chứng minh thành phần phát heartbeat đang gửi được tín hiệu đó. Một agent vẫn có thể gửi heartbeat trong khi bộ thu sự kiện nghiệp vụ bên trong nó bị lỗi. Do đó cần theo dõi thêm checkpoint xử lý, độ dài hàng đợi và sự kiện kiểm thử khi phù hợp.
+A heartbeat only proves the heartbeat emitter can send that signal. An agent may still emit heartbeats while its internal business-event collector is broken. Monitor processing checkpoints, queue lengths, and synthetic test events as appropriate.
 
-### 4.2. Chuẩn hóa danh tính mà không đánh mất nguồn gốc
+### 4.2. Normalizing identities without losing provenance
 
-Các trường hữu ích thường gồm:
+Useful fields commonly include:
 
 ~~~json
 {
@@ -155,80 +155,80 @@ Các trường hữu ích thường gồm:
 }
 ~~~
 
-Đây là schema minh họa, không phải định dạng chuẩn của một sản phẩm cụ thể. Trong hệ thống thật, cần quy định rõ đơn vị sinh từng trường và mức tin cậy của nó.
+This is an illustrative schema, not a fixed format for any specific product. In real systems, define which component generates each field and its trust level.
 
-- **actor_id** biểu diễn người hoặc workload gốc nếu xác định được.
-- **effective_account** là tài khoản được dùng trên hệ thống đích.
-- **pam_session_id** nối tới phiên đặc quyền, nếu hoạt động đi qua phiên.
-- **access_request_id** nối tới yêu cầu và phạm vi cấp quyền.
-- **stream_epoch** phân biệt các vòng đời của cùng một luồng, chẳng hạn sau khi bộ sinh sequence khởi tạo lại.
+- **`actor_id`** represents the original human or workload when determinable.
+- **`effective_account`** is the account used on the target system.
+- **`pam_session_id`** links to the privileged session if activity traversed one.
+- **`access_request_id`** links to the request and privilege grant scope.
+- **`stream_epoch`** separates lifecycles of the same stream, such as after a sequence generator resets.
 
-Không phải mọi hành động quản trị đều có phiên tương tác. Một job tự động luân chuyển credential có thể cần identity của workload, job ID và deployment ID thay cho session ID.
+Not every administrative action has an interactive session. An automated credential-rotation job may need workload identity, job ID, and deployment ID instead of a session ID.
 
-Giữ bản ghi nguồn cùng metadata chuẩn hóa hoặc tham chiếu tới bản gốc. Nếu pipeline chỉ giữ dữ liệu đã biến đổi, lỗi parser có thể làm mất chi tiết cần thiết để điều tra.
+Keep raw source records alongside normalized metadata or references to the raw record. If pipelines keep only transformed data, parser bugs can strip details needed for investigation.
 
-## 5. Ba lớp phát hiện cần phối hợp
+## 5. Three detection layers to coordinate
 
-### 5.1. Phát hiện thay đổi cơ chế ghi và bảo vệ log
+### 5.1. Detecting changes to logging and log-protection mechanisms
 
-Các thay đổi đáng quan sát gồm:
+Changes worth monitoring include:
 
-- Tắt một nguồn audit hoặc giảm phạm vi sự kiện được ghi.
-- Thêm filter loại bỏ hoạt động của tài khoản đặc quyền.
-- Đổi đích gửi log sang một địa chỉ không nằm trong danh sách cho phép.
-- Dừng agent hoặc đổi identity chạy dịch vụ thu thập.
-- Sửa retention, chính sách bất biến hoặc quyền xóa của kho bằng chứng.
-- Thay đổi cấu hình ký, khóa ký hoặc quyền sử dụng khóa.
-- Tắt rule giám sát chính các thay đổi trên.
+- Disabling an audit source or narrowing logged event scope.
+- Adding filters that drop privileged account activity.
+- Rerouting log shipping to an unapproved destination.
+- Stopping agents or changing the identity running collection services.
+- Altering retention, immutability policies, or delete rights on evidence stores.
+- Changing signing configurations, signing keys, or key-usage rights.
+- Disabling rules that monitor those very changes.
 
-Cần theo dõi cả **ý định thay đổi** và **trạng thái có hiệu lực**. Một yêu cầu bị từ chối có giá trị khác với thay đổi thành công. Một bản ghi “configuration updated” cũng chưa bảo đảm đường thu thập đã hoạt động sau thay đổi.
+Monitor both **intent to change** and **effective state**. A denied request means something different from a successful change. Even a "configuration updated" record does not guarantee the collection path works post-change.
 
-Đối với thay đổi có kế hoạch, đối chiếu người thực hiện, tài nguyên, loại thay đổi và thời gian với change reference. Một mã ticket xuất hiện trong log không tự động chứng minh ticket hợp lệ hoặc đã phê duyệt đúng phạm vi.
+For planned changes, match executor, resource, change type, and timeframe against a change reference. A ticket ID appearing in logs does not automatically prove the ticket is valid or approved for that exact scope.
 
-### 5.2. Phát hiện khoảng trống, gián đoạn và bất thường vận chuyển
+### 5.2. Detecting gaps, outages, and transport anomalies
 
-Một số tín hiệu thường gặp:
+Common signals include:
 
-- Nguồn đang hoạt động nhưng heartbeat quá hạn.
-- Phiên đặc quyền vẫn mở, nhưng recording không có checkpoint mới.
-- Log nghiệp vụ vẫn đến từ máy đích, trong khi log audit đặc quyền ngừng.
-- Có khoảng thiếu sequence sau khi đã hết thời gian chờ dữ liệu đến trễ.
-- Hàng đợi gửi log tăng liên tục, nhưng không có tiến triển ở checkpoint.
-- Lưu lượng tiếp nhận giảm đồng thời với thay đổi firewall hoặc cấu hình agent.
-- Tỷ lệ sự kiện bị parser loại bỏ tăng ngay sau một phiên quản trị.
+- Host is active yet heartbeats are overdue.
+- Privileged session remains open yet recording has no new checkpoints.
+- Business logs still arrive from the target while privileged audit logs stop.
+- Sequence gaps remain after the late-data wait window expires.
+- Log shipping queues grow continuously while checkpoints stall.
+- Ingestion volume drops simultaneously with firewall or agent config edits.
+- Parser-drop rates spike immediately after an admin session.
 
-Một ngưỡng im lặng phải phù hợp với nguồn. Máy ít hoạt động không thể dùng chung ngưỡng số sự kiện với máy chủ đang có hàng trăm phiên. Heartbeat có chu kỳ rõ thường giúp xác định kỳ vọng tốt hơn chỉ dùng lưu lượng nghiệp vụ.
+Silence thresholds must suit the source. A quiet host cannot share event-count thresholds with a busy server hosting hundreds of sessions. Predictable heartbeats generally establish expectations better than business traffic alone.
 
-**Sequence chỉ có ý nghĩa trong hợp đồng của luồng.** Nếu nhà sản xuất cho phép bỏ số, dùng một bộ đếm chung cho nhiều loại sự kiện rồi lọc bớt, hoặc chỉ xuất mẫu, khoảng nhảy số không tự động là mất log. Rule phải biết số nào đáng lẽ phải xuất hiện trong tập đang kiểm tra.
+**Sequence numbers are meaningful only under the stream contract.** If a producer allows skipped numbers, shares one counter across event types before filtering, or samples events, sequence jumps are not automatically lost logs. Rules must know which numbers ought to appear in the checked set.
 
-Khi collector nhận sự kiện không đúng thứ tự, nên giữ một cửa sổ chờ. Trong cửa sổ đó, trạng thái là “chưa thấy” thay vì khẳng định “đã bị xóa”. Hết cửa sổ mà không có dữ liệu bổ sung thì nâng thành khoảng thiếu chưa giải thích được.
+When collectors receive events out of order, hold a wait window. Inside that window, mark state "not yet seen" instead of asserting "deleted." Once the window closes without arriving data, escalate to an unexplained gap.
 
-### 5.3. Phát hiện sai lệch toàn vẹn và mâu thuẫn giữa các nguồn
+### 5.3. Detecting integrity mismatches and cross-source contradictions
 
-Các tín hiệu mạnh hơn về sự thay đổi bằng chứng gồm:
+Stronger signals of evidence tampering include:
 
-- Cùng một event ID hoặc cùng vị trí trong luồng nhưng có hai payload khác nhau.
-- Hash recording khác với hash đã được ghi nhận tại mốc tin cậy.
-- Chữ ký không hợp lệ, khóa ký không được chấp nhận hoặc checkpoint không nối được.
-- Kho bằng chứng ghi nhận thao tác xóa đối với đối tượng còn thuộc phạm vi cần giữ.
-- PAM ghi phiên kéo dài 30 phút nhưng manifest recording chỉ bao phủ phần đầu, không có giải thích kỹ thuật.
-- Hệ thống đích xác nhận một thao tác quản trị, nhưng chuỗi PAM liên quan thiếu sự kiện vốn được yêu cầu phải có.
+- Same event ID or stream position carrying two different payloads.
+- Recording hash differing from the hash captured at a trusted checkpoint.
+- Invalid signatures, untrusted signing keys, or broken checkpoint chains.
+- Evidence store logging delete operations against objects still inside retention scope.
+- PAM logging a 30-minute session while the recording manifest covers only the start without technical explanation.
+- Target system confirming an administrative action while the linked PAM chain lacks required expected events.
 
-Một sự kiện trùng hoàn toàn có thể do retry hợp lệ. Cùng ID nhưng nội dung khác là tình huống khác, cần phân biệt rõ. Đồng thời, xung đột vẫn có thể do lỗi cấp ID hoặc lỗi chuyển đổi; cảnh báo toàn vẹn chưa đồng nghĩa đã xác định được thủ phạm.
+An exact duplicate event may result from a valid retry. Same ID with different content is a different situation and must be separated clearly. Even then, conflicts can stem from ID-generation bugs or transform errors; an integrity alert does not automatically identify a culprit.
 
-## 6. Hash, chữ ký và checkpoint giúp được gì?
+## 6. How do hashes, signatures, and checkpoints help?
 
-### 6.1. Hash từng đối tượng
+### 6.1. Per-object hashing
 
-Với một recording hoặc batch log, tính hash trên đúng dãy byte được lưu và ghi lại định danh đối tượng, kích thước, thuật toán cùng mốc tạo. Khi đối tượng được đọc lại, so sánh với giá trị hash đã được bảo vệ.
+For a recording or log batch, compute the hash over the exact stored byte sequence and record object ID, size, algorithm, and creation timestamp. When re-reading the object, compare against the protected hash value.
 
-Nếu file được nén hoặc mã hóa lại, byte thay đổi dù nội dung diễn giải có thể tương đương. Thiết kế phải quy định hash áp dụng cho lớp nào: bản gốc, bản nén, bản mã hay một biểu diễn chuẩn hóa.
+If files are recompressed or re-encrypted, bytes change even if logical content matches. Designs must specify which layer is hashed: raw, compressed, encrypted, or a canonical representation.
 
-Không tùy tiện bỏ trường, đổi encoding hoặc sắp xếp lại JSON sau khi đã định nghĩa đối tượng được băm. Nếu dùng canonicalization, quy tắc phải cố định và có phiên bản.
+Never arbitrarily drop fields, change encoding, or reorder JSON after defining the hashed object. If canonicalization is used, rules must be deterministic and versioned.
 
-### 6.2. Chuỗi hash
+### 6.2. Hash chains
 
-Một mô hình minh họa có thể biểu diễn bằng:
+An illustrative model can be expressed as:
 
 ~~~text
 H_i = HASH(ENCODE(
@@ -241,51 +241,51 @@ H_i = HASH(ENCODE(
 ))
 ~~~
 
-ENCODE phải là cách mã hóa không nhập nhằng, chẳng hạn dùng độ dài trường hoặc một định dạng cấu trúc đã xác định. Không ghép chuỗi tùy ý bằng dấu phân cách có thể xuất hiện trong dữ liệu.
+`ENCODE` must be unambiguous—such as length-prefixed encoding or a well-defined structured format. Never concatenate strings arbitrarily with delimiters that could appear inside data.
 
-Nếu sửa một sự kiện trong đoạn đã được bảo vệ, quan hệ chuỗi có thể không còn khớp. Nhưng nếu kẻ can thiệp kiểm soát toàn bộ đoạn chưa được neo và có thể tính lại tất cả hash, chuỗi hash riêng lẻ không ngăn được việc viết lại lịch sử.
+Modifying an event inside a protected segment breaks chain linkage. However, if a tamperer controls the entire unanchored segment and can recompute all hashes, hash chaining alone cannot stop history rewrites.
 
-Cắt bỏ phần cuối cũng có thể để lại một chuỗi ngắn hơn nhưng vẫn tự nhất quán. Muốn nhận biết, cần biết trước một mốc cuối hoặc một checkpoint mới hơn đáng lẽ phải tồn tại.
+Tail truncation can also leave behind a shorter yet self-consistent chain. Detecting it requires prior knowledge of an end marker or a newer checkpoint that should exist.
 
-### 6.3. Chữ ký và checkpoint độc lập
+### 6.3. Signatures and independent checkpoints
 
-Checkpoint có thể chứa định danh luồng, epoch, sequence cuối, hash cuối và thời điểm. Nó được ký hoặc được ghi nhận ở một nơi có ranh giới quản trị khác.
+A checkpoint may contain stream ID, epoch, last sequence, last hash, and timestamp. It is signed or recorded in a place separated by an administrative boundary.
 
-Cơ chế này hữu ích khi:
+This mechanism helps when:
 
-- Bộ xác minh biết checkpoint hoặc khóa công khai nào là đáng tin.
-- Khóa ký được quản lý tách khỏi tác nhân có thể sửa log.
-- Việc xoay khóa và thu hồi khóa có lịch sử rõ ràng.
-- Có quy trình phát hiện checkpoint bị thiếu hoặc không còn cập nhật.
-- Bản thân nơi lưu checkpoint được bảo vệ và giám sát.
+- Verifiers know which checkpoints or public keys are trustworthy.
+- Signing keys are managed separately from principals able to edit logs.
+- Key rotation and revocation have clear histories.
+- Processes exist to catch missing or stale checkpoints.
+- The checkpoint store itself is protected and monitored.
 
-Chữ ký hợp lệ cho biết dữ liệu phù hợp với chữ ký dưới khóa được kiểm tra. Nó không chứng minh nguồn đã quan sát đúng thực tế, cũng không bảo đảm khóa chưa bị lạm dụng. Nếu một máy bị chiếm quyền vẫn có quyền yêu cầu ký dữ liệu giả, chữ ký không khắc phục được sự thiếu tin cậy của dữ liệu tại nguồn.
+A valid signature indicates data matches the signature under the checked key. It does not prove the source observed reality truthfully, nor guarantee the key was never misused. If a compromised host still holds rights to request signatures on fake data, signatures cannot cure untrustworthy source data.
 
-### 6.4. Lưu trữ bất biến và bản sao độc lập
+### 6.4. Immutable storage and independent copies
 
-Một cơ chế bất biến hoặc write-once có thể hạn chế sửa, xóa đối tượng sau khi ghi, tùy cấu hình và phạm vi bảo vệ thực tế. Cần kiểm tra cả dữ liệu, metadata, chính sách retention và các quyền ở lớp quản trị.
+Write-once or immutability mechanisms can restrict editing or deleting objects after write, depending on configuration and effective protection scope. Inspect data, metadata, retention policies, and management-plane permissions alike.
 
-Bản sao độc lập giúp so sánh và phục hồi khi một miền bị ảnh hưởng. Tuy nhiên, hai bản sao cùng lấy dữ liệu đã bị lược bỏ tại nguồn đều có thể thiếu giống nhau. Bảo vệ sau khi nhận và phát hiện mất sự kiện trước khi nhận là hai bài toán cần giải quyết riêng.
+Independent copies aid comparison and recovery when one domain is compromised. However, two copies pulling data already stripped at the source will miss the exact same events. Post-ingestion protection and pre-ingestion event-loss detection are two distinct problems to solve separately.
 
-## 7. Xây một rule tương quan cho phiên đặc quyền
+## 7. Building a correlation rule for privileged sessions
 
-Xét tình huống một phiên quản trị mở tới máy chủ thanh toán. Trong phiên xuất hiện thay đổi cấu hình audit, sau đó nguồn ngừng gửi dữ liệu, trong khi các tín hiệu khác cho thấy máy vẫn đang phục vụ.
+Consider a scenario where an admin session opens to a billing server. During the session, an audit config edit occurs, and the source then stops sending data while other signals indicate the host keeps serving traffic.
 
-Rule nên mô tả rõ điều kiện thay vì chỉ tìm một từ khóa “log cleared”.
+Rules should specify explicit conditions rather than searching solely for a keyword like "log cleared."
 
-### 7.1. Điều kiện và bằng chứng
+### 7.1. Conditions and evidence
 
-Một rule có thể sử dụng các dữ kiện:
+A rule can combine these facts:
 
-1. Có phiên PAM đang hoạt động tới một tài sản nhạy cảm.
-2. Có thay đổi thành công liên quan tới cơ chế audit hoặc đường chuyển log.
-3. Thay đổi không khớp một phê duyệt đang có hiệu lực sau khi đối chiếu phạm vi.
-4. Trong khoảng thời gian tiếp theo, nguồn vi phạm kỳ vọng về heartbeat hoặc checkpoint.
-5. Một nguồn độc lập cho thấy tài sản vẫn hoạt động.
+1. An active PAM session exists to a sensitive asset.
+2. A successful change related to auditing or log shipping occurs.
+3. The change fails to match an active approved change after scope reconciliation.
+4. Immediately afterward, the source violates heartbeat or checkpoint expectations.
+5. An independent source indicates the asset remains active.
 
-Các khoảng thời gian và mức nghiêm trọng phải được chọn theo chu kỳ heartbeat, độ trễ pipeline, mức độ nhạy cảm của tài sản và khả năng gián đoạn hợp lệ. Những con số trong bài tập phía sau chỉ là tham số mô phỏng.
+Timeframes and severities must fit heartbeat intervals, pipeline latency, asset sensitivity, and valid outage likelihood. Numbers in the exercise below are purely simulated parameters.
 
-### 7.2. Pseudocode phát hiện
+### 7.2. Detection pseudocode
 
 ~~~text
 ON successful_audit_configuration_change(change):
@@ -323,111 +323,111 @@ ON observation_deadline(observation):
         )
 ~~~
 
-Đây là logic minh họa, không phải cú pháp chạy trực tiếp trên SIEM. Tra cứu phê duyệt thất bại vì dịch vụ phê duyệt không truy cập được phải được biểu diễn là **chưa xác định**, không tự coi là “không có phê duyệt”.
+This is illustrative logic, not syntax ready for direct SIEM execution. Approval lookups failing because the approval service is unreachable must record **undetermined** rather than assuming "no approval."
 
-Không nên bỏ mọi cảnh báo chỉ vì thay đổi đã được phê duyệt. Một thay đổi hợp lệ vẫn có thể gây mất dữ liệu ngoài phạm vi dự kiến. Phê duyệt là ngữ cảnh để đánh giá, còn sức khỏe thu thập cần được kiểm tra riêng.
+Never drop all alerts simply because a change was approved. A valid change can still cause unexpected data loss outside scope. Approval provides context for evaluation, while collection health must still be checked separately.
 
-### 7.3. Dữ liệu cần gắn vào cảnh báo
+### 7.3. Data to attach to alerts
 
-Một cảnh báo có ích cho người điều tra cần chứa:
+An alert helpful to investigators should contain:
 
-- Tài sản, mức độ nhạy cảm và chủ sở hữu.
-- Người dùng gốc, tài khoản hiệu lực, session ID hoặc job ID.
-- Yêu cầu quyền, thời hạn JIT và phạm vi phê duyệt.
-- Sự kiện thay đổi cấu hình và kết quả thực thi.
-- Mốc dữ liệu tốt cuối cùng, mốc đầu tiên phát hiện thiếu và thời gian tiếp nhận.
-- Tình trạng collector, hàng đợi, parser và các nguồn độc lập.
-- Checkpoint hoặc tham chiếu đối tượng bằng chứng liên quan.
-- Điều đã xác minh, điều còn suy luận và những dữ liệu chưa có.
+- Asset, sensitivity level, and owner.
+- Original user, effective account, session ID, or job ID.
+- Privilege request, JIT expiration, and approval scope.
+- Configuration change event and execution outcome.
+- Last good data timestamp, first detected gap timestamp, and ingestion times.
+- Collector, queue, parser health, and independent sources.
+- Related checkpoints or evidence-object references.
+- What is verified, what remains inferred, and what data is unavailable.
 
-Tránh đưa credential, token hoặc nội dung bí mật từ phiên vào cảnh báo. Cảnh báo nên dùng tham chiếu có kiểm soát tới bằng chứng gốc; quyền đọc recording vẫn cần được giới hạn.
+Avoid placing credentials, tokens, or secret session contents in alerts. Alerts should carry access-controlled references to raw evidence; playback access must remain restricted.
 
-## 8. Ví dụ timeline và cách diễn giải
+## 8. Example timeline and interpretation
 
-Các thời điểm dưới đây dùng UTC và thuộc một tình huống giả lập:
+Timestamps below use UTC and belong to a simulated scenario:
 
-| Thời điểm | Quan sát | Diễn giải ban đầu |
+| Timestamp | Observation | Initial interpretation |
 |---|---|---|
-| 03:00:00 | PAM mở phiên ps-lab-0042 với JIT còn hiệu lực | Có hoạt động đặc quyền được phép trong một phạm vi |
-| 03:02:10 | Máy đích ghi thay đổi audit thành công | Cơ chế quan sát đã bị thay đổi |
-| 03:02:13 | Collector nhận được bản ghi thay đổi | Bản ghi đã rời máy đích trước khi có khoảng trống |
-| 03:03:00 | Đây là heartbeat cuối cùng được nhận | Mốc tốt cuối cùng của tín hiệu sức khỏe này |
-| 03:06:00 | Heartbeat vượt thời gian chờ đã cấu hình | Có khoảng thiếu quan sát cần kiểm tra |
-| 03:06:20 | Tín hiệu ứng dụng độc lập vẫn xác nhận hoạt động | Không thể giải thích ngay bằng việc máy đã tắt |
-| 03:08:00 | Phiên PAM vẫn còn mở | Khoảng thiếu trùng với thời gian có quyền quản trị |
-| 03:12:00 | Agent hoạt động trở lại và gửi dữ liệu tồn | Cần kiểm tra mức bao phủ, không đóng cảnh báo ngay |
+| 03:00:00 | PAM opens session `ps-lab-0042` with active JIT | Authorized privileged activity within a scope |
+| 03:02:10 | Target logs successful audit change | Observation mechanism was modified |
+| 03:02:13 | Collector receives the change record | Record left target before the gap began |
+| 03:03:00 | Last heartbeat received | Last good timestamp for this health signal |
+| 03:06:00 | Heartbeat exceeds configured timeout | Visibility gap requiring inspection |
+| 03:06:20 | Independent app telemetry still confirms activity | Cannot be explained right away by host shutdown |
+| 03:08:00 | PAM session remains open | Gap overlaps active administrative privilege window |
+| 03:12:00 | Agent resumes and ships queued backlog | Verify coverage; do not close alert immediately |
 
-Từ timeline này có thể kết luận rằng có thay đổi audit và một khoảng thiếu quan sát liên quan về thời gian. Chưa thể kết luận người dùng đã xóa log hoặc thực hiện hành vi trái phép khác.
+From this timeline, we can conclude an audit change occurred alongside a temporally linked visibility gap. We cannot yet conclude the user deleted logs or performed other unauthorized actions.
 
-Khi dữ liệu tồn được gửi lại, cần kiểm tra xem nó bao phủ toàn bộ khoảng thiếu không, có sequence xung đột không và các mốc thời gian có nhất quán không. Việc collector nhận log trở lại không tự khôi phục những sự kiện chưa từng được tạo.
+When backlog data arrives, check whether it covers the entire gap, whether conflicting sequences appear, and whether timestamps align consistently. Collectors receiving logs again do not recover events that were never generated.
 
-Nếu còn thiếu dữ liệu, báo cáo phải ghi rõ phạm vi chưa quan sát được thay vì suy đoán rằng không có thao tác trong khoảng đó.
+If data remains missing, reports must state the unobserved timeframe explicitly instead of guessing no operations occurred during that span.
 
-## 9. Quy trình triage và phản ứng
+## 9. Triage and response workflow
 
-### Bước 1: xác minh đường thu thập
+### Step 1: verify the collection pipeline
 
-Kiểm tra tình trạng collector, hàng đợi, lỗi parser, lưu lượng từ các nguồn khác và sự cố mạng đã biết. Xác định sự gián đoạn chỉ ảnh hưởng một nguồn hay cả một nhóm.
+Check collector health, queues, parser errors, traffic from other sources, and known network incidents. Determine whether the outage affects one source or a broad group.
 
-Nếu một collector bị lỗi trên diện rộng, đó vẫn là vấn đề cần xử lý, nhưng bằng chứng chưa chỉ ra một người dùng đặc quyền cụ thể đã can thiệp. Không gắn kết luận danh tính chỉ từ việc họ có phiên mở cùng thời điểm.
+If a collector fails broadly, it still requires fixing, yet evidence does not point to a specific privileged user tampering. Do not attribute identity solely because someone held an open session at that time.
 
-### Bước 2: bảo tồn bằng chứng đang có
+### Step 2: preserve available evidence
 
-Ghi lại các bản sao, checkpoint, metadata và trạng thái cấu hình liên quan bằng quy trình thu thập được kiểm soát. Tính hash cho bản thu thập và lưu lịch sử người truy cập, thời điểm, nguồn cùng phép biến đổi đã thực hiện.
+Capture copies, checkpoints, metadata, and relevant config states via controlled collection procedures. Hash collected artifacts and log access history, timestamps, sources, and any transformations applied.
 
-Ưu tiên dữ liệu dễ mất như hàng đợi đang tồn, trạng thái agent, metadata phiên và thông tin phiên đang hoạt động. Không tùy tiện khởi động lại toàn bộ thành phần trước khi đánh giá ảnh hưởng tới dữ liệu chưa được gửi.
+Prioritize volatile data like pending queues, agent state, session metadata, and active session details. Never arbitrarily restart all components before assessing impact on unsent data.
 
-Một hash được tạo lúc thu thập chỉ giúp chứng minh bản thu thập không đổi từ mốc đó; nó không chứng minh dữ liệu chưa bị sửa trước khi thu thập.
+A hash computed at collection time only proves the collected copy stayed unchanged from that moment; it does not prove data went untouched prior to collection.
 
-### Bước 3: đối chiếu quyền, thay đổi và hoạt động
+### Step 3: reconcile privileges, changes, and activity
 
-Kiểm tra yêu cầu quyền JIT, phê duyệt, change reference, break-glass, hoạt động tự động và sự kiện từ hệ thống đích. Xác định ai có khả năng sửa từng lớp bằng chứng.
+Check JIT requests, approvals, change references, break-glass, automated tasks, and target-system events. Determine who had capability to alter each evidence layer.
 
-Đối chiếu cả thời gian nguồn và thời gian tiếp nhận. Khi có độ lệch thời gian, biểu diễn timeline bằng khoảng bất định hoặc quan hệ trước/sau đáng tin, thay vì ép mọi sự kiện vào một thứ tự chính xác giả tạo.
+Compare both source time and ingestion time. Where clock skew exists, express timelines using uncertainty intervals or reliable happens-before relations instead of forcing events into a fake exact order.
 
-### Bước 4: giới hạn quyền theo mức độ tin cậy
+### Step 4: restrict privileges based on confidence
 
-Nếu bằng chứng cho thấy nguy cơ đang tiếp diễn, có thể cần kết thúc phiên, thu hồi JIT, tạm dừng identity bị ảnh hưởng hoặc chặn một đường quản trị theo thẩm quyền vận hành đã xác định.
+If evidence shows ongoing risk, you may need to end sessions, revoke JIT, suspend affected identities, or block an admin path per defined operational authority.
 
-Việc thay credential hoặc vô hiệu hóa tài khoản dịch vụ phải tính đến phụ thuộc ứng dụng và khả năng giữ dịch vụ. Không mặc định một thao tác luân chuyển credential sẽ tự chấm dứt mọi phiên đã mở hoặc mọi token đã cấp.
+Changing credentials or disabling service accounts must account for app dependencies and service continuity. Never assume a credential rotation automatically ends open sessions or issued tokens.
 
-### Bước 5: phục hồi quan sát và kiểm tra mức bao phủ
+### Step 5: restore visibility and check coverage
 
-Khôi phục cấu hình thu thập đáng tin, kiểm tra quyền ghi và quyền đọc ở kho bằng chứng, xác nhận heartbeat lẫn luồng sự kiện thực tế đã hoạt động. Nếu có dữ liệu tồn, nhập lại với provenance rõ và giữ nguyên thời gian nguồn.
+Restore trusted collection configs, check write and read permissions on evidence stores, and confirm both heartbeats and real event streams flow again. If backlog data exists, ingest with clear provenance and original source timestamps.
 
-Không tạo các bản ghi giả để lấp khoảng thiếu. Nếu bổ sung một chú thích điều tra, đánh dấu nó là dữ liệu bổ sung, không trộn thành sự kiện gốc của hệ thống đích.
+Never fabricate records to plug gaps. If adding an investigative annotation, mark it as supplemental data rather than mixing it into raw target-system events.
 
-### Bước 6: kết luận với giới hạn bằng chứng
+### Step 6: conclude within evidence bounds
 
-Có thể phân loại kết quả thành lỗi vận hành, thay đổi được phê duyệt, can thiệp đáng ngờ chưa đủ chứng cứ hoặc can thiệp đã được xác minh. Kèm phạm vi dữ liệu thiếu và những giả thuyết đã được kiểm tra.
+Classify outcomes as operational fault, approved change, suspected tampering with insufficient proof, or verified tampering. Include missing-data scopes and tested hypotheses.
 
-Điều kiện đóng cảnh báo không chỉ là “log đã chạy lại”. Cần biết nguyên nhân đã được giải thích tới mức nào, khoảng thiếu đã được đánh giá ra sao và quyền gây ra rủi ro có còn tồn tại không.
+Closing an alert requires more than "logs are flowing again." Know how well the root cause is explained, how the gap was assessed, and whether the risky privilege still exists.
 
-## 10. Thiết kế ngoại lệ và giảm false positive
+## 10. Designing exceptions and reducing false positives
 
-Các tình huống hợp lệ thường gây tín hiệu giống tampering:
+Legitimate situations often mimic tampering signals:
 
-| Tình huống | Tín hiệu dễ nhầm | Cách phân biệt |
+| Situation | Easily confused signal | How to distinguish |
 |---|---|---|
-| Bảo trì agent | Dừng dịch vụ và thiếu heartbeat | Phạm vi bảo trì, thời lượng thực tế, phiên bản và kiểm tra sau khôi phục |
-| Nghẽn mạng | Dữ liệu đến trễ, sequence đảo thứ tự | Hàng đợi, độ trễ tiếp nhận, dữ liệu backfill |
-| Máy được tạo lại | Sequence về giá trị ban đầu | Identity tài sản và epoch mới có bằng chứng vòng đời |
-| Retry vận chuyển | Event ID lặp | Nội dung và định danh sự kiện giống nhau |
-| Xoay file hoặc tách batch | Tên file thay đổi | Manifest và tính liên tục logic của luồng |
-| Đồng bộ thời gian | Timestamp có bước nhảy | Log thay đổi thời gian và mốc tiếp nhận độc lập |
-| Thay parser | Số sự kiện hợp lệ giảm | Lỗi phân tích, schema version và bản nguồn còn giữ |
+| Agent maintenance | Service stops and heartbeats drop | Maintenance scope, actual duration, version, and post-recovery checks |
+| Network congestion | Late data, out-of-order sequences | Queues, ingestion latency, backfill records |
+| Host rebuilt | Sequences reset to initial values | Asset identity and new epoch backed by lifecycle evidence |
+| Transport retry | Duplicate Event IDs | Identical content and event identifiers |
+| File rotation or batch split | Filenames change | Manifests and logical stream continuity |
+| Time sync | Timestamp jumps | Time-change logs and independent ingestion timestamps |
+| Parser update | Valid event count drops | Parse errors, schema version, and retained raw records |
 
-Ngoại lệ nên có chủ sở hữu, tài sản, hành động, thời gian hết hạn và lý do. Không dùng một ngoại lệ vô thời hạn cho toàn bộ nhóm quản trị hoặc toàn bộ tài khoản break-glass.
+Exceptions should specify owner, asset, action, expiration, and reason. Never use an indefinite exception for an entire admin group or all break-glass accounts.
 
-Một thiết kế thực tế có thể hạ mức cảnh báo do bảo trì đã xác nhận nhưng vẫn giữ sự kiện, tiếp tục đo khoảng thiếu và phát cảnh báo nếu vượt cửa sổ cho phép. Việc im cảnh báo không nên xóa bằng chứng nền.
+A practical design can lower alert severity during confirmed maintenance while still retaining events, measuring the gap, and alerting if the allowed window is exceeded. Silencing alerts must not erase underlying evidence.
 
-## 11. Bài thực hành bằng dữ liệu tổng hợp
+## 11. Hands-on practice with synthetic data
 
-Bài thực hành này dùng bản ghi giả lập. Không cần tắt audit, xóa log, sửa recording thật hoặc tác động tới máy đang vận hành.
+This exercise uses synthetic records. There is no need to disable auditing, delete logs, alter real recordings, or touch production hosts.
 
-### 11.1. Hợp đồng luồng của phòng lab
+### 11.1. Lab stream contract
 
-Giả sử một luồng có định danh:
+Assume a stream with identifiers:
 
 ~~~text
 source_id = srv-lab-01
@@ -435,11 +435,11 @@ stream_id = privileged-audit
 stream_epoch = epoch-lab-a
 ~~~
 
-Trong lab, mỗi sự kiện của luồng được đánh số liên tiếp, không lọc bớt, không lấy mẫu và không dùng chung bộ đếm với luồng khác. Collector chấp nhận sự kiện đến trễ trong cửa sổ đã định nghĩa. Đây là các giả định phục vụ bài tập; không được mang nguyên sang một nguồn sản xuất chưa xác minh hợp đồng.
+In the lab, each stream event is numbered consecutively, unfiltered, unsampled, and does not share counters with other streams. The collector accepts late events within a defined window. These are exercise assumptions—never carry them blindly into a production source whose contract has not been verified.
 
-Có một checkpoint cuối sequence 103 được giữ ở nơi độc lập. Lab không cung cấp hash hoặc chữ ký thật, vì vậy chỉ kiểm tra logic phát hiện, không đánh giá một cơ chế mật mã.
+A final checkpoint at sequence 103 is kept independently. The lab provides no real hashes or signatures, so it tests only detection logic rather than evaluating cryptographic primitives.
 
-### 11.2. Tập dữ liệu gốc
+### 11.2. Base dataset
 
 ~~~json
 [
@@ -449,20 +449,20 @@ Có một checkpoint cuối sequence 103 được giữ ở nơi độc lập. L
 ]
 ~~~
 
-Tạo các biến thể trên bản sao dữ liệu tổng hợp khi triển khai bài tập:
+Create variants on copies of the synthetic dataset during the exercise:
 
-| Biến thể | Dữ liệu quan sát | Kết quả mong đợi |
+| Variant | Observed data | Expected outcome |
 |---|---|---|
-| A: thiếu giữa | Nhận 101 và 103; hết cửa sổ chờ vẫn không có 102 | Khoảng thiếu 102 theo hợp đồng lab |
-| B: retry | Nhận 101, 102, 102, 103; hai bản 102 giống hệt | Trùng do vận chuyển; không suy ra sửa nội dung |
-| C: xung đột | Có hai e102 với action khác nhau | Xung đột nội dung ở cùng vị trí sự kiện |
-| D: cắt đuôi | Chỉ còn 101, 102; có checkpoint độc lập đã xác nhận tới 103 | Thiếu phần cuối so với mốc đã biết |
-| E: đến trễ | Nhận 101, 103 rồi 102 trong cửa sổ chờ | Khoảng thiếu tạm thời đã được dữ liệu đến trễ bù |
-| F: epoch mới | Sequence khởi tạo lại với epoch mới được xác minh | Luồng mới; không nối tùy tiện vào epoch cũ |
+| A: middle missing | Receive 101 and 103; wait window expires without 102 | Gap at 102 per lab contract |
+| B: retry | Receive 101, 102, 102, 103; both 102 records identical | Transport duplicate; do not infer tampering |
+| C: conflict | Two `e102` records with different actions | Content conflict at same event position |
+| D: tail truncation | Only 101, 102 remain; independent checkpoint confirmed through 103 | Missing tail relative to known anchor |
+| E: late arrival | Receive 101, 103, then 102 inside wait window | Temporary gap filled by late data |
+| F: new epoch | Sequence restarts under verified new epoch | New stream; do not arbitrarily splice onto old epoch |
 
-Ở biến thể D, nếu không có checkpoint hoặc kỳ vọng độc lập, việc chỉ nhìn tập 101 và 102 không đủ chứng minh sự kiện 103 từng tồn tại. Đây là giới hạn quan trọng của mọi kiểm tra tự nhất quán.
+In variant D, without an independent checkpoint or expectation, seeing only 101 and 102 cannot prove event 103 ever existed. This is a fundamental limit of all self-consistency checks.
 
-### 11.3. Logic kiểm tra mẫu
+### 11.3. Sample checking logic
 
 ~~~text
 FOR each incoming event:
@@ -486,67 +486,67 @@ AFTER allowed lateness window:
     update finding state when evidence changes
 ~~~
 
-Nếu hai bản ghi có thời gian tiếp nhận khác nhau nhưng cùng payload nguồn, không nên coi khác biệt về metadata tiếp nhận là sửa nội dung. Phép so sánh cần tách phần sự kiện nguồn khỏi phần metadata do collector thêm vào.
+If two records have different ingestion times yet identical source payloads, do not treat ingestion-metadata differences as content modification. Comparisons must separate source event contents from collector-added metadata.
 
-Ngược lại, cũng không được bỏ một trường nguồn có ý nghĩa chỉ để làm hai bản ghi trông giống nhau. Quy tắc chuẩn hóa là một phần của hợp đồng kiểm tra.
+Conversely, never strip a meaningful source field just to make two records look identical. Normalization rules are part of the verification contract.
 
-### 11.4. Kết quả cần trình bày
+### 11.4. Deliverables to present
 
-Sau bài tập, người học nên lập được một báo cáo ngắn gồm:
+After the exercise, learners should write a brief report covering:
 
-- Những bất thường thực sự quan sát được trong mỗi biến thể.
-- Giả định nào làm cho kiểm tra sequence có giá trị.
-- Bằng chứng nào cho phép nhận ra cắt đuôi.
-- Vì sao retry và đến trễ không tự động là tampering.
-- Thông tin còn thiếu để xác định nguyên nhân và danh tính chịu trách nhiệm.
+- Actual anomalies observed in each variant.
+- Assumptions making sequence checks valid.
+- Evidence allowing tail-truncation detection.
+- Why retries and late arrivals are not automatically tampering.
+- Information still missing to establish root cause and accountable identity.
 
-Kết quả tốt không phải là biến mọi biến thể thành cảnh báo nghiêm trọng. Kết quả tốt là nêu đúng điều dữ liệu cho phép kết luận và giữ lại những điểm chưa biết.
+A strong outcome is not turning every variant into a critical alert. A strong outcome states accurately what the data supports concluding while preserving unknowns.
 
-## 12. Đo hiệu quả phát hiện
+## 12. Measuring detection effectiveness
 
-Đừng chỉ đo số lượng cảnh báo. Một hệ thống có rất ít cảnh báo có thể đang hoạt động tốt hoặc đang mất khả năng quan sát.
+Do not measure solely by alert counts. A system with very few alerts may be working well—or may have lost visibility.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Chỉ số | Ý nghĩa vận hành |
+| Metric | Operational meaning |
 |---|---|
-| Tỷ lệ nguồn đặc quyền có giám sát sức khỏe | Bao nhiêu nguồn có kỳ vọng và phép kiểm tra hoạt động |
-| Độ trễ tiếp nhận theo từng nguồn | Cơ sở đặt cửa sổ chờ và nhận diện backfill |
-| Thời gian từ thay đổi audit tới phát hiện | Mức độ nhanh của rule đối với thay đổi nhạy cảm |
-| Thời lượng khoảng thiếu chưa giải thích | Quy mô điểm mù còn tồn tại |
-| Tỷ lệ phiên có manifest và đối tượng recording khớp | Mức bao phủ của bằng chứng phiên thuộc phạm vi recording |
-| Tỷ lệ kiểm tra toàn vẹn thành công trên tập được kiểm tra | Sức khỏe của cơ chế bảo vệ trên đúng mẫu hoặc toàn bộ tập |
-| Tỷ lệ ngoại lệ quá hạn | Kỷ luật quản lý các trường hợp tạm miễn cảnh báo |
-| Thời gian phục hồi luồng quan sát đáng tin | Khả năng khôi phục sau lỗi hoặc can thiệp |
+| Ratio of privileged sources with health monitoring | How many sources have active expectations and health checks |
+| Per-source ingestion latency | Basis for wait windows and recognizing backfills |
+| Time from audit edit to detection | Rule speed on sensitive edits |
+| Unexplained gap duration | Scale of remaining blind spots |
+| Ratio of sessions with matching manifests and recording objects | Coverage of session evidence within recording scope |
+| Integrity-check pass rate on checked set | Health of protection controls on the sampled or full set |
+| Overdue exception rate | Discipline managing temporary alert exemptions |
+| Recovery time for trusted observation streams | Ability to recover after faults or interference |
 
-Nêu rõ mẫu số. “100% hash hợp lệ” trên 10 recording được kiểm tra không có nghĩa toàn bộ 10.000 recording còn lại cũng đã được xác minh. Tương tự, tỷ lệ phiên có recording chỉ nên áp dụng cho những loại phiên mà chính sách và sản phẩm thực sự hỗ trợ ghi.
+Always state the denominator. "100% valid hashes" on 10 checked recordings does not mean the remaining 10,000 recordings were verified. Similarly, session-recording coverage applies only to session types policies and products actually support recording.
 
-Có thể kiểm thử định kỳ bằng sự kiện tổng hợp có kiểm soát, trong phạm vi được phép. Việc sự kiện kiểm thử tới được collector cho biết một đường thu thập đang hoạt động tại thời điểm thử; không thay thế việc theo dõi liên tục toàn bộ nguồn và mọi loại sự kiện.
+Periodic testing with controlled synthetic events within authorized scope is helpful. A test event reaching the collector shows one path works at test time; it does not replace continuous monitoring across all sources and event types.
 
-## 13. Những sai lầm cần tránh
+## 13. Mistakes to avoid
 
-**Chỉ dựa vào log cục bộ của máy bị quản trị.** Một người có toàn quyền trên máy có thể tác động tới cả hoạt động lẫn bản ghi. Cần bản sao sớm và bằng chứng từ ranh giới độc lập.
+**Relying solely on local logs of managed hosts.** Someone holding full rights on a host can alter both operations and local records. Require early offsite copies and evidence across independent boundaries.
 
-**Coi SIEM là bằng chứng bất biến mặc định.** SIEM là thành phần phân tích; mức bảo vệ dữ liệu phụ thuộc quyền quản trị, retention, pipeline và kho lưu thực tế.
+**Treating SIEM as immutable evidence by default.** SIEM is an analytics layer; data protection depends on admin permissions, retention, pipelines, and underlying storage.
 
-**Coi hash hoặc chữ ký hợp lệ là chứng minh mọi hành động đã được ghi.** Chúng bảo vệ những gì được đưa vào phạm vi kiểm tra, không tạo bằng chứng cho sự kiện bị bỏ qua từ đầu.
+**Treating valid hashes or signatures as proof every action was logged.** They protect what entered the checked boundary, not events omitted before logging.
 
-**Kết luận xóa log từ một khoảng nhảy sequence.** Cần xác minh hợp đồng bộ đếm, phân vùng, lọc, epoch và độ trễ trước.
+**Concluding log deletion from one sequence jump.** Verify counter contracts, partitioning, filtering, epochs, and latency first.
 
-**Tin mọi ticket được ghi trong log.** Phải đối chiếu trạng thái phê duyệt và phạm vi; nguồn ticket không truy cập được là một trạng thái chưa biết.
+**Trusting every ticket ID recorded in logs.** Verify approval status and scope; an unreachable ticket source is an undetermined state.
 
-**Đóng cảnh báo khi agent hoạt động lại.** Phục hồi luồng mới không bảo đảm khoảng trống cũ đã được bù.
+**Closing alerts when an agent restarts.** Resuming a new stream does not fill past gaps.
 
-**Đồng nhất quyền hợp lệ với mọi thao tác đều hợp lệ.** Một phiên đã được phê duyệt vẫn có thể thay đổi audit ngoài phạm vi được phép.
+**Equating valid privileges with all actions being valid.** An approved session can still make unauthorized audit changes.
 
-**Đặt quyền quản trị bằng chứng dưới cùng danh tính đang được giám sát.** Khi tài khoản đó bị chiếm quyền, nhiều lớp kiểm chứng có thể bị vô hiệu hóa cùng lúc.
+**Placing evidence administration under the same monitored identity.** If that account is compromised, multiple verification layers can be disabled together.
 
-**Thu thập bí mật không cần thiết.** Mở rộng dữ liệu audit mà không kiểm soát nội dung có thể làm lộ credential hoặc dữ liệu nhạy cảm qua chính công cụ điều tra.
+**Collecting secrets unnecessarily.** Expanding audit collection without content controls can expose credentials or sensitive data through investigative tools themselves.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key takeaways
 
-Tampering audit trail làm suy yếu khả năng xác định điều gì đã xảy ra trong hoạt động đặc quyền. Phát hiện hiệu quả kết hợp ba nhóm tín hiệu: thay đổi cơ chế audit, gián đoạn hoặc thiếu dữ liệu và sai lệch giữa các nguồn bằng chứng.
+Audit trail tampering undermines the ability to determine what happened during privileged activity. Effective detection combines three signal groups: changes to audit mechanisms, data gaps or disruptions, and discrepancies across evidence sources.
 
-Trong PAM, danh tính người dùng, tài khoản hiệu lực, phạm vi JIT/JEA, yêu cầu phê duyệt và vòng đời phiên phải nối được với nhau. Hash, chữ ký, checkpoint độc lập và lưu trữ được bảo vệ giúp kiểm tra những thuộc tính khác nhau; không cơ chế đơn lẻ nào chứng minh mọi hành động đã được quan sát đúng và đủ.
+In PAM, human identities, effective accounts, JIT/JEA scopes, approval requests, and session lifecycles must remain linkable. Hashes, signatures, independent checkpoints, and protected storage verify different properties; no single mechanism proves every action was observed accurately and completely.
 
-Khi xử lý cảnh báo, hãy bảo tồn dữ liệu đang có, phân biệt sự kiện với suy luận, khôi phục luồng quan sát và ghi rõ khoảng thiếu chưa thể giải thích. Sự minh bạch về giới hạn bằng chứng là một phần thiết yếu của một audit trail đáng tin.
+When handling alerts, preserve available data, separate facts from inferences, restore observation streams, and explicitly record unexplained gaps. Transparency about evidence limits is an essential part of a trustworthy audit trail.

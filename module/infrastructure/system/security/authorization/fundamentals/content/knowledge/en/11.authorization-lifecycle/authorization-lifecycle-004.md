@@ -1,111 +1,111 @@
-# Thực thi policy trong vòng đời Authorization
+# Enforcing Policy in the Authorization Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một chính sách phân quyền có thể được viết đúng, được phê duyệt và đã lưu trong hệ thống nhưng vẫn **không bảo vệ được dữ liệu** nếu API bỏ qua kết quả quyết định, worker sử dụng phiên bản policy khác hoặc truy vấn không áp điều kiện tenant. Trong vòng đời authorization, **thực thi policy** là giai đoạn biến quy tắc đã được quản lý thành những quyết định và hành vi kiểm soát truy cập có thể kiểm chứng trên tất cả đường đi thực tế của yêu cầu.
+An authorization policy can be written accurately, approved, and stored in the system, yet still **fail to protect data** if an API ignores the decision result, a worker uses a different policy version, or a query omits tenant filtering. In the authorization lifecycle, **enforcing policy** is the stage that turns governed rules into verifiable access control decisions and enforcement behavior across all real request paths.
 
-Bài này nằm trong chương **Authorization lifecycle**, sử dụng mô hình **subject–action–resource–context** để nối các bước: phát hành policy, đưa policy vào hiệu lực, đánh giá, thực thi, ghi nhận, theo dõi và cập nhật khi điều kiện thay đổi. Ví dụ chính xoay quanh nền tảng đào tạo nhiều tenant, nơi giảng viên, người xuất bản, nhân viên học vụ và tài khoản dịch vụ có những phạm vi quyền khác nhau.
+This lesson is part of the **Authorization lifecycle** chapter, using the **subject–action–resource–context** model to connect the steps: publishing policies, activating policies, evaluating, enforcing, recording, monitoring, and updating when conditions change. The primary example centers on a multi-tenant training platform where instructors, publishers, academic staff, and service accounts hold distinct permission scopes.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả vị trí của bước **thực thi policy** trong vòng đời quản lý quyền.
-2. Phân biệt **policy được định nghĩa**, **policy được kích hoạt**, **PDP quyết định** và **PEP thực sự thực thi**.
-3. Áp chính sách dựa trên subject, action, resource, context, RBAC/ABAC, quyền cấp đối tượng và tenant.
-4. Thiết kế thực thi nhất quán giữa REST API, GraphQL, service, database, worker và file download.
-5. Xử lý version, cache, thu hồi quyền, thay đổi đồng thời, lỗi dịch vụ và rollback policy một cách an toàn.
-6. Kiểm toán và kiểm thử để chứng minh thao tác bị từ chối **không làm lộ hoặc thay đổi dữ liệu**.
+1. Describe where **policy enforcement** sits in the permission management lifecycle.
+2. Distinguish **defined policy**, **activated policy**, **PDP decision**, and **actual PEP enforcement**.
+3. Enforce policies based on subject, action, resource, context, RBAC/ABAC, object-level grants, and tenant.
+4. Design consistent enforcement across REST APIs, GraphQL, services, databases, workers, and file downloads.
+5. Safely handle versioning, caching, permission revocation, concurrent changes, service failures, and policy rollbacks.
+6. Audit and test to prove that denied operations **never leak or mutate data**.
 
-## 1. Thực thi policy nằm ở đâu trong authorization lifecycle?
+## 1. Where Does Policy Enforcement Sit in the Authorization Lifecycle?
 
-Một policy không có hiệu lực chỉ vì nó tồn tại trong một tệp cấu hình. Trước khi bảo vệ yêu cầu, nó phải được kiểm tra và đưa vào môi trường thực thi; sau đó hệ thống phải áp nó vào từng hành động liên quan.
+A policy has no effect merely by existing in a configuration file. Before protecting requests, it must be verified and deployed into the runtime environment; the system must then apply it to every relevant action.
 
 ```mermaid
 flowchart TD
-    A[Thiết kế policy theo yêu cầu nghiệp vụ] --> B[Kiểm tra và phê duyệt thay đổi]
-    B --> C[Phiên bản hóa và phát hành policy]
-    C --> D[Kích hoạt policy tại các PDP]
-    D --> E[PEP nhận yêu cầu truy cập]
-    E --> F[Xác minh subject và thuộc tính từ PIP]
-    F --> G[PDP đánh giá subject-action-resource-context]
-    G -->|Permit hợp lệ| H[PEP thực thi đúng phạm vi và nghĩa vụ]
-    G -->|Deny hoặc không xác định| I[PEP chặn hành động]
-    H --> J[Audit kết quả thực tế]
+    A[Design policy from business requirements] --> B[Review and approve changes]
+    B --> C[Version and publish policy]
+    C --> D[Activate policy across PDPs]
+    D --> E[PEP receives access request]
+    E --> F[Verify subject and attributes from PIP]
+    F --> G[PDP evaluates subject-action-resource-context]
+    G -->|Valid Permit| H[PEP executes within exact scope and obligations]
+    G -->|Deny or indeterminate| I[PEP blocks action]
+    H --> J[Audit actual outcome]
     I --> J
-    J --> K[Giám sát, rà soát và cập nhật policy]
+    J --> K[Monitor, review, and update policy]
     K --> A
 ```
 
-Có thể xem vòng đời này theo hai nhịp:
+This lifecycle can be viewed across two planes:
 
-- **Control plane:** định nghĩa, kiểm tra, phê duyệt, phiên bản hóa, phát hành, kích hoạt, thu hồi hoặc rollback policy.
-- **Data plane:** nhận request, xác thực, lấy thuộc tính, đánh giá, chặn/cho thực hiện đúng phạm vi và ghi nhận kết quả.
+- **Control plane:** defining, reviewing, approving, versioning, publishing, activating, retiring, or rolling back policies.
+- **Data plane:** receiving requests, authenticating, fetching attributes, evaluating, blocking/allowing execution within exact scope, and recording outcomes.
 
-Hai nhịp liên quan nhưng không phải một. Một policy đã được phê duyệt có thể chưa được kích hoạt ở tất cả instance. Một PDP có thể trả đúng `Deny` trong khi một API cũ vẫn thực hiện cập nhật do không có PEP. **Thực thi policy thành công đòi hỏi cả chính sách đúng lẫn cơ chế áp dụng đúng.**
+These two planes are related but not identical. An approved policy may not yet be activated across all instances. A PDP may return `Deny` accurately while a legacy API still executes updates because it lacks a PEP. **Successful policy enforcement requires both the right policy and the right enforcement mechanism.**
 
-### Phân biệt ba trạng thái dễ nhầm
+### Distinguishing Three Easily Confused States
 
-| Trạng thái | Ý nghĩa | Chưa đủ để kết luận điều gì? |
+| State | Meaning | What It Is Not Enough to Conclude |
 | --- | --- | --- |
-| **Policy đã được viết** | Có quy tắc định nghĩa role, action, tài nguyên và điều kiện | Chưa chắc quy tắc đã được phê duyệt hoặc triển khai |
-| **Policy đã kích hoạt** | PDP có thể đánh giá theo phiên bản policy được chọn | Chưa chắc mọi endpoint đã gọi PDP hoặc áp kết quả |
-| **Policy đã được thực thi** | PEP áp quyết định lên thao tác thật, đúng resource và phạm vi | Vẫn cần chứng minh bằng kiểm thử, audit và giám sát |
+| **Policy written** | Rules exist defining roles, actions, resources, and conditions | Not yet guaranteed to be approved or deployed |
+| **Policy activated** | PDPs can evaluate according to the selected policy version | Not yet guaranteed that all endpoints call the PDP or apply results |
+| **Policy enforced** | PEPs apply decisions to real operations on the right resources and scopes | Still needs proof via testing, auditing, and monitoring |
 
-Một yêu cầu có thể được từ chối ở bước đánh giá nhưng cập nhật dữ liệu vẫn xảy ra do lỗi controller; khi đó **policy được đánh giá đúng nhưng thực thi sai**.
+A request may be denied during evaluation yet data mutation still occurs due to a controller bug; in that case, **the policy was evaluated correctly but enforced incorrectly**.
 
-## 2. Dữ liệu đầu vào của một quyết định phải rõ ràng
+## 2. Decision Inputs Must Be Explicit
 
-Mô hình nền tảng:
+The foundational model:
 
 ```text
 authorize(subject, action, resource, context) -> decision
 ```
 
-Ví dụ: người dùng An yêu cầu xuất bản khóa học `course-42`.
+Example: user An requests to publish course `course-42`.
 
-| Thành phần | Giá trị ví dụ | Nguồn thông tin tin cậy |
+| Component | Example Value | Trusted Information Source |
 | --- | --- | --- |
-| **Subject** | An, principal `u-17`, role `publisher` trong tenant A | Session/token đã xác thực và membership tại backend |
-| **Action** | `course:publish` | Handler/service server xác định theo nghiệp vụ |
-| **Resource** | `course-42` thuộc tenant A, trạng thái `approved` | Repository/dữ liệu trạng thái tại server |
-| **Context** | Tenant đang thao tác, thời điểm, MFA/phê duyệt nếu policy yêu cầu | Context đã xác minh và dịch vụ liên quan |
-| **Decision** | `Permit` nếu mọi điều kiện chính sách phù hợp | PDP trả kết quả; PEP thực thi |
+| **Subject** | An, principal `u-17`, role `publisher` in tenant A | Authenticated session/token and backend membership |
+| **Action** | `course:publish` | Server handler/service determined by business operation |
+| **Resource** | `course-42` belonging to tenant A, status `approved` | Server-side repository/state data |
+| **Context** | Active tenant, timestamp, MFA/approval if policy requires | Verified context and related services |
+| **Decision** | `Permit` if all policy conditions match | PDP returns result; PEP enforces |
 
-Một policy ví dụ:
+An example policy:
 
 ```text
-Permit course:publish khi:
-  subject đã xác thực
-  AND subject có role publisher trong tenant của course
+Permit course:publish when:
+  subject is authenticated
+  AND subject has role publisher in course's tenant
   AND course.tenantId == trustedActiveTenantId
   AND course.status == approved
-  AND approval của course còn hiệu lực theo quy trình
-Ngược lại: Deny
+  AND course approval is still valid per workflow
+Otherwise: Deny
 ```
 
-Nếu An có role `publisher` trong tenant A nhưng khóa học thuộc tenant B, kết quả là `Deny`. Nếu khóa học thuộc A nhưng chưa được duyệt, cũng `Deny`. **Role là một thuộc tính cần thiết của chính sách, không phải giấy phép bỏ qua đối tượng và ngữ cảnh.**
+If An has the `publisher` role in tenant A but the course belongs to tenant B, the result is `Deny`. If the course belongs to A but is not yet approved, also `Deny`. **A role is a necessary attribute in the policy, not a pass to ignore the target object and context.**
 
-### Client không quyết định các thuộc tính dùng để cấp quyền
+### Clients Do Not Decide Authorization Attributes
 
-Client có thể gửi ID khóa học và nội dung thao tác, nhưng không thể tự chứng nhận:
+Clients can submit the course ID and operation payload, but cannot self-certify:
 
-- `role="publisher"` hay `isAdmin=true`.
-- `tenantId` là tenant mà user được phép quản lý.
+- `role="publisher"` or `isAdmin=true`.
+- That `tenantId` is a tenant the user is allowed to manage.
 - `course.status="approved"`.
-- `ownerId` hoặc `approvalVerified=true`.
-- Tên action ít đặc quyền hơn để tránh kiểm tra, ví dụ gửi `course:read` cho endpoint xuất bản.
+- `ownerId` or `approvalVerified=true`.
+- A lower-privilege action name to bypass checks, such as sending `course:read` to a publish endpoint.
 
-Server phải **chuẩn hóa action** theo luồng nghiệp vụ, lấy membership/role và trạng thái resource từ nguồn tin cậy. Input do client gửi cần xác thực cú pháp, phạm vi và quan hệ với dữ liệu backend.
+The server must **canonicalize the action** according to the business flow and load memberships/roles and resource state from trusted sources. Client-supplied inputs must validate syntax, scope, and relationships against backend data.
 
-## 3. Bốn thành phần PEP, PDP, PAP và PIP trong quá trình thực thi
+## 3. The Four Components PEP, PDP, PAP, and PIP in Enforcement
 
-| Thành phần | Nhiệm vụ trong vòng đời | Ví dụ |
+| Component | Role in Lifecycle | Example |
 | --- | --- | --- |
-| **PAP — Policy Administration Point** | Tạo, duyệt, sửa, version và phát hành policy | Quản lý danh mục permission và quy tắc xuất bản |
-| **PIP — Policy Information Point** | Cung cấp thuộc tính đã được xác minh | Role trong tenant, khóa học, owner, status, approval |
-| **PDP — Policy Decision Point** | Đánh giá policy đang có hiệu lực để quyết định | Hàm `canPublishCourse` hoặc policy engine |
-| **PEP — Policy Enforcement Point** | Chặn hoặc cho thao tác thực tế tiếp tục; áp các giới hạn cần thiết | Controller, domain service, worker, database guard |
+| **PAP — Policy Administration Point** | Creates, approves, modifies, versions, and publishes policies | Manages permission catalogs and publication rules |
+| **PIP — Policy Information Point** | Provides verified attributes | Tenant roles, courses, owners, statuses, approvals |
+| **PDP — Policy Decision Point** | Evaluates active policies to decide | `canPublishCourse` function or policy engine |
+| **PEP — Policy Enforcement Point** | Blocks or allows actual operations; applies required limits | Controller, domain service, worker, database guard |
 
-Sơ đồ ở mức yêu cầu:
+Request-level flow:
 
 ```mermaid
 sequenceDiagram
@@ -115,27 +115,27 @@ sequenceDiagram
     participant PDP as PDP
     participant DB as Database
     U->>PEP: POST /courses/42/publish
-    PEP->>PEP: Xác thực principal, xác định action
-    PEP->>PIP: Lấy course, membership, approval
-    PIP-->>PEP: Dữ liệu đã xác minh
+    PEP->>PEP: Authenticate principal, determine action
+    PEP->>PIP: Fetch course, membership, approval
+    PIP-->>PEP: Verified data
     PEP->>PDP: subject/action/resource/context
-    PDP-->>PEP: Permit hoặc Deny
-    alt Permit hợp lệ
-        PEP->>DB: Publish với tenant/status/version guard
-        DB-->>PEP: Kết quả cập nhật
-        PEP-->>U: Thành công hoặc xung đột
-    else Deny/không thể xác minh
-        PEP-->>U: Từ chối hoặc lỗi dịch vụ
+    PDP-->>PEP: Permit or Deny
+    alt Valid Permit
+        PEP->>DB: Publish with tenant/status/version guard
+        DB-->>PEP: Update result
+        PEP-->>U: Success or conflict
+    else Deny/unable to verify
+        PEP-->>U: Denial or service error
     end
 ```
 
-Trong một ứng dụng nhỏ, các trách nhiệm này có thể nằm trong cùng service và dùng hàm trực tiếp. Trong một tổ chức lớn, PAP/PDP/PIP có thể tách thành dịch vụ riêng. **Việc tách service không tự bảo đảm an toàn**: câu hỏi cốt lõi là mọi đường truy cập có đi qua một PEP có hiệu lực hay không.
+In a small application, these responsibilities may live in the same service using direct function calls. In a large organization, PAP/PDP/PIP may be split into separate services. **Splitting services does not automatically guarantee security**: the core question is whether every access path goes through an effective PEP.
 
-## 4. Từ policy được phê duyệt đến policy có hiệu lực
+## 4. From Approved Policy to Effective Policy
 
-Trước khi đánh giá request, hệ thống cần biết **phiên bản policy nào đang có hiệu lực** cho môi trường, tenant và loại tài nguyên.
+Before evaluating requests, the system must know **which policy version is in effect** for the environment, tenant, and resource type.
 
-Một bản ghi phát hành có thể gồm:
+A release record might include:
 
 ```yaml
 policyId: course-publication
@@ -149,93 +149,93 @@ actions:
 owner: security-team
 ```
 
-Đây là **mô hình metadata minh họa**, không phải định dạng bắt buộc của policy engine. Việc triển khai thực tế có thể dùng Git, kho policy, cơ sở dữ liệu, signed bundle hoặc control plane chuyên dụng.
+This is an **illustrative metadata model**, not a mandatory format for policy engines. Real implementations may use Git, policy registries, databases, signed bundles, or dedicated control planes.
 
-Một quy trình phát hành an toàn nên bao gồm:
+A safe release workflow should include:
 
-1. **Kiểm tra cấu trúc:** action, loại resource và thuộc tính tham chiếu có hợp lệ không; không chấp nhận policy viết sai mà âm thầm mở quyền.
-2. **Kiểm thử hồi quy:** thử cả yêu cầu được phép và bị từ chối, đặc biệt trường hợp khác tenant hoặc role thấp.
-3. **Rà soát và phê duyệt:** thay đổi có tác động lớn cần người có trách nhiệm phê duyệt; tránh tự sửa policy để cấp quyền cho chính mình.
-4. **Đóng gói/phiên bản hóa:** mỗi quyết định có thể gắn được với policy version.
-5. **Phân phối và kích hoạt:** bảo đảm các PDP/instance áp đúng phiên bản theo kế hoạch rollout.
-6. **Giám sát và rollback:** phát hiện tăng đột biến `Permit`/`Deny`, sai khác giữa phiên bản hoặc lỗi runtime; chỉ rollback về phiên bản **đã được xác minh và được phép**.
+1. **Structural checks:** are actions, resource types, and referenced attributes valid; never accept a malformed policy that silently opens access.
+2. **Regression testing:** test both permitted and denied requests, especially cross-tenant and low-privilege cases.
+3. **Review and approval:** high-impact changes require accountable approvers; prevent editing policies to grant oneself privileges.
+4. **Packaging/versioning:** every decision can be tied back to a policy version.
+5. **Distribution and activation:** ensure PDPs/instances apply the right version per rollout plan.
+6. **Monitoring and rollback:** detect spikes in `Permit`/`Deny`, cross-version discrepancies, or runtime errors; roll back only to a **verified and permitted** version.
 
-Không nên cho phép một policy chưa được kiểm tra đi thẳng vào production chỉ vì pipeline triển khai thành công về mặt kỹ thuật.
+Never allow an untested policy straight to production merely because the deployment pipeline technically succeeded.
 
-### Cẩn trọng với nhiều phiên bản chạy đồng thời
+### Caution with Multiple Versions Running Concurrently
 
-Khi rollout theo đợt, một API có thể gặp PDP dùng `v12`, API khác dùng `v11`. Với thay đổi nhạy cảm (ví dụ thu hồi khả năng cấp role admin), điều này có thể khiến người dùng bị từ chối ở một nơi nhưng được phép ở nơi khác.
+During a phased rollout, one API might hit a PDP running `v12`, while another hits `v11`. For sensitive changes (such as revoking the ability to grant an admin role), this can cause users to be denied in one place yet permitted in another.
 
-Tùy hệ thống, có thể dùng **version pinning**, rollout đồng bộ, policy revision trong quyết định hoặc cơ chế bảo đảm tính nhất quán cho thao tác đặc quyền. Điều cần xác định là **thời điểm policy mới bắt buộc có hiệu lực** và cách xử lý instance chưa nhận được bản cập nhật; không được coi sai lệch version là một lý do mở quyền.
+Depending on the system, use **version pinning**, synchronized rollouts, policy revisions in decisions, or consistency controls for privileged operations. What must be defined is **when a new policy must take effect** and how instances that have not received the update are handled; version skew must never be treated as a reason to grant access.
 
-## 5. Luồng xử lý bắt buộc tại server
+## 5. Mandatory Processing Flow on the Server
 
-Một PEP triển khai đúng nên thực hiện theo thứ tự:
+A properly implemented PEP should execute in order:
 
-1. **Xác thực subject:** từ session hoặc credential hợp lệ tạo principal. Với endpoint công khai, tạo `anonymous subject` tường minh nếu chính sách cho phép.
-2. **Gắn action nghiệp vụ:** handler hoặc service xác định `course:publish`, `document:read`, `membership:assign_role`..., không dựa vào `action` client khai báo để giảm kiểm tra.
-3. **Xác minh tenant/context:** chọn tenant qua định tuyến và membership tin cậy; không tin header/body như chứng cứ thuộc tenant.
-4. **Tải resource:** lấy bản ghi hoặc virtual resource, trạng thái, owner, classification và dữ liệu phê duyệt phù hợp.
-5. **Đánh giá policy:** gửi đầu vào đầy đủ đến PDP; lấy quyết định cho đúng yêu cầu và phiên bản hiệu lực.
-6. **Chặn khi không Permit:** `Deny`, không có policy phù hợp, thuộc tính thiếu hoặc PDP lỗi không được tự chuyển thành `Permit`.
-7. **Áp điều kiện thực thi:** lọc hàng/cột, kiểm tra giới hạn nghiệp vụ, nghĩa vụ audit/approval và guard tại lúc ghi.
-8. **Thực hiện và ghi nhận kết quả:** phân biệt quyết định cấp quyền với kết quả transaction, job hoặc file tải.
+1. **Authenticate subject:** establish the principal from a valid session or credential. For public endpoints, create an explicit `anonymous subject` if policy allows.
+2. **Bind business action:** the handler or service determines `course:publish`, `document:read`, `membership:assign_role`, etc., without relying on client-declared `action` to lower checks.
+3. **Verify tenant/context:** select the tenant via routing and trusted membership; do not trust headers/bodies as proof of tenant membership.
+4. **Load resource:** retrieve the record or virtual resource, status, owner, classification, and relevant approval data.
+5. **Evaluate policy:** send complete inputs to the PDP; obtain the decision for the exact request and effective version.
+6. **Block when not Permit:** `Deny`, no matching policy, missing attributes, or PDP failure must never turn into `Permit`.
+7. **Apply execution constraints:** filter rows/columns, enforce business limits, audit/approval obligations, and write-time guards.
+8. **Execute and record outcome:** distinguish authorization decision from transaction, job, or file download outcome.
 
-Một quy tắc ngắn cho PEP:
+A short rule for the PEP:
 
 ```text
-Chỉ tiếp tục khi:
+Proceed only when:
   decision.effect == Permit
-  AND decision áp dụng cho đúng subject/action/resource/context
-  AND scope/obligations bắt buộc có thể được thi hành
-  AND thao tác thực tế vẫn thỏa bất biến nghiệp vụ
-Ngược lại: không thực thi hành động có bảo vệ
+  AND decision applies to the exact subject/action/resource/context
+  AND mandatory scope/obligations can be enforced
+  AND the actual operation still satisfies business invariants
+Otherwise: do not execute the protected action
 ```
 
-Đặc biệt, **xác thực thành công không đồng nghĩa authorization thành công**. Truy cập đã đăng nhập phải tiếp tục đi qua chính sách ở đúng resource.
+Specifically, **successful authentication does not equal successful authorization**. Logged-in access must continue through policies on the specific resource.
 
-## 6. Ngữ nghĩa quyết định: không phải chỉ có true/false
+## 6. Decision Semantics: Not Just True or False
 
-Một PDP có thể trả `Permit`, `Deny` hoặc các kết quả mở rộng theo engine.
+A PDP may return `Permit`, `Deny`, or extended results depending on the engine.
 
-| Kết quả | Diễn giải | PEP nên làm gì? |
+| Result | Interpretation | What Should the PEP Do? |
 | --- | --- | --- |
-| `Permit` | Chính sách cho phép trong phạm vi đang xét | Thực thi đúng scope và nghĩa vụ, nếu còn thỏa điều kiện ghi |
-| `Deny` | Chính sách xác định hành động không được phép | Chặn, không tạo side effect |
-| `NotApplicable` | Không có policy phù hợp | Không mặc định mở quyền; xử lý theo tổ hợp/mặc định từ chối |
-| `Indeterminate` | Không thể đánh giá chắc chắn | Không thực hiện hành động khi chưa có Permit hợp lệ |
-| Timeout/định dạng sai | Không có quyết định đáng tin cậy | Fail closed, trả lỗi dịch vụ phù hợp |
+| `Permit` | Policy permits within the evaluated scope | Execute within exact scope and obligations if write conditions still hold |
+| `Deny` | Policy determines action is not allowed | Block, produce no side effects |
+| `NotApplicable` | No matching policy | Do not allow by default; follow combining/default-deny rules |
+| `Indeterminate` | Unable to evaluate with certainty | Do not perform action without a valid Permit |
+| Timeout/invalid format | No trustworthy decision | Fail closed, return appropriate service error |
 
-**Không viết** `if (decision !== "Deny") allow`. Với cách kiểm tra đó, `undefined`, `NotApplicable` hoặc lỗi kết nối có thể bị hiểu nhầm là cho phép.
+**Never write** `if (decision !== "Deny") allow`. Under that check, `undefined`, `NotApplicable`, or connection errors could be misinterpreted as allowing access.
 
-Nếu PDP trả các **obligations** (nghĩa vụ) hoặc **constraints** (giới hạn), ví dụ phải ghi audit, chỉ xem một số cột, giới hạn phạm vi tenant, PEP cần thực thi chúng. Nếu không thể thực thi một nghĩa vụ bắt buộc, **không được bỏ qua rồi tiếp tục**.
+If the PDP returns **obligations** or **constraints** — for instance, requiring audit logging, restricting visible columns, or scoping to a tenant — the PEP must enforce them. If a mandatory obligation cannot be fulfilled, **never skip it and proceed**.
 
-### Phân biệt kết quả bảo mật và HTTP status
+### Distinguishing Security Outcomes and HTTP Status Codes
 
-- Thiếu hoặc sai credential ở endpoint bắt buộc xác thực: thường `401`.
-- Đã xác thực nhưng thiếu quyền: thường `403`.
-- Đối tượng khác tenant hoặc cần che giấu sự tồn tại: có thể dùng `404`.
-- PDP/PIP tạm không khả dụng: có thể dùng `503` hoặc lỗi hệ thống thích hợp.
-- Resource thay đổi khiến thao tác ghi không còn hợp lệ: có thể trả `409` hoặc từ chối phù hợp nguyên nhân.
+- Missing or invalid credentials on an auth-required endpoint: typically `401`.
+- Authenticated but lacking permission: typically `403`.
+- Cross-tenant object or hiding existence: may use `404`.
+- PDP/PIP temporarily unavailable: may use `503` or appropriate system error.
+- Resource changed so write is no longer valid: may return `409` or cause-appropriate rejection.
 
-**Fail closed là yêu cầu không được thực hiện truy cập trái quyền**, không có nghĩa tất cả lỗi đều phải trả `403`.
+**Fail closed requires not executing unauthorized access**, not returning `403` for every kind of error.
 
-## 7. Ví dụ TypeScript: thực thi policy xuất bản khóa học
+## 7. TypeScript Example: Enforcing a Course Publication Policy
 
-Giả sử quy tắc nghiệp vụ:
+Suppose the business rules are:
 
-- `publisher` chỉ được xuất bản khóa học thuộc **tenant nơi họ có membership hợp lệ**.
-- Khóa học phải có trạng thái `approved` và phê duyệt còn hiệu lực.
-- Không thể dùng quyền `course:update` để lách bước xuất bản.
-- Server cần giữ điều kiện tenant/status/version khi ghi; các event chỉ phát sau khi transaction hợp lệ được commit.
+- A `publisher` may only publish courses belonging to **a tenant where they hold an active membership**.
+- The course must be in `approved` status with a valid approval.
+- `course:update` permission cannot be used to bypass publishing checks.
+- The server must preserve tenant/status/version conditions at write time; events are emitted only after a valid transaction commits.
 
-### 7.1. Định nghĩa đầu vào đáng tin cậy và PDP
+### 7.1. Defining Trusted Inputs and the PDP
 
 ```ts
 type Subject = {
   kind: "authenticated";
   userId: string;
-  tenantId: string;           // Tenant context đã xác minh.
+  tenantId: string;           // Verified tenant context.
   roles: ReadonlySet<"viewer" | "editor" | "publisher">;
 };
 
@@ -244,14 +244,14 @@ type Course = {
   tenantId: string;
   ownerId: string;
   status: "draft" | "approved" | "published";
-  approvalValid: boolean;     // Lấy từ trạng thái phê duyệt tin cậy.
+  approvalValid: boolean;     // Loaded from trusted approval state.
   version: number;
 };
 
 type Action = "course:read" | "course:update" | "course:publish";
 type Decision = { effect: "Permit" } | { effect: "Deny" };
 
-// Hàm PDP minh họa: chỉ quyết định, không thay đổi dữ liệu.
+// Illustrative PDP function: decides only, mutates nothing.
 function decide(
   subject: Subject,
   action: Action,
@@ -270,18 +270,18 @@ function decide(
     return { effect: allowed ? "Permit" : "Deny" };
   }
 
-  // Các action khác cần policy riêng, không mặc định Allow.
+  // Other actions need dedicated policies, never default Allow.
   return { effect: "Deny" };
 }
 ```
 
-Hàm trên là mẫu đơn giản nhằm minh họa phân biệt **role** và **điều kiện resource**. Nếu cần kiểm soát phòng ban, người phê duyệt khác người xuất bản hoặc step-up MFA, policy phải bổ sung các thuộc tính và điều kiện tương ứng. Việc đưa `approvalValid` vào resource không có nghĩa được tin dữ liệu do client tự khai.
+This function is a simple sample illustrating the separation between **role** and **resource conditions**. If department checks, approver-distinct-from-publisher, or step-up MFA are needed, the policy must add the corresponding attributes and conditions. Placing `approvalValid` on the resource does not mean trusting client-supplied data.
 
-### 7.2. PEP tại handler xuất bản
+### 7.2. PEP in the Publish Handler
 
 ```ts
-// RequestContext, ResponseContext, repository và audit
-// là giao diện giả định, cần hiện thực trong ứng dụng thật.
+// RequestContext, ResponseContext, repository, and audit
+// are assumed interfaces to be implemented in a real application.
 async function publishCourse(
   req: RequestContext,
   res: ResponseContext,
@@ -297,7 +297,7 @@ async function publishCourse(
 
   const decision = decide(subject, "course:publish", course);
 
-  // PEP: hành động không được chạy nếu không có Permit.
+  // PEP: action must not run without a Permit.
   if (decision.effect !== "Permit") {
     await auditAuthorization({
       actorId: subject.userId,
@@ -309,9 +309,9 @@ async function publishCourse(
     return res.sendStatus(403);
   }
 
-  // Transaction/service PHẢI kiểm tra lại membership hiện hành,
-  // vai trò publisher, tenant, approval, status và version
-  // trong cơ chế nhất quán với thao tác ghi.
+  // Transaction/service MUST re-check active membership,
+  // publisher role, tenant, approval, status, and version
+  // consistently with the write operation.
   const result = await courseRepository.publishWithGuards({
     actorId: subject.userId,
     tenantId,
@@ -335,24 +335,24 @@ async function publishCourse(
 }
 ```
 
-**Hợp đồng quan trọng:** `publishWithGuards` phải thực sự tái kiểm tra các điều kiện đã nêu **tại điểm ghi**. Tên hàm hoặc tham số `requiredAction` không tự tạo ràng buộc bảo mật. Hệ thống thực tế có thể dùng transaction, row-level security, optimistic locking và transactional outbox để cập nhật trạng thái cùng ghi sự kiện phát hành đáng tin cậy.
+**Critical contract:** `publishWithGuards` must actually re-verify the stated conditions **at write time**. A function name or a `requiredAction` parameter does not create a security constraint on its own. Real systems may use transactions, row-level security, optimistic locking, and a transactional outbox to update state and reliably record publication events.
 
-Ngoài ra, `auditAuthorization` minh họa ghi nhận sự kiện sau xử lý; nếu policy buộc audit **bắt buộc và không được mất**, cần thiết kế audit/outbox bền vững gắn với giao dịch, thay vì chỉ gọi một hàm log bất đồng bộ rồi bỏ qua lỗi.
+Also, `auditAuthorization` illustrates post-processing event recording; if policy requires audit logging to be **mandatory and lossless**, design a durable audit/outbox tied to the transaction rather than calling an async log function and ignoring failures.
 
-### 7.3. Chính sách phải được kiểm tra ở điểm ghi
+### 7.3. Policies Must Be Checked at the Write Point
 
-Tình huống:
+Scenario:
 
 ```text
-t0: An còn là publisher và course-42 có status=approved
-t1: PDP trả Permit
-t2: Role publisher của An bị thu hồi hoặc approval bị hủy
-t3: Handler vẫn cập nhật status=published
+t0: An is still a publisher and course-42 has status=approved
+t1: PDP returns Permit
+t2: An's publisher role is revoked or approval is canceled
+t3: Handler still updates status=published
 ```
 
-Nếu thiếu guard, một quyết định cũ cho phép thao tác ngoài chính sách hiện hành. Đây là lỗi **time-of-check/time-of-use (TOCTOU)**.
+Without a guard, a stale decision allows an out-of-policy operation. This is a **time-of-check/time-of-use (TOCTOU)** vulnerability.
 
-Ví dụ SQL chỉ thể hiện một phần điều kiện tài nguyên:
+An SQL example showing only part of the resource conditions:
 
 ```sql
 UPDATE courses
@@ -364,13 +364,13 @@ WHERE id = :course_id
   AND version = :expected_version;
 ```
 
-Câu SQL **chưa tự xác minh role, membership hoặc approval**. Các điều kiện đó phải được thực thi nhất quán với transaction/ủy quyền. Nếu một chính sách yêu cầu quyền bị thu hồi có hiệu lực tức thì, hệ thống phải xác định cách đồng bộ thay đổi grant với những transaction đang chạy.
+The SQL statement **does not yet verify role, membership, or approval on its own**. Those conditions must be enforced consistently with the transaction/authorization. If a policy requires revoked permissions to take effect immediately, the system must specify how grant changes synchronize with concurrent transactions.
 
-## 8. Policy cho collection và dữ liệu nhiều tenant
+## 8. Policies for Collections and Multi-Tenant Data
 
-Đối với truy cập từng đối tượng, PDP có thể đánh giá `document:read` trên `doc-42`. Với danh sách hoặc tìm kiếm, lời gọi `document:list` không tự cho phép đọc **mọi** bản ghi trong collection.
+For single-object access, the PDP can evaluate `document:read` on `doc-42`. For lists or searches, a `document:list` check does not automatically grant reading **every** record in the collection.
 
-Giả sử thành viên tenant A chỉ được xem tài liệu tenant A có trạng thái đã công bố hoặc tài liệu bản nháp do họ sở hữu.
+Suppose tenant A members may only view tenant A documents that are published or draft documents they own.
 
 ```sql
 SELECT id, title, status
@@ -384,141 +384,141 @@ ORDER BY id
 LIMIT :page_size;
 ```
 
-Bộ lọc là ví dụ minh họa; ứng dụng thật có thể cần ACL, nhóm chia sẻ, classification và quyền ở mức trường. Nếu policy đánh giá quyền của user nhưng repository trả dữ liệu tenant B vì thiếu `WHERE tenant_id`, thì **việc thực thi policy vẫn thất bại** dù PDP đã quyết định đúng.
+The filter is an illustrative example; real applications may also require ACLs, shared groups, classifications, and field-level permissions. If the policy evaluates user permissions yet the repository returns tenant B data due to a missing `WHERE tenant_id`, then **policy enforcement still fails** even though the PDP decided properly.
 
-PEP phải bảo đảm:
+The PEP must ensure:
 
-- **Row scope:** từng hàng thỏa tenant, owner, nhóm hoặc quy tắc được phép.
-- **Field scope:** không trả email, ghi chú riêng, secret hoặc trường không được cho đọc.
-- **Pagination và count:** thông tin tổng số, tìm kiếm, autocomplete không làm lộ dữ liệu bị cấm.
-- **Export:** quyền `list/read` không mặc nhiên cho quyền `export_all`; dữ liệu tạo file cũng phải lọc đúng scope.
-- **Tenant context:** giá trị dùng để lọc phải đến từ lựa chọn tenant được backend xác minh, không chỉ từ header/body.
-- **Điểm thực thi phụ:** GraphQL, streaming, tải tệp và job nền không được bỏ qua bộ lọc.
+- **Row scope:** every row satisfies tenant, owner, group, or permitted rules.
+- **Field scope:** never return emails, private notes, secrets, or unreadable fields.
+- **Pagination and counts:** total counts, searches, and autocomplete must not leak forbidden data.
+- **Export:** `list/read` does not imply `export_all`; exported file data must be filtered to the exact same scope.
+- **Tenant context:** filter values must come from the backend-verified tenant selection, never just headers/body.
+- **Secondary enforcement points:** GraphQL, streaming, file downloads, and background jobs must never bypass filters.
 
-### Virtual resource: cấp quyền trước khi đối tượng tồn tại
+### Virtual Resources: Authorizing Before an Object Exists
 
-Với thao tác `course:create`, chưa có khóa học mới để kiểm tra owner. Policy có thể đánh giá trên **collection/parent**:
+For `course:create`, there is no new course yet to check ownership. The policy can evaluate on the **collection/parent**:
 
 ```text
 authorize(
-  subject = giảng viên thuộc tenant A,
+  subject = instructor in tenant A,
   action = course:create,
   resource = course_collection(tenant=A, department=dept-3),
   context = { requestedVisibility: "private" }
 )
 ```
 
-Server xác minh parent thuộc tenant A và actor được phép tạo trong đó. Sau khi tạo mới, gán `ownerId`/`tenantId` từ dữ liệu đã xác minh và kiểm soát các action tiếp theo riêng. **Quyền tạo không tự cấp quyền xuất bản, xóa hoặc chia sẻ** đối tượng vừa tạo.
+The server verifies the parent belongs to tenant A and the actor is allowed to create within it. After creation, set `ownerId`/`tenantId` from verified data and control subsequent actions separately. **Create permission does not automatically grant publish, delete, or share permissions** on the newly created object.
 
-## 9. Thực thi policy nhất quán qua nhiều đường vào
+## 9. Enforcing Policies Consistently Across Entry Points
 
-Một hệ thống có thể cung cấp cùng chức năng qua nhiều giao diện:
+A system may expose the same functionality through multiple interfaces:
 
-| Đường thực thi | Ví dụ | Điểm kiểm soát cần có |
+| Execution Path | Example | Required Control Point |
 | --- | --- | --- |
-| REST API | `POST /courses/{id}/publish` | Handler/service xác định `course:publish` trên đúng khóa học |
-| GraphQL | Mutation `publishCourse` | Resolver hoặc domain service không bỏ qua policy |
-| WebSocket | Lệnh cập nhật tài liệu khi phiên đang mở | Kiểm tra action/resource cho message nhạy cảm, không chỉ lúc kết nối |
-| Job nền | Tự động xuất báo cáo theo yêu cầu người dùng | Kiểm tra actor/ủy nhiệm, action, tenant, dataset trước khi chạy |
-| CLI nội bộ | Công cụ hỗ trợ vận hành | Xác thực người hoặc service thực thi, phân quyền action riêng |
-| Download gateway | Tải file báo cáo `export-123` | Kiểm tra `report:download`, owner/tenant hoặc capability hợp lệ |
-| Database | Query/UPDATE theo tenant | Guard row/column, transaction/RLS khi phù hợp |
+| REST API | `POST /courses/{id}/publish` | Handler/service determines `course:publish` on exact course |
+| GraphQL | `publishCourse` mutation | Resolver or domain service never bypasses policy |
+| WebSocket | Document update commands during open session | Check action/resource per sensitive message, not only on connect |
+| Background job | Automated report export requested by user | Check actor/delegation, action, tenant, dataset before running |
+| Internal CLI | Operations support tool | Authenticate human or service runner, authorize specific actions |
+| Download gateway | Download report file `export-123` | Check `report:download`, owner/tenant, or valid capability |
+| Database | Tenant-scoped Query/UPDATE | Row/column guards, transaction/RLS where appropriate |
 
-**Không nên xem mạng nội bộ là ranh giới tin cậy đủ để bỏ authorization.** Service account được xác thực bằng workload identity vẫn cần permission phù hợp, đặc biệt nếu đang hành động thay người dùng.
+**Never treat the internal network as a sufficient trust boundary to skip authorization.** A service account authenticated via workload identity still needs appropriate permissions, especially when acting on behalf of users.
 
-### Job bất đồng bộ cần chính sách khi thực thi
+### Asynchronous Jobs Need Execution-Time Policies
 
-Giả sử lúc 9 giờ người dùng được quyền tạo báo cáo, lúc 9 giờ 05 role bị thu hồi và lúc 9 giờ 10 worker mới chạy. Hệ thống cần quy định:
+Suppose a user is authorized to request a report at 9:00, their role is revoked at 9:05, and the worker runs at 9:10. The system must define:
 
-1. **Đánh giá lại khi chạy:** worker kiểm tra quyền hiện hành của actor, tenant và dataset.
-2. **Ủy nhiệm có thời hạn:** nếu nghiệp vụ cho phép tác vụ tiếp tục, sử dụng authorization lease/capability với scope, TTL và tính toàn vẹn rõ ràng.
-3. **Thu hồi/hủy:** khi cần dừng ngay, hủy job chưa chạy hoặc chặn đường nhận kết quả.
-4. **Kiểm soát dữ liệu:** dù dùng service account quyền rộng, worker chỉ truy vấn những hàng/cột được ủy quyền.
-5. **Tải kết quả:** file được sinh ra là một resource riêng và cần chính sách download độc lập.
+1. **Re-evaluation at runtime:** the worker checks current permissions of the actor, tenant, and dataset.
+2. **Bounded delegation:** if business rules allow the task to continue, use an authorization lease/capability with explicit scope, TTL, and integrity.
+3. **Revocation/cancellation:** when immediate stoppage is needed, cancel pending jobs or block result retrieval.
+4. **Data scoping:** even if using a privileged service account, the worker queries only authorized rows/columns.
+5. **Result download:** the generated file is a separate resource requiring an independent download policy.
 
-Một trường `isAuthorized: true` trong queue message không đủ để chứng minh quyết định còn hợp lệ, cũng không bảo đảm message không bị giả mạo. Đây là nguy cơ **confused deputy** khi dịch vụ mạnh bị người dùng quyền yếu lợi dụng.
+An `isAuthorized: true` field inside a queue message neither proves the decision is still valid nor prevents message tampering. This creates a **confused deputy** risk where a privileged service is exploited by a low-privilege user.
 
-## 10. Vòng đời cập nhật policy: cache, rollout, rollback và thu hồi quyền
+## 10. Policy Update Lifecycle: Cache, Rollout, Rollback, and Revocation
 
-Policy không cố định. Role có thể được gỡ, tài liệu có thể đổi owner, khóa học có thể chuyển trạng thái hoặc policy được phát hành phiên bản mới. Những thay đổi đó phải đến được PEP/PDP theo cam kết hiệu lực của hệ thống.
+Policies are not static. Roles can be removed, documents can change owners, courses can change state, or new policy versions can be published. Those changes must reach PEPs/PDPs within the system's effectiveness commitments.
 
-### 10.1. Cache quyết định phải theo đúng ngữ cảnh
+### 10.1. Decision Caches Must Match Exact Context
 
-Một quyết định:
+A decision:
 
 ```text
 Permit(u-17, course:publish, course-42, tenant-A, policy-v12)
 ```
 
-không được dùng để xuất bản khóa học khác hoặc tại tenant B. Cache cần tính đến những thuộc tính ảnh hưởng kết quả, chẳng hạn subject, action, resource, tenant, policy version, role/membership version, status, approval và thời gian.
+must not be reused to publish another course or in tenant B. Caches must include attributes affecting the outcome, such as subject, action, resource, tenant, policy version, role/membership version, status, approval, and time.
 
-Có thể dùng TTL ngắn, invalidation theo event, token introspection hoặc xác minh membership tại thời điểm thao tác nhạy cảm. Nếu cache hết hạn mà PDP không khả dụng, không được mặc định dùng `Permit` cũ vô thời hạn.
+You can use short TTLs, event-driven invalidation, token introspection, or membership verification at sensitive operations. If a cache expires while the PDP is unavailable, never default to reusing an old `Permit` indefinitely.
 
-### 10.2. Thay policy phải xét tác động tới grant hiện hành
+### 10.2. Policy Changes Must Account for Active Grants
 
-Khi gỡ `course:publish` khỏi role `editor`, những subject đang giữ role đó cần bị từ chối theo thời điểm hiệu lực đã định. Nếu instance A dùng policy mới nhưng instance B vẫn dùng bản cũ, trạng thái authorization có thể mâu thuẫn.
+When removing `course:publish` from the `editor` role, subjects holding that role must be denied by the defined effective time. If instance A uses the new policy while instance B still runs the old one, authorization state becomes inconsistent.
 
-Với thay đổi nhạy cảm, nên có kế hoạch **kích hoạt nhất quán, phát tán/invalidation và kiểm tra phiên bản thực thi**; đồng thời định nghĩa cách xử lý instance không thể cập nhật.
+For sensitive changes, plan for **consistent activation, distribution/invalidation, and runtime version verification**; also define how instances unable to update are handled.
 
-### 10.3. Rollback chỉ về policy hợp lệ
+### 10.3. Rollback Only to Valid Policies
 
-Khi bản mới có lỗi cấu hình, rollback có thể khôi phục tính sẵn sàng. Tuy nhiên, rollback về bản cũ **không được tái mở một quyền đã bị thu hồi vì sự cố bảo mật** mà không có đánh giá rủi ro. Cần kiểm tra khác biệt policy, các quyết định đặc quyền và điều kiện khôi phục.
+When a new version has a configuration bug, rollback can restore availability. However, rolling back to an older version **must not re-open a permission that was revoked due to a security incident** without a risk assessment. Inspect policy diffs, privileged decisions, and recovery conditions.
 
-Một bản fallback đã ký/xác minh, có hiệu lực được quy định và được đánh giá bình thường khác với việc “PDP lỗi thì cho mọi request đi qua”.
+A signed/verified fallback with a defined effective scope evaluated normally is very different from "when the PDP errors, let every request through".
 
-### 10.4. Quyền hết hạn và thu hồi grant
+### 10.4. Grant Expiration and Revocation
 
-Thu hồi một grant trực tiếp có thể chưa đủ nếu người dùng còn quyền qua group, role hoặc quan hệ khác. Hệ thống cần tính **quyền hiệu lực từ toàn bộ nguồn**. Khi quyền thay đổi, các session, token, cached decisions, worker và signed URL cũng phải tuân theo cơ chế hiệu lực đã thiết kế.
+Revoking a direct grant may not suffice if the user still receives permissions via a group, role, or another relationship. The system must compute **effective permissions across all sources**. When permissions change, sessions, tokens, cached decisions, workers, and signed URLs must all adhere to the designed validity mechanics.
 
-**Một policy đã cập nhật trên PAP chưa có nghĩa quyền đã bị chặn tại mọi PEP.** Cần đo và kiểm thử từ lúc thay đổi ở nguồn đến lúc các đường truy cập thật đều phản ánh nó.
+**Updating a policy in the PAP does not mean the permission is already blocked at every PEP.** Measure and test from the time a change occurs at the source until all real access paths reflect it.
 
-## 11. Xử lý lỗi: fail closed nhưng có thể vận hành
+## 11. Error Handling: Fail Closed Yet Operable
 
-Một vòng đời thực thi an toàn cần xác định điều gì xảy ra khi:
+A safe enforcement lifecycle must define what happens when:
 
-- Không xác thực được token hoặc session.
-- Không tải được thuộc tính tenant/owner từ PIP.
-- PDP timeout hoặc trả quyết định không đúng schema.
-- Policy mới không parse được hoặc rollout chưa hoàn tất.
-- Không thể áp bộ lọc hàng/cột bắt buộc.
-- Guard database thất bại do resource/role thay đổi.
-- Audit bắt buộc không thể ghi theo cơ chế yêu cầu.
+- A token or session cannot be authenticated.
+- Tenant/owner attributes cannot be loaded from the PIP.
+- The PDP times out or returns a malformed decision.
+- A new policy fails to parse or rollout is incomplete.
+- Mandatory row/column filters cannot be applied.
+- Database guards fail because the resource/role changed.
+- Mandatory auditing cannot be written per the required mechanism.
 
-Nguyên tắc: **không cấp quyền khi không có một `Permit` hợp lệ và không thể bảo đảm phạm vi thực thi**. Điều này có thể đồng nghĩa từ chối và trả `503` khi PDP đang lỗi, chứ không nhất thiết quy kết user thiếu quyền.
+Principle: **never grant access without a valid `Permit` and guaranteed scope enforcement**. This may mean denying and returning `503` when the PDP is failing, rather than attributing the failure to insufficient user permissions.
 
-Một cách viết nguy hiểm:
+A dangerous pattern:
 
 ```ts
-// Sai: coi lỗi authorization là được phép.
+// Wrong: treating authorization failure as permitted.
 const allowed = await authorize(request).catch(() => true);
 if (allowed) {
   await courseRepository.publish(courseId);
 }
 ```
 
-Một cách xử lý đơn giản, an toàn hơn:
+A simpler, safer handling pattern:
 
 ```ts
 let decision: Decision;
 try {
   decision = await policyClient.evaluate(authzRequest);
 } catch {
-  return res.sendStatus(503); // Không thực thi hành động.
+  return res.sendStatus(503); // Do not execute action.
 }
 
 if (!decision || decision.effect !== "Permit") {
-  return res.sendStatus(403); // Cần phân biệt NotApplicable/lỗi theo contract.
+  return res.sendStatus(403); // Distinguish NotApplicable/error per contract.
 }
 
-// Chỉ tiếp tục nếu còn thực thi được các ràng buộc bắt buộc.
+// Proceed only if mandatory constraints can still be enforced.
 return performAuthorizedOperation();
 ```
 
-Đây là ví dụ logic; các interface và hàm cần triển khai phù hợp ứng dụng. Không nên cho một exception sau khi đã gây side effect trở thành lý do bỏ qua audit hoặc coi transaction thành công. Mọi thay đổi quan trọng nên được thực hiện trong cơ chế giao dịch đáng tin cậy.
+This is a logic example; interfaces and functions must be implemented to fit the application. Never let an exception thrown after causing side effects skip auditing or treat a failed transaction as successful. All critical mutations should run inside reliable transaction mechanisms.
 
-## 12. Kiểm toán: chính sách nào cho phép và chuyện gì thực sự xảy ra?
+## 12. Auditing: Which Policy Allowed It and What Actually Happened?
 
-Một audit record hữu ích phân biệt **quyết định** với **kết quả thực thi**:
+A useful audit record separates **decision** from **execution outcome**:
 
 ```json
 {
@@ -537,138 +537,138 @@ Một audit record hữu ích phân biệt **quyết định** với **kết qu�
 }
 ```
 
-Dữ liệu là ví dụ minh họa. Nếu PDP cho phép nhưng transaction không cập nhật được vì trạng thái đã thay đổi, log phải ghi **Permit + Conflict**, không được ghi như thao tác đã xuất bản thành công.
+Data is illustrative. If the PDP permits yet the transaction fails to update because state changed, the log must record **Permit + Conflict**, never as a successful publication.
 
-Một bản ghi đủ ngữ cảnh có thể hỗ trợ:
+A sufficiently contextualized record helps:
 
-- Xác định policy version nào gây tăng số lượng `Deny` hoặc mở quyền bất thường.
-- Phân biệt lỗi do PDP/PIP/PEP và lỗi nghiệp vụ.
-- Điều tra hành vi truy cập chéo tenant hoặc cố cấp quyền vượt thẩm quyền.
-- Theo dõi độ trễ từ lúc policy/grant thay đổi đến lúc PEP phản ánh.
-- Liên kết quyết định, database transaction, outbox event và job qua `traceId`.
+- Identify which policy version caused a spike in `Deny` or unexpected permission openings.
+- Separate PDP/PIP/PEP faults from business errors.
+- Investigate cross-tenant access attempts or privilege escalation attempts.
+- Track propagation lag from policy/grant change to PEP reflection.
+- Correlate decisions, database transactions, outbox events, and jobs via `traceId`.
 
-Không nên log mật khẩu, access token, secret, thông tin riêng tư không cần thiết hoặc toàn bộ dữ liệu nhạy cảm được truy vấn. Audit phải có quyền đọc giới hạn, tính toàn vẹn và thời hạn lưu phù hợp.
+Never log passwords, access tokens, secrets, unnecessary personal information, or full sensitive query payloads. Audit stores must have restricted read access, integrity protection, and appropriate retention periods.
 
-### Những dấu hiệu cần giám sát
+### Signals to Monitor
 
-| Dấu hiệu | Điều cần kiểm tra |
+| Signal | What to Check |
 | --- | --- |
-| Tăng đột biến số `Permit` sau rollout | Policy mới có mở rộng quyền ngoài ý muốn không? |
-| Tăng `Deny` hàng loạt | Policy bị thiếu role/thuộc tính hay chưa phân phối đúng? |
-| PDP timeout hoặc `Indeterminate` | PIP, policy engine, lỗi network/schema |
-| Quyết định khác nhau giữa instance | Policy version hoặc cache không đồng nhất |
-| Có thay đổi dữ liệu sau `Deny` | PEP/transaction guard có bị bỏ qua? |
-| Có báo cáo chứa nhiều tenant | Query scope hoặc worker bị lỗi enforcement |
-| Role đã thu hồi nhưng request vẫn `Permit` | Token/cache/nguồn grant hoặc độ trễ hiệu lực |
+| Sudden spike in `Permit` after rollout | Did the new policy unintentionally broaden permissions? |
+| Mass increase in `Deny` | Is the policy missing roles/attributes or not distributed properly? |
+| PDP timeouts or `Indeterminate` | PIP, policy engine, network/schema issues |
+| Decisions diverging across instances | Inconsistent policy versions or caches |
+| Data changes occurring after `Deny` | Were PEP/transaction guards bypassed? |
+| Reports containing multiple tenants | Query scope or worker enforcement flaw |
+| Role revoked yet requests still receive `Permit` | Token/cache/grant source or propagation lag |
 
-Audit không thay thế việc chặn; một hệ thống chỉ báo “đã phát hiện cập nhật trái phép” sau khi commit vẫn chưa thực thi policy đúng.
+Auditing does not replace blocking; a system that only alerts "unauthorized update detected" after committing still fails to enforce policies properly.
 
-## 13. Kiểm thử thực thi policy ở nhiều tầng
+## 13. Testing Policy Enforcement Across Layers
 
-Kiểm thử phải bao gồm **đầu vào quyết định, đường thực thi và kết quả dữ liệu**.
+Testing must cover **decision inputs, enforcement paths, and data outcomes**.
 
-### 13.1. Ma trận quyết định
+### 13.1. Decision Matrix
 
-Theo chính sách `course:publish`:
+For policy `course:publish`:
 
-| Subject | Action | Resource/context | Kỳ vọng |
+| Subject | Action | Resource/Context | Expectation |
 | --- | --- | --- | --- |
-| Publisher tenant A | `course:publish` | Course A, `approved`, approval còn hiệu lực | `Permit` |
+| Publisher tenant A | `course:publish` | Course A, `approved`, valid approval | `Permit` |
 | Editor tenant A | `course:publish` | Course A, `approved` | `Deny` |
 | Publisher tenant A | `course:publish` | Course B, `approved` | `Deny` |
 | Publisher tenant A | `course:publish` | Course A, `draft` | `Deny` |
-| Publisher tenant A | `course:publish` | Course A, approval bị hủy | `Deny` |
-| Anonymous | `course:publish` | Bất kỳ course nào | Không được thực thi |
-| Publisher vừa bị thu hồi role | `course:publish` | Course A | `Deny` theo thời điểm hiệu lực |
-| Publisher tenant A | Action chưa khai báo | Course A | Từ chối mặc định |
+| Publisher tenant A | `course:publish` | Course A, approval canceled | `Deny` |
+| Anonymous | `course:publish` | Any course | Do not execute |
+| Publisher with just-revoked role | `course:publish` | Course A | `Deny` per effective timing |
+| Publisher tenant A | Undeclared action | Course A | Default deny |
 
-### 13.2. Unit test cho policy (PDP)
+### 13.2. Unit Tests for Policies (PDP)
 
-Với hàm `decide` hoặc policy engine, kiểm tra đầy đủ các tổ hợp role, tenant, trạng thái, owner/phê duyệt, action và thuộc tính thiếu. Nếu dùng policy có version, chạy cùng một bộ ca với từng bản chuẩn bị phát hành để phát hiện thay đổi hành vi ngoài ý muốn.
+For `decide` or the policy engine, thoroughly test combinations of roles, tenants, states, owners/approvals, actions, and missing attributes. With versioned policies, run the same test suite against each candidate release to catch unintended behavior changes.
 
-Nên kiểm thử cả `NotApplicable`, `Indeterminate` và lỗi thuộc tính. Nếu có cơ chế policy combining, kiểm thử thứ tự ưu tiên giữa `Permit` và `Deny`.
+Test `NotApplicable`, `Indeterminate`, and attribute failures too. If using policy combining, test precedence between `Permit` and `Deny`.
 
-### 13.3. Integration test cho PEP và database
+### 13.3. Integration Tests for PEP and Database
 
-Gửi yêu cầu thực qua API và kiểm tra **database, event, job, file, response** sau đó. Không chỉ assert HTTP status.
+Send real requests through the API and verify **database, events, jobs, files, and response** afterward. Never assert only HTTP status.
 
 ```text
-Given: An là editor tenant A, course-42 đã approved
-When:  An POST /courses/course-42/publish
-Then:  API từ chối vì thiếu action course:publish
-And:   course-42 không chuyển sang published
-And:   không phát sự kiện CoursePublished
+Given: An is an editor in tenant A, course-42 is approved
+When:  An POSTs /courses/course-42/publish
+Then:  API denies for lacking action course:publish
+And:   course-42 does not transition to published
+And:   no CoursePublished event is emitted
 
-Given: An là publisher tenant A, course-99 thuộc tenant B
-When:  An thay ID thành course-99 và gọi publish
-Then:  API từ chối hoặc che giấu resource
-And:   dữ liệu tenant B không thay đổi
+Given: An is a publisher in tenant A, course-99 belongs to tenant B
+When:  An swaps the ID to course-99 and calls publish
+Then:  API denies or hides resource existence
+And:   tenant B data remains unchanged
 
-Given: An là publisher tenant A, course-42 đã approved
-When:  approval bị hủy trước lúc transaction ghi
-Then:  guard không cho cập nhật
-And:   không có sự kiện xuất bản thành công
+Given: An is a publisher in tenant A, course-42 is approved
+When:  approval is canceled before the write transaction
+Then:  guard prevents update
+And:   no successful publication event occurs
 
-Given: PDP không thể trả quyết định đáng tin
-When:  An gọi API publish
-Then:  API lỗi an toàn (ví dụ 503)
-And:   không cập nhật database hoặc enqueue job
+Given: PDP cannot return a trustworthy decision
+When:  An calls publish API
+Then:  API fails safely (e.g., 503)
+And:   no database updates or job enqueues occur
 ```
 
-### 13.4. Kiểm thử rollout, cache và concurrency
+### 13.4. Testing Rollout, Caching, and Concurrency
 
-Bên cạnh unit/integration thông thường, cần thử:
+Beyond standard unit/integration tests, verify:
 
-1. **Policy cũ và mới chạy đồng thời:** instance nào còn quyền đã bị rút? Hệ thống có đúng cam kết hiệu lực không?
-2. **Cache stale:** role bị gỡ, owner thay đổi hoặc tài liệu đổi trạng thái; cached `Permit` có bị dùng lại sai không?
-3. **Race condition:** approval/role bị thu hồi giữa lúc PDP cho phép và transaction ghi.
-4. **PIP/PDP fault injection:** timeout, schema sai, lỗi mạng và policy thiếu; không được mở quyền.
-5. **Đường phụ:** GraphQL, WebSocket, batch API, CLI, worker và download endpoint áp đúng action.
-6. **Tenant leakage:** truy vấn list, count, search, dashboard và export không chứa hàng/cột ngoài phạm vi.
-7. **Obligation failure:** nếu policy yêu cầu audit hoặc giới hạn field mà PEP không thực hiện được thì phải dừng theo contract.
-8. **Rollback:** quay về policy đã duyệt mà không vô tình tái mở quyền đã thu hồi vì lý do bảo mật.
+1. **Old and new policies running simultaneously:** which instances still hold withdrawn permissions? Does the system meet its effectiveness SLA?
+2. **Stale cache:** role removed, owner changed, or document state changed; is a cached `Permit` wrongly reused?
+3. **Race conditions:** approval/role revoked between PDP permit and write transaction.
+4. **PIP/PDP fault injection:** timeouts, malformed schemas, network failures, and missing policies; must never open access.
+5. **Side paths:** GraphQL, WebSockets, batch APIs, CLI, workers, and download endpoints enforce exact actions.
+6. **Tenant leakage:** list, count, search, dashboard, and export queries contain no out-of-scope rows/columns.
+7. **Obligation failure:** if policy requires auditing or field restrictions that the PEP cannot fulfill, stop per contract.
+8. **Rollback:** revert to an approved policy without accidentally re-opening security-revoked privileges.
 
-**Điều kiện thành công:** với các ca từ chối hoặc lỗi authorization, không có dữ liệu bị tiết lộ và không có thao tác trái phép tạo tác dụng phụ.
+**Success criteria:** for denied or error authorization cases, no data is disclosed and no unauthorized operations cause side effects.
 
-## 14. Quy trình vận hành để đưa policy vào thực tế
+## 14. Operational Process to Put Policies into Practice
 
-Có thể dùng checklist ngắn cho mỗi tính năng cần phân quyền:
+Use a short checklist for each feature requiring authorization:
 
-| Bước | Câu hỏi kiểm chứng | Bằng chứng mong đợi |
+| Step | Verification Question | Expected Evidence |
 | --- | --- | --- |
-| 1. Định nghĩa action | Hành động là nghiệp vụ gì, mức nhạy cảm ra sao? | Danh mục action rõ nghĩa |
-| 2. Xác định resource | ID, tenant, owner, status, classification lấy ở đâu? | Schema và PIP tin cậy |
-| 3. Viết policy | RBAC/ABAC, object, context và mặc định từ chối đã rõ chưa? | Policy có test ca cho phép/từ chối |
-| 4. Phê duyệt | Thay đổi đã được review đúng trách nhiệm chưa? | Version và phê duyệt |
-| 5. Kích hoạt | Các PDP/instance dùng phiên bản nào? | Trạng thái rollout và kiểm tra version |
-| 6. Đặt PEP | Mọi đường vào tới thao tác có bắt buộc kiểm tra không? | Danh sách endpoint/service/worker bảo vệ |
-| 7. Giữ scope | Query, payload, transaction có giữ tenant/object/field không? | Code guard và integration tests |
-| 8. Ghi nhận | Có phân biệt quyết định với kết quả cập nhật không? | Audit/trace an toàn |
-| 9. Thu hồi/rollback | Khi role/policy đổi có hiệu lực ở đâu, sau bao lâu? | Quy trình invalidation/rollback |
-| 10. Kiểm thử lỗi | PDP/PIP timeout, cache stale, race condition có bị chặn không? | Fault-injection tests |
+| 1. Define actions | What is the business operation and sensitivity level? | Unambiguous action catalog |
+| 2. Identify resources | Where do ID, tenant, owner, status, and classification come from? | Schema and trusted PIP |
+| 3. Write policy | Are RBAC/ABAC, object, context, and default deny clear? | Policy with allow/deny test cases |
+| 4. Approve | Was the change reviewed by accountable owners? | Version and sign-off |
+| 5. Activate | Which version do PDPs/instances use? | Rollout status and version checks |
+| 6. Place PEPs | Do all entry points enforce checks obligatorily? | List of protected endpoints/services/workers |
+| 7. Preserve scope | Do queries, payloads, and transactions preserve tenant/object/field bounds? | Code guards and integration tests |
+| 8. Record | Are decisions distinguished from update outcomes? | Safe audit/traces |
+| 9. Revoke/rollback | Where and how fast do role/policy changes take effect? | Invalidation/rollback procedures |
+| 10. Failure testing | Are PDP/PIP timeouts, stale caches, and race conditions blocked? | Fault-injection tests |
 
-Checklist không yêu cầu tách tất cả thành microservice. Nó chỉ yêu cầu hệ thống **có thể chứng minh** đường từ policy được phê duyệt đến hành động thực tế không bị đứt đoạn.
+The checklist does not require splitting everything into microservices. It simply requires that the system **can prove** the chain from approved policy to actual execution is unbroken.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Một nền tảng đào tạo nhiều tenant có chức năng:
+A multi-tenant training platform has these features:
 
-- `course:publish`: người xuất bản công bố khóa học đã được phê duyệt.
-- `membership:assign_role`: tenant admin chỉ được gán role `viewer` hoặc `editor` trong tenant mình quản trị.
-- `report:export`: analyst xuất thống kê ghi danh của tenant và dataset được cấp.
-- `report:download`: tải file đã sinh theo owner/tenant hoặc quyền chia sẻ hợp lệ.
+- `course:publish`: publishers publish approved courses.
+- `membership:assign_role`: tenant admins may only assign `viewer` or `editor` roles within the tenant they administer.
+- `report:export`: analysts export enrollment statistics for authorized tenants and datasets.
+- `report:download`: download generated files per owner/tenant or valid share permissions.
 
-Hãy thiết kế:
+Design:
 
-1. **Policy:** viết bảng subject–action–resource–context cho bốn action, kèm RBAC, ABAC, tenant và điều kiện phê duyệt hoặc thời gian.
-2. **Vòng đời:** mô tả các bước từ thay đổi policy mới đến lúc PDP ở production kích hoạt. Ai phê duyệt, bản nào active và cách biết rollout đã xong?
-3. **Enforcement:** xác định PEP ở API, service, worker, database và download. Cách nào ngăn admin tenant A cấp role cho người tenant B?
-4. **Nhất quán:** nếu analyst bị thu hồi quyền sau khi enqueue job, chọn cơ chế đánh giá lại, lease có hạn hoặc hủy job; giải thích vì sao scope dữ liệu vẫn không bị vượt.
-5. **Kiểm thử:** viết ít nhất tám test cho thiếu role, sai tenant, sai trạng thái, role mới quá cao, export chéo tenant, download file của người khác, PDP timeout và cache stale.
-6. **Audit:** tạo record thể hiện policy version, quyết định `Permit/Deny` và kết quả thực tế của thao tác; nêu ít nhất hai chỉ số cần theo dõi trong rollout.
+1. **Policies:** write a subject–action–resource–context table for all four actions, including RBAC, ABAC, tenant, and approval or time conditions.
+2. **Lifecycle:** describe steps from a new policy change to production PDP activation. Who approves, which version is active, and how to confirm rollout completed?
+3. **Enforcement:** identify PEPs in APIs, services, workers, databases, and downloads. How do you prevent a tenant A admin from assigning roles to tenant B users?
+4. **Consistency:** if an analyst's permissions are revoked after enqueueing a job, choose between re-evaluation, bounded leases, or job cancellation; explain why data scope still cannot be exceeded.
+5. **Testing:** write at least eight tests covering missing role, wrong tenant, wrong state, overly high new role, cross-tenant export, downloading another person's file, PDP timeout, and stale cache.
+6. **Auditing:** create a record showing policy version, `Permit/Deny` decision, and actual operation outcome; list at least two metrics to monitor during rollout.
 
-**Tự đánh giá:** PDP dùng policy mới từ chối quyền xuất báo cáo tenant B, nhưng một worker cũ vẫn xuất được vì chỉ tin `isAuthorized=true` trong queue. Vấn đề nằm ở **thực thi policy không đồng nhất giữa các đường truy cập**; job cần PEP/ủy nhiệm đúng scope, kiểm tra theo lifecycle và truy vấn giới hạn tenant.
+**Self-assessment:** The PDP uses a new policy denying tenant B report exports, yet a legacy worker still exports them because it trusts `isAuthorized=true` in the queue. The flaw is **inconsistent policy enforcement across access paths**; the job requires a properly scoped PEP/delegation, lifecycle-aware verification, and tenant-restricted queries.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Thực thi policy là giai đoạn biến quy tắc đã được phê duyệt và kích hoạt thành hành vi kiểm soát truy cập thật sự.** PDP dùng chính sách và thuộc tính từ PIP để quyết định trên **subject–action–resource–context**; PEP phải chặn khi không có `Permit` hợp lệ và giữ các ràng buộc về action, object, tenant, field, trạng thái và thời gian ở điểm thực thi. PAP quản lý việc thay đổi và phát hành policy, còn kiểm toán/kiểm thử xác nhận kết quả khi triển khai, thu hồi, cache hoặc rollback. Một policy chỉ thật sự bảo vệ hệ thống khi **mọi đường truy cập nhạy cảm đều thực thi cùng ranh giới quyền và không tạo tác dụng phụ khi bị từ chối**.
+**Policy enforcement is the stage that turns approved, activated rules into actual access control behavior.** The PDP uses policies and attributes from the PIP to decide over **subject–action–resource–context**; the PEP must block whenever there is no valid `Permit` and maintain action, object, tenant, field, state, and time constraints at the execution point. The PAP governs policy changes and releases, while auditing and testing confirm outcomes across deployments, revocations, caching, or rollbacks. A policy only truly protects the system when **every sensitive access path enforces the same permission boundaries and causes no side effects when denied**.
