@@ -349,3 +349,4 @@ menu:
   - Reproducing Async Analysis Lag and Stale Commit Results
   - Comparing Two Analysis Runs and Explaining Metric Movements
   - Evaluating the Pipeline on Reliability, Feedback Speed, and Maintainability
+status: TRANSLATE

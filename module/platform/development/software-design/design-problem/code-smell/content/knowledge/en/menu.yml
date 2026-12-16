@@ -415,3 +415,4 @@ menu:
   - Writing a before-and-after dossier with smell, hypothesis, edit, and proof
   - Refactoring legacy code in small steps protected by characterization tests
   - Justifying leaving a code smell untouched based on context and risk
+status: TRANSLATE

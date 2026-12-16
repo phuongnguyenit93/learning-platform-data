@@ -418,3 +418,4 @@ menu:
   - When a custom context type or external FP library is justified
   - Incrementally migrating imperative code while preserving observable behavior
   - Self-reviewing with explicit models, tests, and runtime measurements
+status: TRANSLATE

@@ -1,0 +1,890 @@
+# Surveying Explicit Dependencies, Hidden Dependencies, and Ownership
+
+**Chapter:** Adoption Process  
+**Scope:** SOFTWARE_DESIGN_DESIGN_PRINCIPLE_LOOSE_COUPLING
+
+Before reducing coupling in a running system, the team needs to know how components actually depend on one another and who is responsible for each contract. A dependency may be visible through imports, constructors, method signatures, or build files. However, many critical dependencies do not appear as type references: a service reads a shared database table, two consumers interpret the same event schema, a module reads a URL from an environment variable, a class looks up a bean by name, or a process only works when another task runs first.
+
+If the team only inspects imports and source-code dependency graphs, they may miss runtime, data, and operational constraints. If they only ask who owns the repository, they may confuse the code maintainer with the person who has authority over the contract. A good survey combines static evidence, runtime evidence, data/configuration information, and confirmation from owners.
+
+This lesson explains how to inventory explicit and hidden dependencies, classify relationships, determine ownership of code/API/event/schema/configuration, and turn survey results into a map usable for improvement planning. The goal of SOFTWARE_DESIGN_DESIGN_PRINCIPLE_LOOSE_COUPLING is to reduce ripple effects when implementations change while keeping collaboration contracts clear. Therefore, the survey must identify both dependencies to reduce and links to preserve for business correctness.
+
+## 1. Why Survey Before Making Changes?
+
+A module may look independent in source code while still depending on many external conventions. For example:
+
+- Checkout does not import the Inventory package, yet directly queries the inventory table in a shared database.
+- A service emits the `ORDER_CONFIRMED` event; three other consumers read the payload following an undocumented convention.
+- A job only runs correctly when another service has already loaded reference data.
+- A class uses dependency injection, but the bean is selected by an environment configuration name.
+- An application reads the same `PAYMENT_MODE` environment variable as a batch job and assumes the same default value.
+- A consumer relies on event ordering or the timing of file creation, even though the contract does not state it.
+
+These links can cause a change in one place to spread to many places without any compile error. They are often discovered only when integration tests or production fail.
+
+A survey helps answer five questions:
+
+1. Which component depends on which component, data, or convention?
+2. Does the dependency appear in source/build, runtime, data, or operations?
+3. What evidence shows the dependency is actually in use?
+4. Who owns the implementation and who has authority over the contract?
+5. If the dependency changes or stops working, which consumers are affected and who needs to be involved?
+
+Do not start refactoring before having sufficiently reliable answers to these questions. A missed dependency can leave a migration incomplete; an incorrectly identified owner can delay contract decisions or cause unintended changes.
+
+## 2. Scope and Unit of Survey
+
+Before collecting data, define a clear scope. A survey can focus on a use case, a module, a group of services, or a cross-system flow.
+
+### 2.1. Pick a Business Flow as a Starting Point
+
+For example, an order placement flow:
+
+~~~mermaid
+flowchart LR
+    CLIENT["Customer"] --> CHECKOUT["Checkout"]
+    CHECKOUT --> INVENTORY["Inventory"]
+    CHECKOUT --> PAYMENT["Payment"]
+    CHECKOUT --> ORDERDB["Order database"]
+    ORDERDB --> OUTBOX["Outbox"]
+    OUTBOX --> BROKER["Event broker"]
+    BROKER --> NOTIFY["Notification"]
+    BROKER --> ANALYTICS["Analytics"]
+    INVENTORY --> STOCKDB["Inventory database"]
+~~~
+
+Do not record only method-call arrows. For each step, check:
+
+- what data is read or written;
+- what messages/events are emitted or received;
+- what configuration determines endpoints, credentials, tenants, or operating modes;
+- what timing/ordering conditions must be satisfied;
+- who operates the component and handles incidents;
+- what outcome the caller needs to proceed.
+
+### 2.2. Identify the Dependency Units
+
+A dependency can connect different kinds of units:
+
+| Source unit | Target unit | Example |
+|---|---|---|
+| Class | Class/interface | CheckoutService calls PaymentGateway |
+| Package/module | Package/module | Checkout application imports Inventory persistence |
+| Service/process | Service/process | Checkout calls Inventory over HTTP |
+| Service | Database/schema/table | Reporting reads the `orders` table written by Order service |
+| Producer | Event/topic/schema | Order publisher emits `OrderConfirmed` |
+| Application | Configuration/secret | Payment adapter reads `PAYMENT_API_URL` |
+| Job | File/object storage | Import job waits for a file generated by export job |
+| Component | Runtime resource | Worker needs a queue, cache, or distributed lock |
+| Team | Contract/decision | Consumer needs owner approval for schema changes |
+
+Do not lump every type of dependency into a single list of service calls. A service may not call another service directly yet still depend on data or conventions owned by that service.
+
+## 3. Categories of Dependencies to Survey
+
+Classify each relationship by how it is created. A dependency may belong to multiple categories at once.
+
+### 3.1. Explicit Dependencies in Source Code
+
+These are relationships usually easy to find via IDE, compiler, or static analysis:
+
+- imports and fully qualified type references;
+- fields, constructor parameters, method parameters, and return types;
+- inheritance, implementation, and annotations;
+- static method calls;
+- generic types and exceptions;
+- package/module dependencies;
+- public APIs or exported packages.
+
+Example:
+
+~~~java
+public final class CheckoutService {
+    private final PaymentClient paymentClient;
+    private final OrderRepository orderRepository;
+
+    public CheckoutService(
+        PaymentClient paymentClient,
+        OrderRepository orderRepository
+    ) {
+        this.paymentClient = paymentClient;
+        this.orderRepository = orderRepository;
+    }
+}
+~~~
+
+A dependency graph can show that `CheckoutService` references `PaymentClient` and `OrderRepository`. However, looking only at types is not enough to understand their semantics, ownership, error behavior, or runtime destination.
+
+### 3.2. Build and Package Dependencies
+
+Check:
+
+- direct and transitive dependencies in Maven/Gradle/package managers;
+- build plugins, annotation processors, and code generators;
+- version constraints, BOMs, and dependency locks;
+- module exports/imports and package visibility;
+- libraries used in public APIs;
+- test-only dependencies versus runtime dependencies.
+
+A library may not appear in a module's source code yet be pulled in via a transitive dependency. If that library's types appear in public signatures, consumers may be forced to use the same version or handle compatibility.
+
+Distinguish declared dependencies from actually used dependencies. An artifact listed in a build file with no code/runtime path using it may be redundant. Conversely, reflection or plugin loading can prevent a runtime dependency from appearing as a direct type reference.
+
+### 3.3. Runtime and Network Dependencies
+
+Survey interactions that only appear when the application runs:
+
+- HTTP, gRPC, RPC, and database connections;
+- message brokers, topics, queues, and subscriptions;
+- caches, distributed locks, and service discovery;
+- plugin registries, reflection, and dynamic class loading;
+- scheduled jobs, callbacks, and webhooks;
+- DNS, endpoints, proxies, and certificates;
+- retries, timeouts, circuit breakers, and fallbacks.
+
+Distributed traces, service maps, access logs, and telemetry can reveal dependencies actually invoked in a flow. Distinguish dependencies that could be called according to code from dependencies observed in production traffic; both are useful but answer different questions.
+
+### 3.4. Data and Schema Dependencies
+
+A component can depend on data owned by another component without calling its API.
+
+Examples:
+
+- reading/writing shared tables or views;
+- directly querying another service's schema;
+- depending on column names, data types, nullability, or defaults;
+- depending on triggers, stored procedures, cascades, or transaction behavior;
+- interpreting the same enum/status codes;
+- depending on timestamp format, timezone, currency, or identifier format;
+- sharing object storage paths or file naming conventions.
+
+Database access logs, query inventories, schema grants, migration history, and code search can help uncover these links. Clearly identify who has authority to change the schema and who is only a consumer granted read access.
+
+### 3.5. Event and Message Contract Dependencies
+
+Survey both producers and consumers:
+
+- topics/queues and subscriptions;
+- event names, schemas/versions, and semantics;
+- required/optional fields;
+- ordering keys, partitions, and sequences;
+- duplicate delivery, idempotency, and replay;
+- retry policies, dead-letter queues, and retention;
+- correlation ID, causation ID, and workflow ID;
+- consumer groups and operational owners.
+
+A producer may not know specific consumers, yet the parties still depend on the event contract. That is intentional coupling that must be managed. If a consumer uses an unpublished field or convention, that dependency is hidden.
+
+### 3.6. Configuration and Environment Dependencies
+
+Hidden dependencies often come from:
+
+- environment variables;
+- config servers, feature flags, and tenant settings;
+- secret stores, certificates, and credential rotation;
+- environment-specific default values or fallbacks;
+- bean names, profiles, or conditional configuration;
+- URLs, topic names, database schemas, and filesystem paths;
+- timezone, locale, system clock, and process environment.
+
+Two components may not import each other yet still have to agree on the same configuration value. If one side changes the key, default, or semantics, the other may stop working.
+
+Do not record secrets or credentials in the inventory. Record only the configuration name, purpose, consumer, owner, and where secrets are managed; never copy secret values.
+
+### 3.7. Semantic, Temporal, and State Dependencies
+
+Some dependencies do not show up via types or endpoints:
+
+- a consumer assumes `CREATED` always arrives before `PAID`;
+- job B only runs after job A completes;
+- a service reads an already-initialized global singleton;
+- two modules both assume status code `3` means "pending";
+- a consumer assumes data has been synchronized before receiving an event;
+- file existence is interpreted as job completion;
+- multiple requests share a mutable object or cache key.
+
+These relationships are often uncovered through code paths, tests, runbooks, incidents, owner interviews, and runtime observation. Record the conditions and evidence, not just the label "hidden dependency."
+
+## 4. Evidence Sources for Detecting Dependencies
+
+No single tool finds every dependency. Combine multiple sources and record confidence levels.
+
+| Source | Can detect | Limitations |
+|---|---|---|
+| IDE/search/static analysis | Type references, imports, method calls, package graphs | May miss reflection, config, and runtime paths |
+| Maven/Gradle dependency report | Direct/transitive libraries, plugins, versions | Does not show whether every dependency is actually used |
+| Architecture tests | Boundary/package rule violations | Only detects what the rules describe |
+| Distributed tracing | Runtime calls, latency, fan-out, and errors | Only sees instrumented and observed traffic |
+| API gateway/access logs | Callers, endpoints, and request frequency | May miss internal calls or batch traffic |
+| Broker registry/consumer lag | Producers, consumers, topics, retry/DLQ | Registry may be stale or missing owners |
+| Database grants/query logs | Who accesses schemas/tables and which queries run | Requires proper permissions and careful analysis |
+| Config inventory | Keys, endpoints, feature flags, and profiles | May miss dynamically generated config |
+| CI/CD and release history | Release coordination, migration coupling | Co-release alone does not prove coupling is unnecessary |
+| Incident/postmortem | Ripple effects that have occurred | May bias toward prominent failures, missing un-triggered dependencies |
+| Owner/consumer interviews | Semantics, workarounds, and actual responsibilities | Must be cross-checked against technical evidence |
+
+### 4.1. Start with Concrete Questions
+
+Instead of asking broadly "what does this module depend on?", ask verifiable questions:
+
+- When the Payment provider changed its API, which files/packages had to be modified in the last upgrade?
+- Which services read the `orders` table besides Order service?
+- Which consumers subscribe to the `ORDER_CONFIRMED` topic?
+- What value determines the payment endpoint selection in production?
+- If a message is delivered twice, which consumer ensures idempotency?
+- Which job requires files or data generated earlier by another job?
+- Who has authority to approve schema or event changes?
+
+Specific questions help select evidence sources and keep the survey from turning into an unbounded list with no exit criteria.
+
+### 4.2. Use Source Search as an Exploration Step
+
+You can search for:
+
+- class/interface/provider names;
+- SDK or framework packages;
+- table, view, column, and stored procedure names;
+- topic, queue, event type, and schema names;
+- environment variables and config keys;
+- file/path names, cache keys, and feature flags.
+
+Text search is only the first step. Open the surrounding context to distinguish unused imports, dead code, test fixtures, documentation, and live execution paths. When dependencies are wired via reflection or config, trace both registration sites and usage sites rather than relying on keywords alone.
+
+### 4.3. Combine Static and Runtime Evidence
+
+Static analysis shows dependencies that can exist based on code structure. Runtime evidence shows dependencies that were used within an observation window. The two sources may disagree:
+
+- static shows a dependency, but no traffic appears because the feature is off;
+- runtime shows a dependency, but static misses it because URLs/topics/configs are built dynamically;
+- production traces miss a rare branch, yet that branch is still a supported contract;
+- test environments use a different adapter than production.
+
+Do not conclude a dependency does not exist simply because no traffic was seen during a short window. Record the observation window, environment, and telemetry coverage limits.
+
+## 5. Step-by-Step Survey Process
+
+### Step 1: Choose the Boundary and Business Flow
+
+State the module/service being surveyed, main use cases, environment, and time window. Identify the start/end points of the flow and components outside the boundary.
+
+Example:
+
+~~~text
+Scope: Order confirmation
+Entry point: Checkout API
+Exit condition: Order reaches CONFIRMED or a terminal failure state
+Included: Checkout, Inventory, Payment, Order DB, Notification
+Observation window: 30 days of production traces plus release history
+Excluded: Analytics backfill jobs, unless they consume order contracts
+~~~
+
+### Step 2: List Explicit Dependencies
+
+Collect type references, module/build dependencies, API clients, repositories, event publishers/consumers, and public signatures. For each dependency, record consumer, provider, contract, and declaration location.
+
+### Step 3: Find Hidden Dependencies
+
+Walk through the checklist of runtime, database, event, configuration, environment, filesystem, clock, shared state, ordering, and operational processes. Ask consumers and owners about undocumented workarounds or assumptions.
+
+### Step 4: Verify Active Dependencies
+
+Cross-check code paths against traces, logs, database access, broker subscriptions, and job schedules. Clearly mark which dependencies are:
+
+- confirmed active;
+- present in code but not observed in use;
+- active only in a specific profile/tenant/feature flag;
+- lacking sufficient evidence;
+- deprecated but not yet confirmed free of consumers.
+
+### Step 5: Classify and Describe Contracts
+
+Attach one or more labels: compile-time, runtime, data/schema, event, configuration, semantic, temporal, state, or operational. Record usage conditions, input/output, error behavior, timing, and compatibility expectations.
+
+### Step 6: Identify Ownership
+
+Verify the implementation owner, contract owner, operational owner, and consumer representative. If these roles differ, record them separately; do not assign a team as owner simply because they manage the repository.
+
+### Step 7: Assess Risk and Impact
+
+Estimate likelihood of change/failure, consumer scope, criticality, detectability/recoverability, and coordination cost. Mark the confidence level of the assessment.
+
+### Step 8: Validate the Inventory with Stakeholders
+
+Send the dependency list to owners/consumers to confirm semantics and ownership. Record disagreements or unknowns as action items; never silently turn assumptions into facts.
+
+### Step 9: Create an Improvement Backlog
+
+Select dependencies to reduce, dependencies to keep, and dependencies needing further investigation. Every action must have an owner, outcome, verification, and completion criteria.
+
+## 6. Dependency Inventory Template
+
+An inventory should be detailed enough for others to verify and use in architectural decisions.
+
+| Field | Meaning |
+|---|---|
+| Dependency ID | Stable identifier of the relationship |
+| Consumer | Component using it |
+| Provider/source | Component or resource being used |
+| Dependency type | Source, build, runtime, data, event, config, semantic, temporal... |
+| Contract/artifact | Type, API, table, topic, key, file, or convention |
+| Direction | Who calls/reads/writes/emits/receives |
+| Evidence | File/source location, trace, query log, subscription, or confirmation |
+| Usage status | Active, possible, dormant, deprecated, unknown |
+| Frequency/criticality | Call frequency and criticality if data exists |
+| Change behavior | Change history and impact scope |
+| Implementation owner | Party responsible for implementation |
+| Contract owner | Party with authority over semantics/compatibility |
+| Operational owner | Party handling operations, alerts, and incidents |
+| Consumers | List of confirmed consumers |
+| Risk/confidence | Risk and confidence level of the assessment |
+| Decision/action | Keep, reduce, change contract, remove, or investigate further |
+
+Example inventory:
+
+| Consumer | Provider | Type | Evidence | Contract owner | Assessment |
+|---|---|---|---|---|---|
+| Checkout application | Stripe SDK | Compile-time/runtime | Imports and payment call traces | Payment integration owner | Needs isolation in adapter |
+| Checkout | Inventory entity | Data/type | Field references and repository return types | Inventory owner | Needs application-owned result |
+| Reporting | `orders` table | Data/schema | Query logs and SQL repository | Order data owner | Needs defined read contract |
+| Notification worker | `OrderConfirmed` topic | Event | Subscription registry | Order event owner | Keep event contract, add compatibility tests |
+| Checkout | `PAYMENT_API_URL` | Configuration | Config binding/profile | Platform config owner | Needs owner and endpoint rules |
+| Order workflow | Payment result before confirm | Semantic/temporal | State transition tests and workflow code | Checkout owner | Keep link via `PaymentPort` |
+| Import job | Daily inventory file | File/temporal | Scheduler config and runbook | Inventory operations | Verify naming/arrival contract |
+
+Do not fill in owner names by guessing. If unknown, mark `unknown` and create a verification action.
+
+## 7. Detecting Hidden Dependencies via Configuration and Environment
+
+Configuration dependencies are often missed because code only references a key or reads via a framework. Yet that key may govern a constraint across multiple components.
+
+### 7.1. Build a Config Inventory
+
+For each key, record:
+
+- key name;
+- components reading the key;
+- purpose and semantics;
+- declaration/default location;
+- applicable environments/profiles/tenants;
+- where secrets are stored if sensitive;
+- key owner and change process;
+- whether other consumers share the same key.
+
+Example:
+
+| Config key | Consumer | Meaning | Owner | Risk to check |
+|---|---|---|---|---|
+| `PAYMENT_API_URL` | Payment adapter | Provider endpoint | Payment integration | Environment differences, DNS/certificates |
+| `PAYMENT_MODE` | Payment adapter, reconciliation job | Authorize/capture mode | Payment product owner | Two processes might assume different semantics |
+| `ORDER_EVENT_TOPIC` | Outbox publisher, consumers | Event channel | Platform/event owner | Renaming topic drops subscribers |
+| `DEFAULT_TIME_ZONE` | Reporting job | Date interpretation | Data/reporting owner | Results differ across environments |
+| `INVENTORY_RESERVATION_TTL` | Inventory service, cleanup job | Reservation expiration | Inventory domain owner | Consumer assumes a different TTL |
+
+Do not copy secret values into tables, tickets, or ADRs. Record only the key/reference and where it is managed.
+
+### 7.2. Check Defaults and Fallbacks
+
+A dependency may hide in a default value:
+
+~~~java
+String topic = environment.getProperty(
+    "order.events.topic",
+    "orders-v1"
+);
+~~~
+
+A producer might publish to `orders-v1` when the key is missing, while a consumer in another environment listens on `orders`. The code creates no compile-time dependency, yet the system relies on configuration alignment.
+
+Determine:
+
+- whether defaults are used in production;
+- who changes the key;
+- whether config rollout is atomic between producer and consumer;
+- whether startup validation exists;
+- whether alerts trigger when publishing to a topic with no consumers.
+
+### 7.3. Check Global State and Environment
+
+Other examples:
+
+- `System.getenv()` or system properties read in multiple places;
+- static singletons holding caches or clients;
+- system clock and default timezone;
+- default locale affecting number/date formatting;
+- host-dependent working directories and file paths;
+- environment-specific beans/profiles swapping implementations.
+
+Not every global value needs an abstraction. Document them, determine whether they affect behavior or testability, and pick a proportional measure such as validated configuration binding, injected `Clock`, explicit locale, or composition root wiring.
+
+## 8. Detecting Data and Schema Dependencies
+
+Shared databases are a source of coupling that is hard to spot when looking only at service APIs.
+
+### 8.1. Survey Read/Write Ownership
+
+For each schema/table:
+
+- which service creates and migrates the schema;
+- which services have insert/update/delete permissions;
+- which consumers are read-only;
+- which consumers use views/materialized views;
+- whether any queries rely on unpublished columns;
+- whether any triggers/procedures/constraints are part of the contract;
+- who announces and approves breaking migrations.
+
+A helpful rule is that every dataset needs an authoritative owner. Consumers may be granted read access under a clear data contract, but database permissions do not automatically grant schema modification rights.
+
+### 8.2. Distinguish Data Sharing from Contract Sharing
+
+Two modules using the same table is not always wrong. A reporting consumer might read a read replica or managed view for analytics. Risk increases when a consumer:
+
+- reads transactional tables directly and relies on internal columns;
+- writes data owned by another service;
+- relies on undocumented triggers or defaults;
+- updates enums/statuses using self-defined conventions;
+- requires simultaneous releases whenever the schema changes.
+
+When separation is needed, you can move to APIs, events, CDC, or read models. Choose based on freshness, consistency, volume, ownership, and operational cost.
+
+### 8.3. Build a Schema Consumers Table
+
+| Schema/table | Owner | Reader | Writer | Published contract? | Risk |
+|---|---|---|---|---|---|
+| `orders.order_header` | Order | Checkout, Reporting | Order | Partial | Reporting relies on internal columns |
+| `inventory.stock_balance` | Inventory | Inventory, Legacy batch | Inventory, Legacy batch | No | Writer outside owner exists |
+| `payments.payment_record` | Payment | Payment, Reconciliation | Payment | API exists, DB unpublished | Reconciliation reads directly |
+
+This is an illustrative example. In an actual inventory, verify readers/writers via grants, query logs, code, and owners; do not infer solely from service names.
+
+## 9. Detecting Event and Message Dependencies
+
+Events are often seen as a way to reduce coupling because producers do not call consumers. Yet producers and consumers still share a contract.
+
+### 9.1. Build an Event Catalog
+
+For each event, record:
+
+- event name and schema/version;
+- business fact represented;
+- producer and producer owner;
+- consumer/subscription and consumer owner;
+- required/optional fields;
+- event ID, aggregate ID, correlation/causation ID;
+- ordering/version semantics;
+- retention, replay, and DLQ policy;
+- compatibility and deprecation policy.
+
+### 9.2. Find Unregistered Consumers
+
+A consumer may read a topic via dynamic configuration or a shared consumer library. Check:
+
+- broker subscriptions/consumer groups;
+- deployment configuration;
+- code searches for event names/topics;
+- schema registry usage;
+- runtime consumer metrics;
+- runbooks and ownership registries.
+
+A consumer absent from one registry does not prove it does not exist. Before deleting an event or altering a schema, gather evidence from multiple sources over an observation window long enough to cover batch/seasonal jobs.
+
+### 9.3. Identify Semantics, Not Just Schema
+
+Two payloads with identical fields but different meanings are still a breaking change. For example:
+
+- `createdAt` changes from request creation time to commit time;
+- `amount` changes from whole units to minor units (cents);
+- `status=PAID` changes from authorized to captured;
+- event is emitted before commit instead of after commit;
+- a previously always-present field becomes nullable;
+- a consumer that used to receive one event per order now receives batched events.
+
+Ownership must include authority over semantics and compatibility, not merely permission to merge schema files.
+
+## 10. Identifying Ownership
+
+"Owner" can refer to multiple distinct responsibilities. Do not collapse all of them into one field.
+
+### 10.1. Ownership Roles
+
+| Role | Responsibility |
+|---|---|
+| Implementation owner | Maintains code and implementation |
+| Contract owner | Decides semantics, schema, compatibility, and deprecation |
+| Data owner | Decides write rights, quality, and data lifecycle |
+| Operational owner | Monitoring, on-call, incidents, capacity, and recovery |
+| Consumer representative | Represents caller needs and compatibility capability |
+| Security/privacy owner | Decides data classification, access rights, and secret handling where relevant |
+
+One team may hold multiple roles, but state clearly which roles are held. For example, Platform may operate the broker while the Order team still owns the semantics of `OrderConfirmed`.
+
+### 10.2. API Ownership
+
+For APIs, determine:
+
+- who decides resource and operation semantics;
+- who maintains OpenAPI/protobuf contracts;
+- who approves breaking changes;
+- who manages versioning and deprecation;
+- who handles provider-side incidents;
+- which consumers must be notified and can run compatibility tests.
+
+Do not assume the team operating the API gateway owns the business API.
+
+### 10.3. Event Ownership
+
+The producer team usually owns the business fact and event schema, while consumers are responsible for confirming needs and handling compatibility. The broker/platform team owns delivery infrastructure, not necessarily business semantics.
+
+An event catalog should specify:
+
+- business owner;
+- producer owner;
+- schema/contract owner;
+- platform/broker operator;
+- consumer list and consumer contacts.
+
+### 10.4. Data Ownership
+
+The data owner is responsible for definitions, quality, access control, and lifecycle. DBAs or platform teams may operate the database without having authority over business data semantics.
+
+For shared databases, specify:
+
+- who the authoritative writer is;
+- who can read and under which contract;
+- who manages migrations;
+- who approves field or enum changes;
+- who fixes bad data or runs backfills.
+
+### 10.5. When Ownership Is Unclear
+
+Do not assign owners by guessing. Record:
+
+- current owner: `unknown/unconfirmed`;
+- evidence found so far;
+- groups needing confirmation;
+- which decisions are blocked;
+- verification target date or condition.
+
+While ownership remains unconfirmed, avoid making breaking changes to that contract. You can continue independent surveying and create an action item to locate the right accountable party.
+
+## 11. Ownership Map Template
+
+An ownership map links the dependency inventory to decision makers and operational owners.
+
+| Artifact/contract | Implementation owner | Contract owner | Operational owner | Consumers | Change approval |
+|---|---|---|---|---|---|
+| Payment API | Payment integration | Payment domain | Payment on-call | Checkout, Refund | Payment contract owner |
+| `OrderConfirmed` event | Order publisher | Order domain | Event platform | Notification, Analytics | Order event owner |
+| `orders` schema | Order persistence | Order data owner | Database platform | Order, Reporting | Data owner + migration process |
+| `PAYMENT_API_URL` | Payment adapter/config | Payment integration | Platform config | Payment adapter, reconciliation | Config owner |
+| Inventory reservation policy | Inventory service | Inventory domain | Inventory on-call | Checkout | Inventory domain owner |
+
+### 11.1. RACI Can Supplement, Not Replace Clear Owners
+
+For major changes, RACI helps record who executes, who is accountable, who must be consulted, and who must be informed:
+
+| Activity | Responsible | Accountable | Consulted | Informed |
+|---|---|---|---|---|
+| Change payment contract | Payment engineer | Payment contract owner | Checkout consumer | Platform/on-call |
+| Migrate `orders` schema | Order engineer | Order data owner | Reporting consumers, DBA | Support/on-call |
+| Change broker retention | Platform engineer | Messaging platform owner | Producer/consumer owners | Service teams |
+
+RACI is only useful when tied to real people/teams and the organization's decision process. Do not use this template table to assign responsibilities to unconfirmed teams.
+
+## 12. Assessing Inventory Confidence
+
+An inventory may contain verified facts, hypotheses, and gaps. Distinguish them clearly.
+
+| Evidence level | Example | How to record |
+|---|---|---|
+| Confirmed | Traces and code both show Checkout calling Payment API | Confirmed; include source/time window |
+| Strong evidence | Query logs show batch reading inventory table, owner confirmed | High confidence |
+| Indicated | Search found topic name in config, but active consumer unconfirmed | Medium confidence |
+| Hypothesis | A job appears to depend on a file created by another job | Needs verification |
+| Unknown | Owner or complete consumer list not found | Unknown; action required |
+
+Confidence should be grounded in source, timestamp, and observation scope. Do not turn "not found" into "does not exist."
+
+### 12.1. Record Observation Gaps
+
+Examples:
+
+- tracing is only enabled for 80% of requests;
+- quarterly batch jobs did not appear in the 30-day window;
+- broker registry does not list consumers running through a shared library;
+- database audit only retains logs for 7 days;
+- staging has different configuration from production;
+- a consumer owned by another team has not yet responded to confirm.
+
+Documenting these limits prevents readers from interpreting the inventory as an absolute map.
+
+## 13. Prioritizing Dependencies After the Survey
+
+Not every dependency needs removal. Classify outcomes by action:
+
+| Action category | When appropriate | Example |
+|---|---|---|
+| Keep and document | Dependency is stable, necessary, and has an owner | Workflow needs Payment outcome |
+| Isolate | Implementation is volatile or should not leak | Payment SDK behind an adapter |
+| Formalize contract | Relationship exists, but semantics are unclear | Event schema/status |
+| Assign ownership | No clear decision maker or operational owner | Shared database view |
+| Observe further | Insufficient usage evidence | Unverified topic consumer |
+| Remove | Unused dependency confirmed to have no consumers | Redundant library or config key |
+| Migrate | Current coupling poses high risk | Move shared table reads to read API/view contract |
+
+### 13.1. Risk Assessment
+
+For each dependency, examine:
+
+- likelihood of change or failure;
+- number and criticality of consumers;
+- impact if the contract breaks;
+- detectability before production;
+- rollback/recovery capability;
+- release coordination cost;
+- confidence of the evidence.
+
+A high fan-in dependency with a stable contract and strong ownership may be kept. A dependency with few consumers that sits on the payment critical path without an error contract may need high priority.
+
+### 13.2. Create Actions with Owners and Outcomes
+
+Actions should not merely say "reduce coupling." For example:
+
+| Action | Owner to confirm | Outcome | Verification |
+|---|---|---|---|
+| Isolate Stripe SDK from Checkout application | Payment integration + Checkout | SDK types exist only inside adapter | Architecture test + SDK upgrade exercise |
+| Identify readers of `inventory.stock_balance` | Inventory data owner | Confirmed list of readers/writers | Query audit + owner sign-off |
+| Publish `OrderConfirmed` schema ownership | Order domain | Clear owner, consumers, and compatibility policy | Event catalog + contract tests |
+| Verify shared `PAYMENT_MODE` usage | Payment config owner | All consumers and key semantics known | Config inventory + deployment review |
+
+If the owner is unconfirmed, create an action to find the owner instead of assigning work to an arbitrary team.
+
+## 14. Complete Survey Example for a Hidden Dependency
+
+Suppose Checkout and Reconciliation both read the `PAYMENT_MODE` environment variable.
+
+**Step 1 — Detection:** configuration search shows two applications bind the same key.  
+**Step 2 — Usage verification:** runtime config shows Checkout uses `AUTHORIZE`, whereas the Reconciliation batch uses the default `CAPTURE`.  
+**Step 3 — Interviews:** both teams report the key used to be shared, but semantics diverged after a past deployment.  
+**Step 4 — Classification:** configuration coupling and semantic coupling; not a direct type dependency.  
+**Step 5 — Ownership:** Payment domain owns payment semantics; Platform config team operates secret/config distribution; Checkout and Reconciliation are consumers.  
+**Step 6 — Risk assessment:** changing the default could unexpectedly alter two payment processing flows in different ways.  
+**Step 7 — Action:** split keys by capability/use case, add startup validation, document a compatibility/migration plan, and test configuration per environment.
+
+The key point is not renaming the key before confirming all consumers and deployment profiles. A rarely active consumer or periodic batch job can be missed if only online requests are observed.
+
+## 15. Shared Database Survey Example
+
+Suppose Inventory owns the `stock_balance` table, but a Checkout batch reads it directly to display order fulfillment availability.
+
+Inventory believes it owns the schema; Checkout believes `SELECT` permission allows it to keep using every column. This is the difference between access permissions and contract ownership.
+
+The survey needs to determine:
+
+1. Which queries are running and from which processes?
+2. Which columns does Checkout use and how does it interpret values?
+3. Does the data need to be real-time or can it tolerate delay?
+4. Can Inventory change how available quantity is calculated without changing the schema?
+5. Does the batch depend on transaction isolation, views, or indexes?
+6. Who approves schema changes and who is accountable if the batch produces wrong results?
+
+One option is to publish a dedicated read view or availability API, or create a separate read model if freshness permits. Do not automatically switch to an API if volume is high, latency must be low, or semantics require snapshots; compare trade-offs with owners.
+
+## 16. Interviewing Owners and Consumers
+
+Code and telemetry cannot explain all semantics. Short checklist-guided interviews uncover undocumented workarounds and assumptions.
+
+### Questions for Consumers
+
+- What decision do you make using this dependency?
+- Which fields/statuses are genuinely required?
+- What happens if a field is missing, null, or changes semantics?
+- Do you rely on any ordering, timing, or defaults?
+- Do you read/write data outside the published API?
+- How much lead time do you need to adapt to a breaking change?
+- Which tests or alerts would catch a broken contract?
+
+### Questions for Implementation/Contract Owners
+
+- Who has authority over semantics and versioning?
+- Which consumers are known and which might be unregistered?
+- Is there a deprecation/migration policy?
+- Which modules were affected by recent changes?
+- Are there runtime or config dependencies not documented in API docs?
+- Who handles incidents, replay, backfill, or rollback?
+
+### Questions for Operators
+
+- Which components call/read this resource in production?
+- Which dashboards, traces, access logs, or alerts exist?
+- Where are retries, timeouts, retention, and DLQs configured?
+- Are there batch/cron/seasonal processes outside online traffic?
+- Who owns recovery or replay procedures?
+
+Record the confirmation date, confirmer's role, and scope of answers. There is no need to store irrelevant personal information; only team/role or owner references per internal conventions are needed.
+
+## 17. Common Survey Mistakes
+
+| Mistake | Consequence | How to avoid |
+|---|---|---|
+| Counting imports only | Misses runtime, data, config, and semantic coupling | Combine source, telemetry, data, and owner interviews |
+| Treating build dependencies as active dependencies | Backlog fills with false positives | Verify call paths and runtime usage |
+| Treating missing traces as no dependency | Misses batch jobs, rare features, or telemetry gaps | Record observation window and coverage |
+| Finding producers without consumers | Changing events can break hidden consumers | Use registries, code/config search, and owner confirmation |
+| Treating database permissions as ownership | Consumers may rely on schema changes outside authority | Identify writers, data owners, and migration approvals |
+| Assigning owners by repository name | Contract decisions go to the wrong people | Separate implementation, contract, data, and operational owners |
+| Recording secrets in the inventory | Increases credential exposure risk | Record only keys/references and management locations |
+| Marking unknown as unused | Deletes still-active dependencies | Create verification actions and check batch/seasonal usage |
+| Wanting to eliminate all coupling | Breaks invariants and adds complexity | Distinguish dependencies to reduce from contracts to keep |
+| Failing to store evidence sources | Results cannot be reviewed or updated | Attach source, timestamp, confidence, and owner |
+
+## 18. Outputs of a Survey
+
+An adequate survey should produce the following outputs:
+
+1. **Scope note:** boundary, use cases, environment, and observation window.
+2. **Dependency inventory:** list of explicit and hidden relationships with evidence.
+3. **Data/schema map:** readers, writers, schema owners, and migration responsibilities.
+4. **Event/API catalog:** producers, consumers, contracts, versions, and semantics.
+5. **Configuration inventory:** keys, consumers, defaults, environments, and owners; no secret values.
+6. **Ownership map:** implementation, contract, data, and operational owners.
+7. **Unknowns register:** unverified hypotheses or consumers/owners.
+8. **Risk assessment:** impact, likelihood, recovery, and confidence.
+9. **Improvement backlog:** keep, isolate, formalize, assign, observe, remove, or migrate.
+10. **Decision records:** major decisions and intentional coupling retained.
+
+### 18.1. Template for Recording One Dependency
+
+~~~text
+Dependency ID: DEP-042
+Consumer: Checkout application
+Provider: Payment provider adapter
+Type: Compile-time + runtime + semantic
+Contract: PaymentPort / PaymentOutcome
+Evidence:
+  - Application source imports provider SDK (confirmed)
+  - Trace shows synchronous charge call (observed in production)
+Usage status: Active
+Implementation owner: Payment integration team
+Contract owner: Payment domain owner
+Operational owner: Payment on-call
+Consumers: Checkout, Refund
+Change history: SDK upgrade required application changes twice
+Risk: Provider semantics leak into two workflows
+Confidence: High
+Decision: Isolate SDK types in adapter
+Verification:
+  - Architecture test
+  - Shared contract tests
+  - Provider upgrade exercise
+Open question: Confirm reconciliation batch consumer
+~~~
+
+This template represents a single record; an actual dependency inventory can be a table or catalog. What matters is that every record has complete sources, owners, verification status, and next actions.
+
+## 19. Self-Practice Exercise
+
+Choose a module or business flow you are working on. If you do not have a specific system, use the Checkout–Inventory–Payment–Notification flow above.
+
+### Task 1: Define Scope
+
+Write a scope note including entry point, exit condition, included components, environment, and observation window.
+
+### Task 2: Collect Explicit Dependencies
+
+List at least five dependencies from source/build/API signatures. Record consumer, provider, artifact, and evidence.
+
+### Task 3: Find Hidden Dependencies
+
+Find at least five dependencies across runtime, data/schema, event, configuration, semantic, temporal, or operational categories. For each, note how it was discovered and what remains unverified.
+
+### Task 4: Build an Ownership Map
+
+For at least five artifacts/contracts, identify the implementation owner, contract owner, operational owner, and consumer representative. Use `unknown` when evidence is lacking.
+
+### Task 5: Classify Actions
+
+Select:
+
+- two dependencies to keep and document;
+- two dependencies to isolate or formalize contracts for;
+- one dependency needing further investigation or removable after verification.
+
+Explain the decisions using evidence and risks.
+
+### Task 6: Present the Results
+
+Produce a dependency inventory, ownership map, unknowns register, and improvement backlog. Present the highest-impact hidden dependency and explain why it does not appear in a typical call graph.
+
+## 20. Abbreviated Reference Answer
+
+For the Checkout–Inventory–Payment–Notification flow, survey results could include:
+
+**Explicit dependencies:**
+
+- Checkout application → Payment SDK.
+- Checkout application → Inventory service/entity.
+- Checkout application → Order repository.
+- Notification worker → email provider client.
+- Outbox publisher → broker client.
+
+**Hidden dependencies:**
+
+- Checkout and Reconciliation both read `PAYMENT_MODE`.
+- Reporting directly queries the `orders` table.
+- Notification consumer assumes `OrderConfirmed` is emitted after commit.
+- Inventory cleanup job depends on reservation TTL.
+- Consumer uses a default topic name when configuration is missing.
+
+**Ownership to confirm:**
+
+- Payment domain owns payment outcome semantics.
+- Payment integration owns the adapter/provider implementation.
+- Order domain owns `OrderConfirmed` event semantics.
+- Platform team operates the broker but does not decide event business meaning.
+- Order data owner approves schemas/migrations; DBA/platform operates the database.
+- Inventory domain owns reservation policy and TTL.
+
+**Proposed actions:**
+
+- Isolate the payment SDK behind an adapter.
+- Verify and replace shared database reads with a read contract if freshness/volume allow.
+- Publish an event catalog and compatibility policy.
+- Split or validate config keys used with different semantics.
+- Keep workflow dependencies on reservation/payment outcomes because they are business conditions.
+
+This is an illustrative example. In a real project, owners and consumers must be confirmed; do not treat team names in the example as organizational facts.
+
+## 21. Self-Assessment Rubric
+
+| Level | Description |
+|---|---|
+| Incomplete | Lists imports or service calls only; ignores hidden dependencies and ownership |
+| Partially met | Has an inventory, but lacks evidence, confidence, or consumers/owners |
+| Met | Classifies explicit/hidden dependencies, records sources, and identifies primary owners |
+| Good | Combines static/runtime/data/config evidence, includes unknowns register and backlog |
+| Very good | Ownership confirmed by role, risks prioritized, contracts to keep distinguished from dependencies to reduce, and clear verification |
+
+## 22. Survey Review Checklist
+
+- [ ] Scope and observation window are clearly recorded.
+- [ ] Source/build dependencies and runtime dependencies are included.
+- [ ] Database/schema readers and writers are surveyed.
+- [ ] Producer, consumer, and event contract inventory is present.
+- [ ] Config/environment inventory is present without storing secret values.
+- [ ] Reflection, service locator, global state, and dynamic configuration are considered.
+- [ ] Semantic, temporal, or operational dependencies are recorded if they exist.
+- [ ] Each dependency has evidence, usage status, and confidence.
+- [ ] Implementation owner, contract owner, data owner, and operational owner are distinguished.
+- [ ] Unknown owners/consumers are recorded as actions rather than guessed.
+- [ ] Dependencies to keep include business/technical rationale.
+- [ ] Dependencies to reduce include outcomes and verification.
+- [ ] Telemetry limits and observation window limits are documented.
+- [ ] No secret or credential values appear in the inventory.
+
+## 23. Conclusion
+
+Surveying coupling must go beyond lists of imports and method calls. Dependencies can reside in build graphs, runtime calls, databases/schemas, event contracts, configuration, shared state, timing, and operational processes. Combining static analysis, telemetry, data access evidence, release history, and confirmation from consumers/owners produces a more realistic picture.
+
+Ownership must also be distinguished by responsibility: implementation, contract, data, and operations may belong to different groups. When an owner or consumer cannot yet be verified, record the gap and create an investigation action; do not guess or treat lack of evidence as absence of dependency.
+
+The best outcome is not a list of every relationship to eliminate. It is a verifiable inventory, a clear ownership map, prioritized risks, and decisions separating implementation dependencies to reduce from business contracts to preserve. This is the foundation for improving loose coupling without sacrificing system correctness or operability.

@@ -353,3 +353,4 @@ menu:
   - Migrating a Data Schema Across Two Versions and Testing Compatibility
   - Using JMH and JFR to Verify a Data Layout Optimization
   - Completing the Capstone with Correctness Proofs and Trade-Off Notes
+status: TRANSLATE

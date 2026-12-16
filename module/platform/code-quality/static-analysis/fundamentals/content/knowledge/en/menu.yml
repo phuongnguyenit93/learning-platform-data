@@ -341,3 +341,4 @@ menu:
   - Triaging findings, fixing root causes, and adding regression tests
   - Configuring narrow suppressions, reviewed baselines, and tested gates
   - Reporting analysis scope, limits, precision, and verification evidence
+status: TRANSLATE

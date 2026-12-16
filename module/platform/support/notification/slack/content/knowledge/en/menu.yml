@@ -347,3 +347,4 @@ menu:
   - Routing across multiple workspaces with isolated tokens, data, and quotas
   - Simulating Slack outages, revoked tokens, archived channels, and backlog recovery
   - Finalizing tests, metrics, and operational runbooks for the Slack channel
+status: TRANSLATE

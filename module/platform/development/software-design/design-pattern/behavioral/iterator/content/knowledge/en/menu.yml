@@ -221,3 +221,4 @@ menu:
       - Confusing fail-fast checks with thread safety or blind retry loops
       - Promising stronger ordering or snapshot guarantees than the collection provides
       - Pre-completion checklist for contracts, structure, extensibility, and tests
+status: TRANSLATE

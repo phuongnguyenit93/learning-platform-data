@@ -372,3 +372,4 @@ menu:
   - Reproducing Update Conflicts Using Two Concurrent Transactions
   - Running Suites in Parallel with Isolated Data, Caches, and Queues
   - Delivering a Pipeline with Complete Reports, Logs, and Repro Commands
+status: TRANSLATE

@@ -355,3 +355,4 @@ menu:
   - Comparing Mocks, Fakes, and Integration Tests at the Same Boundary
   - 'Reviewing the Test Suite: Clarity, Isolation, and Defect Detection'
   - Building a Scenario Matrix and Identifying Where Integration Evidence Is Still Needed
+status: TRANSLATE

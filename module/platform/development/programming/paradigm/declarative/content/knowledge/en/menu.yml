@@ -391,3 +391,4 @@ menu:
   - Comparing declarative and imperative solutions by actual engineering cost
   - Choosing SQL, Streams, rule engines, solvers, or direct code by fit
   - Self-assessing with clear specifications, verified outputs, and execution metrics
+status: TRANSLATE

@@ -388,3 +388,4 @@ menu:
   - Strengthening test oracles based on surviving mutants
   - Designing test scenarios for timeouts, duplicates, and concurrency races
   - Delivering a test suite with models, traceability, priorities, and oracles
+status: TRANSLATE

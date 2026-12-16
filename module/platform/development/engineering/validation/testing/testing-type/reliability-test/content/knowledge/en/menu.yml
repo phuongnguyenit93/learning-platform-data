@@ -395,3 +395,4 @@ menu:
   - Restoring backups and verifying journeys against RTO and RPO
   - Testing graceful shutdown while active work is in flight
   - Delivering a test suite with hypotheses, evidence, and repro steps
+status: TRANSLATE

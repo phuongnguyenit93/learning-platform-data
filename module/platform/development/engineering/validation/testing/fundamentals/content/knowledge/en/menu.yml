@@ -340,3 +340,4 @@ menu:
   - Writing a Reproducible Bug Report and Confirming the Fix
   - Interpreting Reports of Passed, Skipped, and Unverified Scope
   - Explaining Coverage, Residual Risk, and Limits of the Built Test Suite
+status: TRANSLATE
