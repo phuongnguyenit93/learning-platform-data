@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: input-output-security-model-001
     title: Dữ liệu đi vào ứng dụng qua những boundary nào
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: input-output-security-model-002
     title: Dữ liệu đi ra được thông dịch trong ngữ cảnh nào
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: input-output-security-model-003
     title: Input validation và output encoding giải quyết vấn đề khác nhau
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: input-output-security-model-004
     title: Dữ liệu không tin cậy có thể đến từ request, database và service khác
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: input-output-security-model-005
     title: Mục tiêu là giữ dữ liệu ở dạng dữ liệu thay vì mã lệnh
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: input-output-security-model-006
     title: Phòng vệ phải bao phủ toàn bộ luồng dữ liệu
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -61,7 +61,7 @@ menu:
   childs:
   - slug: untrusted-inputs-001
     title: Query parameter, path parameter và fragment
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -70,7 +70,7 @@ menu:
     summary: ''
   - slug: untrusted-inputs-002
     title: Request body, form field và multipart upload
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -79,7 +79,7 @@ menu:
     summary: ''
   - slug: untrusted-inputs-003
     title: Header, cookie và giá trị từ client
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
     summary: ''
   - slug: untrusted-inputs-004
     title: Dữ liệu người dùng đã lưu trong database
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: untrusted-inputs-005
     title: Response từ third-party, webhook và message queue
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: untrusted-inputs-006
     title: Environment, file cấu hình và metadata runtime
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: untrusted-inputs-007
     title: Dữ liệu nội bộ vẫn cần kiểm tra khi trust boundary thay đổi
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -127,7 +127,7 @@ menu:
   childs:
   - slug: threat-modeling-001
     title: Input độc hại được dùng làm dữ liệu nghiệp vụ
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -136,7 +136,7 @@ menu:
     summary: ''
   - slug: threat-modeling-002
     title: Input phá vỡ parser hoặc làm quá tải tài nguyên
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -145,7 +145,7 @@ menu:
     summary: ''
   - slug: threat-modeling-003
     title: Input thoát khỏi context và trở thành code
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -154,7 +154,7 @@ menu:
     summary: ''
   - slug: threat-modeling-004
     title: Output bị browser, template engine hoặc client thông dịch
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -163,7 +163,7 @@ menu:
     summary: ''
   - slug: threat-modeling-005
     title: Attacker lợi dụng khác biệt giữa các lớp parse
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
     summary: ''
   - slug: threat-modeling-006
     title: Đánh giá impact, exploitability và khả năng phát hiện
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -184,7 +184,7 @@ menu:
   childs:
   - slug: input-validation-001
     title: Validation cú pháp và validation ngữ nghĩa
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -193,7 +193,7 @@ menu:
     summary: ''
   - slug: input-validation-002
     title: Allowlist định dạng được phép
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -202,7 +202,7 @@ menu:
     summary: ''
   - slug: input-validation-003
     title: Kiểm tra độ dài, kiểu, phạm vi và precision
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -211,7 +211,7 @@ menu:
     summary: ''
   - slug: input-validation-004
     title: Kiểm tra quan hệ giữa nhiều trường
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -220,7 +220,7 @@ menu:
     summary: ''
   - slug: input-validation-005
     title: Reject sớm ở boundary nhưng vẫn kiểm tra tại business layer
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -229,7 +229,7 @@ menu:
     summary: ''
   - slug: input-validation-006
     title: Thông báo lỗi an toàn và hữu ích
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -238,7 +238,7 @@ menu:
     summary: ''
   - slug: input-validation-007
     title: Không coi validation là thay thế output encoding
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -250,7 +250,7 @@ menu:
   childs:
   - slug: allowlists-blocklists-001
     title: Allowlist phù hợp với trường có miền giá trị rõ
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -259,7 +259,7 @@ menu:
     summary: ''
   - slug: allowlists-blocklists-002
     title: Blocklist dễ bỏ sót biến thể và encoding khác
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -268,7 +268,7 @@ menu:
     summary: ''
   - slug: allowlists-blocklists-003
     title: Khi nào cần kết hợp allowlist với threat signal
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -277,7 +277,7 @@ menu:
     summary: ''
   - slug: allowlists-blocklists-004
     title: Không dùng regex blocklist để chống mọi XSS
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -286,7 +286,7 @@ menu:
     summary: ''
   - slug: allowlists-blocklists-005
     title: Cập nhật danh sách theo thay đổi nghiệp vụ
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -295,7 +295,7 @@ menu:
     summary: ''
   - slug: allowlists-blocklists-006
     title: Test bypass bằng Unicode, case và normalization
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -307,7 +307,7 @@ menu:
   childs:
   - slug: data-types-constraints-001
     title: Phân biệt string, number, boolean, date và enum
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -316,7 +316,7 @@ menu:
     summary: ''
   - slug: data-types-constraints-002
     title: Giới hạn min, max và cardinality
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -325,7 +325,7 @@ menu:
     summary: ''
   - slug: data-types-constraints-003
     title: Nullable, default và trường bắt buộc
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -334,7 +334,7 @@ menu:
     summary: ''
   - slug: data-types-constraints-004
     title: Precision, scale và overflow số
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -343,7 +343,7 @@ menu:
     summary: ''
   - slug: data-types-constraints-005
     title: ID dạng UUID, integer và opaque identifier
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -352,7 +352,7 @@ menu:
     summary: ''
   - slug: data-types-constraints-006
     title: Không tự ép kiểu âm thầm làm thay đổi ý nghĩa
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -361,7 +361,7 @@ menu:
     summary: ''
   - slug: data-types-constraints-007
     title: Đồng nhất validation giữa API và domain model
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -373,7 +373,7 @@ menu:
   childs:
   - slug: size-resource-limits-001
     title: Giới hạn request body và field length
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -382,7 +382,7 @@ menu:
     summary: ''
   - slug: size-resource-limits-002
     title: Giới hạn số phần tử trong array hoặc object
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -391,7 +391,7 @@ menu:
     summary: ''
   - slug: size-resource-limits-003
     title: Giới hạn độ sâu JSON và nested structure
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -400,7 +400,7 @@ menu:
     summary: ''
   - slug: size-resource-limits-004
     title: Giới hạn số file, số dòng và kích thước upload
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -409,7 +409,7 @@ menu:
     summary: ''
   - slug: size-resource-limits-005
     title: Chống parser bomb và input gây CPU exhaustion
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -418,7 +418,7 @@ menu:
     summary: ''
   - slug: size-resource-limits-006
     title: Timeout, memory limit và concurrency limit
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -427,7 +427,7 @@ menu:
     summary: ''
   - slug: size-resource-limits-007
     title: Đo tác động khi reject input quá lớn
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -439,7 +439,7 @@ menu:
   childs:
   - slug: canonicalization-001
     title: Chuẩn hóa trước khi so sánh hoặc áp dụng policy
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -448,7 +448,7 @@ menu:
     summary: ''
   - slug: canonicalization-002
     title: Unicode normalization và ký tự tương đương
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -457,7 +457,7 @@ menu:
     summary: ''
   - slug: canonicalization-003
     title: Case folding, whitespace và newline
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -466,7 +466,7 @@ menu:
     summary: ''
   - slug: canonicalization-004
     title: Path normalization và separator khác hệ điều hành
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -475,7 +475,7 @@ menu:
     summary: ''
   - slug: canonicalization-005
     title: URL normalization và percent encoding
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -484,7 +484,7 @@ menu:
     summary: ''
   - slug: canonicalization-006
     title: Tránh double decode và decode không nhất quán
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -493,7 +493,7 @@ menu:
     summary: ''
   - slug: canonicalization-007
     title: Kiểm tra sau canonicalization nhưng encode theo context cuối
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -505,7 +505,7 @@ menu:
   childs:
   - slug: unicode-encoding-001
     title: UTF-8 và cách xử lý byte sequence không hợp lệ
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -514,7 +514,7 @@ menu:
     summary: ''
   - slug: unicode-encoding-002
     title: Confusable characters và mixed-script input
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -523,7 +523,7 @@ menu:
     summary: ''
   - slug: unicode-encoding-003
     title: Null byte, control character và bidi mark
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -532,7 +532,7 @@ menu:
     summary: ''
   - slug: unicode-encoding-004
     title: Decode một lần tại boundary
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -541,7 +541,7 @@ menu:
     summary: ''
   - slug: unicode-encoding-005
     title: Không cắt chuỗi giữa một code point
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -550,7 +550,7 @@ menu:
     summary: ''
   - slug: unicode-encoding-006
     title: Độ dài theo byte khác độ dài theo ký tự
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -559,7 +559,7 @@ menu:
     summary: ''
   - slug: unicode-encoding-007
     title: Kiểm thử locale và normalization form
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -571,7 +571,7 @@ menu:
   childs:
   - slug: output-encoding-001
     title: Encoding biến dữ liệu không tin cậy thành text an toàn
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -580,7 +580,7 @@ menu:
     summary: ''
   - slug: output-encoding-002
     title: Encoding phải phù hợp với context đích
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -589,7 +589,7 @@ menu:
     summary: ''
   - slug: output-encoding-003
     title: Không encode quá sớm rồi lưu dữ liệu đã encode
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -598,7 +598,7 @@ menu:
     summary: ''
   - slug: output-encoding-004
     title: Không double encode khi đi qua nhiều lớp
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -607,7 +607,7 @@ menu:
     summary: ''
   - slug: output-encoding-005
     title: Đặt encoder ngay tại output sink
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -616,7 +616,7 @@ menu:
     summary: ''
   - slug: output-encoding-006
     title: Framework auto-escaping và điểm bypass
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -625,7 +625,7 @@ menu:
     summary: ''
   - slug: output-encoding-007
     title: Encoding không thay thế sanitize khi cần HTML
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -637,7 +637,7 @@ menu:
   childs:
   - slug: html-context-001
     title: HTML body text và entity encoding
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -646,7 +646,7 @@ menu:
     summary: ''
   - slug: html-context-002
     title: Quoted attribute và attribute encoding
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -655,7 +655,7 @@ menu:
     summary: ''
   - slug: html-context-003
     title: Không chèn dữ liệu vào raw HTML nếu không cần
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -664,7 +664,7 @@ menu:
     summary: ''
   - slug: html-context-004
     title: Safe DOM APIs thay cho innerHTML
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -673,7 +673,7 @@ menu:
     summary: ''
   - slug: html-context-005
     title: Event handler attribute là dangerous context
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -682,7 +682,7 @@ menu:
     summary: ''
   - slug: html-context-006
     title: Tag name, attribute name và URL không phải string context thường
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -691,7 +691,7 @@ menu:
     summary: ''
   - slug: html-context-007
     title: Kiểm thử ký tự quote, angle bracket và ampersand
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -703,7 +703,7 @@ menu:
   childs:
   - slug: javascript-context-001
     title: Không chèn input vào inline script
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -712,7 +712,7 @@ menu:
     summary: ''
   - slug: javascript-context-002
     title: Serialize dữ liệu thành JSON an toàn cho script
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -721,7 +721,7 @@ menu:
     summary: ''
   - slug: javascript-context-003
     title: Không ghép chuỗi thành code hoặc expression
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -730,7 +730,7 @@ menu:
     summary: ''
   - slug: javascript-context-004
     title: Tránh eval, Function và string-based timer
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -739,7 +739,7 @@ menu:
     summary: ''
   - slug: javascript-context-005
     title: Trusted function với addEventListener
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -748,7 +748,7 @@ menu:
     summary: ''
   - slug: javascript-context-006
     title: Context encoder phải phù hợp cả script và HTML bao quanh
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -757,7 +757,7 @@ menu:
     summary: ''
   - slug: javascript-context-007
     title: Kiểm thử quote, newline, slash và closing tag
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -769,7 +769,7 @@ menu:
   childs:
   - slug: css-context-001
     title: Không nội suy dữ liệu trực tiếp vào CSS source
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -778,7 +778,7 @@ menu:
     summary: ''
   - slug: css-context-002
     title: Property value khác selector và property name
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -787,7 +787,7 @@ menu:
     summary: ''
   - slug: css-context-003
     title: Style attribute và dynamic stylesheet
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -796,7 +796,7 @@ menu:
     summary: ''
   - slug: css-context-004
     title: Không cho input quyết định CSS syntax
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -805,7 +805,7 @@ menu:
     summary: ''
   - slug: css-context-005
     title: Dùng lớp hoặc giá trị đã chuẩn hóa thay vì ghép CSS
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -814,7 +814,7 @@ menu:
     summary: ''
   - slug: css-context-006
     title: URL trong CSS cần kiểm tra scheme và context
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -823,7 +823,7 @@ menu:
     summary: ''
   - slug: css-context-007
     title: Kiểm thử escape và parser khác nhau giữa browser
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -835,7 +835,7 @@ menu:
   childs:
   - slug: url-context-001
     title: Percent encoding cho parameter value
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -844,7 +844,7 @@ menu:
     summary: ''
   - slug: url-context-002
     title: Không encode toàn bộ URL một cách mù quáng
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -853,7 +853,7 @@ menu:
     summary: ''
   - slug: url-context-003
     title: Allowlist scheme, host và port khi nhận URL
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -862,7 +862,7 @@ menu:
     summary: ''
   - slug: url-context-004
     title: Chặn javascript, data và scheme nguy hiểm khi phù hợp
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -871,7 +871,7 @@ menu:
     summary: ''
   - slug: url-context-005
     title: Phân biệt path, query, fragment và authority
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -880,7 +880,7 @@ menu:
     summary: ''
   - slug: url-context-006
     title: Open redirect và link generation an toàn
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -889,7 +889,7 @@ menu:
     summary: ''
   - slug: url-context-007
     title: Kiểm tra decode trước khi quyết định policy
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -901,7 +901,7 @@ menu:
   childs:
   - slug: json-context-001
     title: Content-Type application/json và charset phù hợp
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -910,7 +910,7 @@ menu:
     summary: ''
   - slug: json-context-002
     title: Serialize bằng thư viện thay vì ghép chuỗi
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -919,7 +919,7 @@ menu:
     summary: ''
   - slug: json-context-003
     title: Không trả JSON dưới text/html
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -928,7 +928,7 @@ menu:
     summary: ''
   - slug: json-context-004
     title: Chống JSON hijacking và response bị thông dịch sai
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -937,7 +937,7 @@ menu:
     summary: ''
   - slug: json-context-005
     title: Giới hạn depth, size và số phần tử
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -946,7 +946,7 @@ menu:
     summary: ''
   - slug: json-context-006
     title: Không tin field type chỉ vì client khai báo
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -955,7 +955,7 @@ menu:
     summary: ''
   - slug: json-context-007
     title: Kiểm tra unknown field theo hợp đồng API
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -967,7 +967,7 @@ menu:
   childs:
   - slug: xml-context-001
     title: Parse XML với cấu hình an toàn
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -976,7 +976,7 @@ menu:
     summary: ''
   - slug: xml-context-002
     title: Vô hiệu hóa external entity khi không cần
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -985,7 +985,7 @@ menu:
     summary: ''
   - slug: xml-context-003
     title: Giới hạn entity expansion và document size
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -994,7 +994,7 @@ menu:
     summary: ''
   - slug: xml-context-004
     title: Namespace và canonicalization trong dữ liệu XML
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1003,7 +1003,7 @@ menu:
     summary: ''
   - slug: xml-context-005
     title: Encoding, DTD và schema validation
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1012,7 +1012,7 @@ menu:
     summary: ''
   - slug: xml-context-006
     title: Không serialize XML bằng nối chuỗi
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1021,7 +1021,7 @@ menu:
     summary: ''
   - slug: xml-context-007
     title: Tách validation schema khỏi business authorization
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1033,7 +1033,7 @@ menu:
   childs:
   - slug: template-engines-001
     title: Auto-escaping theo template context
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1042,7 +1042,7 @@ menu:
     summary: ''
   - slug: template-engines-002
     title: Khác biệt giữa render text và render trusted HTML
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1051,7 +1051,7 @@ menu:
     summary: ''
   - slug: template-engines-003
     title: Không đưa input vào template source
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1060,7 +1060,7 @@ menu:
     summary: ''
   - slug: template-engines-004
     title: Server-side template injection và expression evaluation
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1069,7 +1069,7 @@ menu:
     summary: ''
   - slug: template-engines-005
     title: Safe helper cho URL, attribute và JSON
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1078,7 +1078,7 @@ menu:
     summary: ''
   - slug: template-engines-006
     title: Điểm đánh dấu nội dung trusted phải có kiểm soát
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1087,7 +1087,7 @@ menu:
     summary: ''
   - slug: template-engines-007
     title: Kiểm thử template escape và bypass
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1099,7 +1099,7 @@ menu:
   childs:
   - slug: html-sanitization-001
     title: Khi nào người dùng được phép nhập HTML
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1108,7 +1108,7 @@ menu:
     summary: ''
   - slug: html-sanitization-002
     title: Sanitize bằng thư viện duy trì và cấu hình allowlist
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1117,7 +1117,7 @@ menu:
     summary: ''
   - slug: html-sanitization-003
     title: Không sửa nội dung sau sanitize theo cách làm mất an toàn
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1126,7 +1126,7 @@ menu:
     summary: ''
   - slug: html-sanitization-004
     title: Sanitize URL, style, attribute và embedded content
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1135,7 +1135,7 @@ menu:
     summary: ''
   - slug: html-sanitization-005
     title: Patch thư viện sanitizer khi có bypass
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1144,7 +1144,7 @@ menu:
     summary: ''
   - slug: html-sanitization-006
     title: Quyết định lưu sanitized content hay raw content
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1153,7 +1153,7 @@ menu:
     summary: ''
   - slug: html-sanitization-007
     title: Kiểm thử payload theo browser và parser thực tế
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1165,7 +1165,7 @@ menu:
   childs:
   - slug: cross-site-scripting-001
     title: Reflected XSS từ request vào response ngay lập tức
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1174,7 +1174,7 @@ menu:
     summary: ''
   - slug: cross-site-scripting-002
     title: Stored XSS qua dữ liệu lưu trữ lâu dài
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1183,7 +1183,7 @@ menu:
     summary: ''
   - slug: cross-site-scripting-003
     title: DOM XSS do client đọc source và dùng unsafe sink
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1192,7 +1192,7 @@ menu:
     summary: ''
   - slug: cross-site-scripting-004
     title: Context-sensitive output encoding
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1201,7 +1201,7 @@ menu:
     summary: ''
   - slug: cross-site-scripting-005
     title: Safe sink, framework escaping và sanitizer
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1210,7 +1210,7 @@ menu:
     summary: ''
   - slug: cross-site-scripting-006
     title: XSS có thể dẫn đến đánh cắp session và thao tác thay người dùng
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1219,7 +1219,7 @@ menu:
     summary: ''
   - slug: cross-site-scripting-007
     title: Coverage của mọi output point quan trọng hơn một filter chung
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1231,7 +1231,7 @@ menu:
   childs:
   - slug: dom-security-001
     title: Nguồn DOM như URL, storage và message
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1240,7 +1240,7 @@ menu:
     summary: ''
   - slug: dom-security-002
     title: Sink nguy hiểm như innerHTML, document.write và eval
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1249,7 +1249,7 @@ menu:
     summary: ''
   - slug: dom-security-003
     title: textContent, setAttribute và createElement an toàn hơn
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1258,7 +1258,7 @@ menu:
     summary: ''
   - slug: dom-security-004
     title: Giữ tên attribute và handler cố định
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1267,7 +1267,7 @@ menu:
     summary: ''
   - slug: dom-security-005
     title: Kiểm tra postMessage origin trước khi dùng dữ liệu
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1276,7 +1276,7 @@ menu:
     summary: ''
   - slug: dom-security-006
     title: Không tin giá trị đã được encode nếu chuyển sang context khác
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1285,7 +1285,7 @@ menu:
     summary: ''
   - slug: dom-security-007
     title: Kiểm thử route client và bundle production
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1297,7 +1297,7 @@ menu:
   childs:
   - slug: http-request-security-001
     title: Parse method, path, query và header nhất quán
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1306,7 +1306,7 @@ menu:
     summary: ''
   - slug: http-request-security-002
     title: Giới hạn header count, length và duplicated header
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1315,7 +1315,7 @@ menu:
     summary: ''
   - slug: http-request-security-003
     title: Content-Length, transfer encoding và request smuggling
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1324,7 +1324,7 @@ menu:
     summary: ''
   - slug: http-request-security-004
     title: Content-Type và body parser tương ứng
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1333,7 +1333,7 @@ menu:
     summary: ''
   - slug: http-request-security-005
     title: Reject method hoặc protocol version không được hỗ trợ
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1342,7 +1342,7 @@ menu:
     summary: ''
   - slug: http-request-security-006
     title: Timeout header, body và idle connection
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1351,7 +1351,7 @@ menu:
     summary: ''
   - slug: http-request-security-007
     title: Đồng nhất parse giữa proxy và origin
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1363,7 +1363,7 @@ menu:
   childs:
   - slug: http-response-security-001
     title: Content-Type chính xác và X-Content-Type-Options
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1372,7 +1372,7 @@ menu:
     summary: ''
   - slug: http-response-security-002
     title: Cache-Control cho dữ liệu nhạy cảm
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1381,7 +1381,7 @@ menu:
     summary: ''
   - slug: http-response-security-003
     title: Content-Disposition an toàn khi tải file
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1390,7 +1390,7 @@ menu:
     summary: ''
   - slug: http-response-security-004
     title: Không phản chiếu input vào header mà không kiểm tra
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1399,7 +1399,7 @@ menu:
     summary: ''
   - slug: http-response-security-005
     title: Response splitting và CRLF injection
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1408,7 +1408,7 @@ menu:
     summary: ''
   - slug: http-response-security-006
     title: Status code không lộ quá nhiều thông tin
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1417,7 +1417,7 @@ menu:
     summary: ''
   - slug: http-response-security-007
     title: Xử lý lỗi thống nhất giữa JSON và HTML
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1429,7 +1429,7 @@ menu:
   childs:
   - slug: headers-cookies-001
     title: Validate header value trước khi tạo response
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1438,7 +1438,7 @@ menu:
     summary: ''
   - slug: headers-cookies-002
     title: Không đưa input vào Set-Cookie hoặc Location tùy ý
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1447,7 +1447,7 @@ menu:
     summary: ''
   - slug: headers-cookies-003
     title: Cookie attribute HttpOnly, Secure và SameSite
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1456,7 +1456,7 @@ menu:
     summary: ''
   - slug: headers-cookies-004
     title: Giới hạn kích thước và số lượng cookie
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1465,7 +1465,7 @@ menu:
     summary: ''
   - slug: headers-cookies-005
     title: Không dùng cookie làm nơi lưu JSON tùy ý
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1474,7 +1474,7 @@ menu:
     summary: ''
   - slug: headers-cookies-006
     title: Decode cookie đúng một lần
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1483,7 +1483,7 @@ menu:
     summary: ''
   - slug: headers-cookies-007
     title: Kiểm thử proxy và browser behavior
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1495,7 +1495,7 @@ menu:
   childs:
   - slug: file-path-inputs-001
     title: Allowlist tên file và extension theo nghiệp vụ
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1504,7 +1504,7 @@ menu:
     summary: ''
   - slug: file-path-inputs-002
     title: Path traversal và path canonicalization
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1513,7 +1513,7 @@ menu:
     summary: ''
   - slug: file-path-inputs-003
     title: Không dùng tên file người dùng làm đường dẫn trực tiếp
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1522,7 +1522,7 @@ menu:
     summary: ''
   - slug: file-path-inputs-004
     title: Tách storage key nội bộ khỏi tên hiển thị
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1531,7 +1531,7 @@ menu:
     summary: ''
   - slug: file-path-inputs-005
     title: Giới hạn kích thước, số file và quota
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1540,7 +1540,7 @@ menu:
     summary: ''
   - slug: file-path-inputs-006
     title: Content-Type client khai báo không đủ tin cậy
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1549,7 +1549,7 @@ menu:
     summary: ''
   - slug: file-path-inputs-007
     title: Dọn file tạm và output khi xử lý lỗi
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1561,7 +1561,7 @@ menu:
   childs:
   - slug: html-uploads-rich-content-001
     title: Phân biệt text thường với HTML người dùng soạn
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1570,7 +1570,7 @@ menu:
     summary: ''
   - slug: html-uploads-rich-content-002
     title: Sanitize rich text trước khi render
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1579,7 +1579,7 @@ menu:
     summary: ''
   - slug: html-uploads-rich-content-003
     title: Chặn script, event handler và dangerous URL
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1588,7 +1588,7 @@ menu:
     summary: ''
   - slug: html-uploads-rich-content-004
     title: Xử lý image, iframe và embedded object
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1597,7 +1597,7 @@ menu:
     summary: ''
   - slug: html-uploads-rich-content-005
     title: Không cho phép nội dung thay đổi sau sanitize mà không kiểm tra
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1606,7 +1606,7 @@ menu:
     summary: ''
   - slug: html-uploads-rich-content-006
     title: CSP bổ trợ nhưng không thay thế sanitizer
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1615,7 +1615,7 @@ menu:
     summary: ''
   - slug: html-uploads-rich-content-007
     title: Kiểm thử editor, preview và export
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1627,7 +1627,7 @@ menu:
   childs:
   - slug: api-data-001
     title: Schema validation cho request và response
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1636,7 +1636,7 @@ menu:
     summary: ''
   - slug: api-data-002
     title: Unknown field, mass assignment và field overposting
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1645,7 +1645,7 @@ menu:
     summary: ''
   - slug: api-data-003
     title: Coercion kiểu trong framework có thể tạo bypass
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1654,7 +1654,7 @@ menu:
     summary: ''
   - slug: api-data-004
     title: Response filtering không trả field nội bộ
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1663,7 +1663,7 @@ menu:
     summary: ''
   - slug: api-data-005
     title: Version hóa contract và validation rule
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1672,7 +1672,7 @@ menu:
     summary: ''
   - slug: api-data-006
     title: Kiểm tra pagination, sort và filter input
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1681,7 +1681,7 @@ menu:
     summary: ''
   - slug: api-data-007
     title: Không coi response từ service khác là trusted tuyệt đối
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1693,7 +1693,7 @@ menu:
   childs:
   - slug: database-outputs-001
     title: Parameterized query cho dữ liệu đi vào SQL
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1702,7 +1702,7 @@ menu:
     summary: ''
   - slug: database-outputs-002
     title: Không nối chuỗi input vào query
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1711,7 +1711,7 @@ menu:
     summary: ''
   - slug: database-outputs-003
     title: Encoding không thay thế query parameterization
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1720,7 +1720,7 @@ menu:
     summary: ''
   - slug: database-outputs-004
     title: Kiểm tra dynamic identifier bằng allowlist
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1729,7 +1729,7 @@ menu:
     summary: ''
   - slug: database-outputs-005
     title: Stored procedure và ORM không tự động an toàn mọi trường hợp
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1738,7 +1738,7 @@ menu:
     summary: ''
   - slug: database-outputs-006
     title: Đồng nhất kiểu dữ liệu trước khi truy vấn
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1747,7 +1747,7 @@ menu:
     summary: ''
   - slug: database-outputs-007
     title: Audit input và query error mà không lộ câu lệnh
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1759,7 +1759,7 @@ menu:
   childs:
   - slug: shell-os-outputs-001
     title: Không truyền input trực tiếp vào shell command
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1768,7 +1768,7 @@ menu:
     summary: ''
   - slug: shell-os-outputs-002
     title: Ưu tiên API không qua shell
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1777,7 +1777,7 @@ menu:
     summary: ''
   - slug: shell-os-outputs-003
     title: Allowlist command, option và path
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1786,7 +1786,7 @@ menu:
     summary: ''
   - slug: shell-os-outputs-004
     title: Tách argument thay vì nối chuỗi command
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1795,7 +1795,7 @@ menu:
     summary: ''
   - slug: shell-os-outputs-005
     title: Giới hạn quyền process và working directory
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1804,7 +1804,7 @@ menu:
     summary: ''
   - slug: shell-os-outputs-006
     title: Không phản hồi stdout, stderr hoặc path nội bộ cho client
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1813,7 +1813,7 @@ menu:
     summary: ''
   - slug: shell-os-outputs-007
     title: Kiểm thử metacharacter, whitespace và null byte
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1825,7 +1825,7 @@ menu:
   childs:
   - slug: log-outputs-001
     title: Sanitize dữ liệu trước khi ghi log
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1834,7 +1834,7 @@ menu:
     summary: ''
   - slug: log-outputs-002
     title: Chống log injection và giả mạo dòng log
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1843,7 +1843,7 @@ menu:
     summary: ''
   - slug: log-outputs-003
     title: Không ghi password, token, secret hoặc dữ liệu nhạy cảm
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1852,7 +1852,7 @@ menu:
     summary: ''
   - slug: log-outputs-004
     title: Giới hạn độ dài message và field
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1861,7 +1861,7 @@ menu:
     summary: ''
   - slug: log-outputs-005
     title: Structured logging với field type rõ ràng
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1870,7 +1870,7 @@ menu:
     summary: ''
   - slug: log-outputs-006
     title: Escape khi log viewer render HTML
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1879,7 +1879,7 @@ menu:
     summary: ''
   - slug: log-outputs-007
     title: Giữ correlation ID không chứa input nguy hiểm
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1891,7 +1891,7 @@ menu:
   childs:
   - slug: messaging-outputs-001
     title: Validate message schema trước khi xử lý
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1900,7 +1900,7 @@ menu:
     summary: ''
   - slug: messaging-outputs-002
     title: Canonicalization giữa producer và consumer
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1909,7 +1909,7 @@ menu:
     summary: ''
   - slug: messaging-outputs-003
     title: Không tin header hoặc metadata từ producer
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1918,7 +1918,7 @@ menu:
     summary: ''
   - slug: messaging-outputs-004
     title: Giới hạn size, depth và retry poison message
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1927,7 +1927,7 @@ menu:
     summary: ''
   - slug: messaging-outputs-005
     title: Encode payload theo serializer được duy trì
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1936,7 +1936,7 @@ menu:
     summary: ''
   - slug: messaging-outputs-006
     title: Dead-letter queue không được làm lộ dữ liệu
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1945,7 +1945,7 @@ menu:
     summary: ''
   - slug: messaging-outputs-007
     title: Kiểm tra replay và idempotency ở consumer
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1957,7 +1957,7 @@ menu:
   childs:
   - slug: serialization-deserialization-001
     title: Chọn format dữ liệu có schema rõ ràng
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1966,7 +1966,7 @@ menu:
     summary: ''
   - slug: serialization-deserialization-002
     title: Không deserialize object không tin cậy tùy ý
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1975,7 +1975,7 @@ menu:
     summary: ''
   - slug: serialization-deserialization-003
     title: Allowlist type và class khi bắt buộc hỗ trợ object
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1984,7 +1984,7 @@ menu:
     summary: ''
   - slug: serialization-deserialization-004
     title: Giới hạn depth, size và thời gian parse
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1993,7 +1993,7 @@ menu:
     summary: ''
   - slug: serialization-deserialization-005
     title: Validate sau deserialize trước business logic
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2002,7 +2002,7 @@ menu:
     summary: ''
   - slug: serialization-deserialization-006
     title: Kiểm tra polymorphic type và type confusion
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2011,7 +2011,7 @@ menu:
     summary: ''
   - slug: serialization-deserialization-007
     title: Tách dữ liệu từ client khỏi object domain trực tiếp
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2023,7 +2023,7 @@ menu:
   childs:
   - slug: error-handling-001
     title: Thông báo lỗi an toàn cho client
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2032,7 +2032,7 @@ menu:
     summary: ''
   - slug: error-handling-002
     title: Log chi tiết ở server nhưng đã khử nhạy cảm
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2041,7 +2041,7 @@ menu:
     summary: ''
   - slug: error-handling-003
     title: Không lộ stack trace, path và dependency version
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2050,7 +2050,7 @@ menu:
     summary: ''
   - slug: error-handling-004
     title: Không phản chiếu nguyên input trong error response
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2059,7 +2059,7 @@ menu:
     summary: ''
   - slug: error-handling-005
     title: Status code nhất quán theo loại lỗi
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2068,7 +2068,7 @@ menu:
     summary: ''
   - slug: error-handling-006
     title: Exception mapping tập trung và có kiểm thử
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2077,7 +2077,7 @@ menu:
     summary: ''
   - slug: error-handling-007
     title: Fallback không được bỏ qua validation hoặc encoding
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2089,7 +2089,7 @@ menu:
   childs:
   - slug: cors-cross-origin-001
     title: Allowlist origin thay vì phản chiếu tùy ý
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2098,7 +2098,7 @@ menu:
     summary: ''
   - slug: cors-cross-origin-002
     title: Credentials và wildcard origin không dùng cùng nhau
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2107,7 +2107,7 @@ menu:
     summary: ''
   - slug: cors-cross-origin-003
     title: Preflight method, header và cache
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2116,7 +2116,7 @@ menu:
     summary: ''
   - slug: cors-cross-origin-004
     title: Không trả dữ liệu nhạy cảm cho origin không tin cậy
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2125,7 +2125,7 @@ menu:
     summary: ''
   - slug: cors-cross-origin-005
     title: Kiểm tra response header ở browser thực tế
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2134,7 +2134,7 @@ menu:
     summary: ''
   - slug: cors-cross-origin-006
     title: Phân biệt CORS với authentication và CSRF
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2143,7 +2143,7 @@ menu:
     summary: ''
   - slug: cors-cross-origin-007
     title: Không dùng CORS để thay thế authorization
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2155,7 +2155,7 @@ menu:
   childs:
   - slug: content-security-policy-001
     title: CSP giảm tác động của một số XSS
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2164,7 +2164,7 @@ menu:
     summary: ''
   - slug: content-security-policy-002
     title: Nonce hoặc hash cho script inline cần thiết
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2173,7 +2173,7 @@ menu:
     summary: ''
   - slug: content-security-policy-003
     title: Không dùng unsafe-inline và unsafe-eval tùy tiện
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2182,7 +2182,7 @@ menu:
     summary: ''
   - slug: content-security-policy-004
     title: Report-only trước khi enforce
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2191,7 +2191,7 @@ menu:
     summary: ''
   - slug: content-security-policy-005
     title: Rà soát third-party script và source
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2200,7 +2200,7 @@ menu:
     summary: ''
   - slug: content-security-policy-006
     title: CSP không thay thế output encoding
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2209,7 +2209,7 @@ menu:
     summary: ''
   - slug: content-security-policy-007
     title: Theo dõi violation để phát hiện regression
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2221,7 +2221,7 @@ menu:
   childs:
   - slug: browser-output-security-001
     title: MIME sniffing và nosniff
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2230,7 +2230,7 @@ menu:
     summary: ''
   - slug: browser-output-security-002
     title: Frame embedding và clickjacking liên quan đến output
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2239,7 +2239,7 @@ menu:
     summary: ''
   - slug: browser-output-security-003
     title: Download file phải có Content-Disposition phù hợp
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2248,7 +2248,7 @@ menu:
     summary: ''
   - slug: browser-output-security-004
     title: Trusted Types cho DOM sink khi khả dụng
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2257,7 +2257,7 @@ menu:
     summary: ''
   - slug: browser-output-security-005
     title: Referrer và source map có thể lộ dữ liệu
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2266,7 +2266,7 @@ menu:
     summary: ''
   - slug: browser-output-security-006
     title: Không render secret trong HTML hoặc client state
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2275,7 +2275,7 @@ menu:
     summary: ''
   - slug: browser-output-security-007
     title: Kiểm tra browser parser thay vì chỉ unit test server
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2287,7 +2287,7 @@ menu:
   childs:
   - slug: java-practice-001
     title: Bean Validation cho constraint cú pháp
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2296,7 +2296,7 @@ menu:
     summary: ''
   - slug: java-practice-002
     title: Jackson cấu hình allowlist type và giới hạn input
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2305,7 +2305,7 @@ menu:
     summary: ''
   - slug: java-practice-003
     title: Spring MVC binding và unknown field
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2314,7 +2314,7 @@ menu:
     summary: ''
   - slug: java-practice-004
     title: HtmlUtils hoặc encoder đúng context
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2323,7 +2323,7 @@ menu:
     summary: ''
   - slug: java-practice-005
     title: Thymeleaf auto-escaping và thẻ raw HTML
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2332,7 +2332,7 @@ menu:
     summary: ''
   - slug: java-practice-006
     title: Content-Type, response header và exception handler
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2341,7 +2341,7 @@ menu:
     summary: ''
   - slug: java-practice-007
     title: Parameterized query với JDBC hoặc JPA
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2350,7 +2350,7 @@ menu:
     summary: ''
   - slug: java-practice-008
     title: Không đưa input vào Runtime.exec hoặc template source
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2362,7 +2362,7 @@ menu:
   childs:
   - slug: input-testing-001
     title: Test allowlist và boundary value
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2371,7 +2371,7 @@ menu:
     summary: ''
   - slug: input-testing-002
     title: Test Unicode, encoding và normalization
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2380,7 +2380,7 @@ menu:
     summary: ''
   - slug: input-testing-003
     title: Test payload quá lớn, quá sâu và malformed
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2389,7 +2389,7 @@ menu:
     summary: ''
   - slug: input-testing-004
     title: Test type confusion và unknown field
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2398,7 +2398,7 @@ menu:
     summary: ''
   - slug: input-testing-005
     title: Test parser differential giữa proxy và application
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2407,7 +2407,7 @@ menu:
     summary: ''
   - slug: input-testing-006
     title: Test path, URL, header và multipart
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2416,7 +2416,7 @@ menu:
     summary: ''
   - slug: input-testing-007
     title: Fuzz input theo schema và theo context
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2428,7 +2428,7 @@ menu:
   childs:
   - slug: output-testing-001
     title: Test XSS reflected, stored và DOM
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2437,7 +2437,7 @@ menu:
     summary: ''
   - slug: output-testing-002
     title: Test HTML, attribute, JavaScript, CSS và URL context
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2446,7 +2446,7 @@ menu:
     summary: ''
   - slug: output-testing-003
     title: Test JSON, XML và Content-Type
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2455,7 +2455,7 @@ menu:
     summary: ''
   - slug: output-testing-004
     title: Test log injection và header injection
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2464,7 +2464,7 @@ menu:
     summary: ''
   - slug: output-testing-005
     title: Test response error không lộ thông tin
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2473,7 +2473,7 @@ menu:
     summary: ''
   - slug: output-testing-006
     title: Test CORS, CSP và browser rendering
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2482,7 +2482,7 @@ menu:
     summary: ''
   - slug: output-testing-007
     title: Test double encoding và canonicalization mismatch
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2491,7 +2491,7 @@ menu:
     summary: ''
   - slug: output-testing-008
     title: Test output từ dữ liệu database và service bên ngoài
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2503,7 +2503,7 @@ menu:
   childs:
   - slug: monitoring-auditing-001
     title: Ghi validation failure theo loại và endpoint
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2512,7 +2512,7 @@ menu:
     summary: ''
   - slug: monitoring-auditing-002
     title: Theo dõi parser error, response error và XSS signal
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2521,7 +2521,7 @@ menu:
     summary: ''
   - slug: monitoring-auditing-003
     title: Phát hiện input bất thường nhưng không log payload nhạy cảm
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2530,7 +2530,7 @@ menu:
     summary: ''
   - slug: monitoring-auditing-004
     title: Tương quan request ID với downstream output
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2539,7 +2539,7 @@ menu:
     summary: ''
   - slug: monitoring-auditing-005
     title: Audit thay đổi schema, sanitizer và policy
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2548,7 +2548,7 @@ menu:
     summary: ''
   - slug: monitoring-auditing-006
     title: Alert khi tỷ lệ reject hoặc 5xx tăng
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2557,7 +2557,7 @@ menu:
     summary: ''
   - slug: monitoring-auditing-007
     title: Bảo vệ log khỏi dữ liệu được attacker kiểm soát
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2569,7 +2569,7 @@ menu:
   childs:
   - slug: governance-compliance-001
     title: Quy định input contract cho từng endpoint
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2578,7 +2578,7 @@ menu:
     summary: ''
   - slug: governance-compliance-002
     title: Danh mục trusted sink và dangerous sink
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2587,7 +2587,7 @@ menu:
     summary: ''
   - slug: governance-compliance-003
     title: Rà soát thư viện encoder, sanitizer và parser
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2596,7 +2596,7 @@ menu:
     summary: ''
   - slug: governance-compliance-004
     title: Quy trình cập nhật khi browser hoặc framework thay đổi
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2605,7 +2605,7 @@ menu:
     summary: ''
   - slug: governance-compliance-005
     title: Exception có owner, thời hạn và bằng chứng
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2614,7 +2614,7 @@ menu:
     summary: ''
   - slug: governance-compliance-006
     title: Security review cho output mới và integration mới
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2623,7 +2623,7 @@ menu:
     summary: ''
   - slug: governance-compliance-007
     title: Đào tạo đội ngũ về context-specific defense
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2635,7 +2635,7 @@ menu:
   childs:
   - slug: antipatterns-001
     title: Dùng một filter regex chung để chống mọi injection
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2644,7 +2644,7 @@ menu:
     summary: ''
   - slug: antipatterns-002
     title: HTML-encode rồi đưa cùng giá trị vào JavaScript hoặc URL
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2653,7 +2653,7 @@ menu:
     summary: ''
   - slug: antipatterns-003
     title: Tin rằng input validation loại bỏ nhu cầu output encoding
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2662,7 +2662,7 @@ menu:
     summary: ''
   - slug: antipatterns-004
     title: Dùng innerHTML, eval hoặc string-based event handler
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2671,7 +2671,7 @@ menu:
     summary: ''
   - slug: antipatterns-005
     title: Nối chuỗi SQL, shell command hoặc template source
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2680,7 +2680,7 @@ menu:
     summary: ''
   - slug: antipatterns-006
     title: Render user HTML mà không sanitize
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2689,7 +2689,7 @@ menu:
     summary: ''
   - slug: antipatterns-007
     title: Phản chiếu input vào header hoặc lỗi response
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2698,7 +2698,7 @@ menu:
     summary: ''
   - slug: antipatterns-008
     title: Để framework auto-escape rồi dùng API raw tùy tiện
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2707,7 +2707,7 @@ menu:
     summary: ''
   - slug: antipatterns-009
     title: Trả Content-Type sai khiến browser sniff nội dung
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2719,7 +2719,7 @@ menu:
   childs:
   - slug: reference-architecture-001
     title: Validation tại API boundary và domain boundary
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2728,7 +2728,7 @@ menu:
     summary: ''
   - slug: reference-architecture-002
     title: Canonicalization một lần trước policy decision
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2737,7 +2737,7 @@ menu:
     summary: ''
   - slug: reference-architecture-003
     title: Output encoder ngay tại từng sink
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2746,7 +2746,7 @@ menu:
     summary: ''
   - slug: reference-architecture-004
     title: Parser, sanitizer và serializer được cô lập
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2755,7 +2755,7 @@ menu:
     summary: ''
   - slug: reference-architecture-005
     title: Schema, error handler và security header tập trung
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2764,7 +2764,7 @@ menu:
     summary: ''
   - slug: reference-architecture-006
     title: Luồng log và monitoring không làm lộ input
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2773,7 +2773,7 @@ menu:
     summary: ''
   - slug: reference-architecture-007
     title: Điểm kiểm soát cho browser, API và service-to-service
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2785,7 +2785,7 @@ menu:
   childs:
   - slug: deployment-checklist-001
     title: Checklist nguồn input, schema, size và normalization
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2794,7 +2794,7 @@ menu:
     summary: ''
   - slug: deployment-checklist-002
     title: Checklist output context và encoder tương ứng
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2803,7 +2803,7 @@ menu:
     summary: ''
   - slug: deployment-checklist-003
     title: Checklist HTML, JS, CSS, URL, JSON và XML
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2812,7 +2812,7 @@ menu:
     summary: ''
   - slug: deployment-checklist-004
     title: Checklist parser, serializer, file, log và header
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2821,7 +2821,7 @@ menu:
     summary: ''
   - slug: deployment-checklist-005
     title: Checklist CORS, CSP, browser và error handling
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2830,7 +2830,7 @@ menu:
     summary: ''
   - slug: deployment-checklist-006
     title: Checklist test fuzzing, XSS và regression
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2839,11 +2839,10 @@ menu:
     summary: ''
   - slug: deployment-checklist-007
     title: Checklist library, policy owner, monitoring và audit
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
     mechanism: ''
     applicationValue: ''
     summary: ''
-status: TRANSLATE

@@ -274,3 +274,4 @@ menu:
       - Adding an integration test to verify a real persistence or HTTP adapter
       - Applying property-based and mutation checks to uncover test gaps
       - Reviewing design decisions, test ordering, and takeaways from the full session
+status: TRANSLATE
