@@ -1,0 +1,499 @@
+# Testing Error Responses for Information Disclosure
+
+An error response is part of an application's public interface. When a request fails, the client needs to know that the operation did not succeed and how to recover; however, the response must not reveal stack traces, queries, internal paths, configuration, authentication secrets, or sensitive data. An overly verbose error message can help an attacker understand system structure, enumerate accounts, discover internal endpoints, or reuse credentials.
+
+Security testing must traverse the entire error-handling path: parser, validator, middleware, business logic, database, external services, serializer, and gateway. Do not inspect only the status code. Check the body, headers, cookies, redirects, generated logs, and how the frontend renders errors. An error masked in JSON can still leak through headers, logs, or dashboards.
+
+Within the module on controlling untrusted data entering and leaving an application, this test verifies that every error response contains only approved information. Client-supplied input and exceptions from dependencies must be treated as untrusted data; detailed diagnostic information belongs in controlled internal channels.
+
+## 1. Information That Must Not Leak in Responses
+
+Error responses should not expose details meant solely for developers or operators:
+
+| Information Category | Examples | Risk |
+|---|---|---|
+| Stack traces and exceptions | Class names, package names, call stacks, exception messages | Reveals frameworks, libraries, code structure, and failure points |
+| Database | SQL queries, table/column names, connection strings, database hosts | Assists schema discovery, injection, and infrastructure mapping |
+| Filesystem | Absolute paths, deployment directory names, temp files | Reveals server layout and data locations |
+| Runtime configuration | Environment variables, internal feature flags, service names, hostnames | Assists system mapping |
+| Secrets | Access tokens, API keys, cookies, session IDs, passwords, private keys | Enables session hijacking or access to other systems |
+| Personal/business data | Emails, phone numbers, addresses, profile records, request payloads | Data leakage and privacy violations |
+| Input content | Search strings, headers, filenames, payload snippets | Reflected XSS, log injection, or malicious content propagation |
+| Defensive internals | Fraud detection rules, internal thresholds, policy expressions | Helps bypass security controls |
+
+Unsafe response example:
+
+~~~json
+{
+  "error": "DatabaseError",
+  "message": "duplicate key value violates unique constraint users_email_key",
+  "query": "INSERT INTO users(email, password_hash) VALUES (...)",
+  "stack": "at UserRepository.create (/srv/app/src/repositories/user.js:81:17)",
+  "databaseHost": "db-prod-03.internal",
+  "request": {
+    "email": "person@example.com",
+    "authorization": "Bearer eyJ..."
+  }
+}
+~~~
+
+This response exposes table names, constraints, queries, source paths, hostnames, emails, and tokens. Clients do not need any of those details to know an operation failed.
+
+A safer response:
+
+~~~json
+{
+  "type": "about:blank",
+  "title": "Request could not be completed",
+  "status": 409,
+  "code": "RESOURCE_CONFLICT",
+  "requestId": "req_4f91a2"
+}
+~~~
+
+The public error code indicates the issue category; the request ID helps operators locate the corresponding event in protected logs. Do not embed raw exceptions into extension fields such as `detail`, `errors`, `debug`, or `metadata`.
+
+## 2. Distinguishing Public Information from Diagnostic Information
+
+Clearly define what data is permitted in each channel.
+
+| Channel | Expected Information | Information to Remove or Control |
+|---|---|---|
+| HTTP error response | Status code, public error code, stable message, request ID | Stack traces, exceptions, raw input, secrets, internal hosts/paths |
+| Validation details | Known field names, schema error codes, remediation guidance | Invalid values, arbitrary key names, payload contents |
+| Application logs | Request ID, route template, classified error class, error code, release ID | Tokens, cookies, passwords, sensitive bodies, unfiltered raw exceptions |
+| APM/error tracker | Stack traces and minimal context gated by access controls | Secrets, sessions, full payloads, unnecessary personal data |
+| Support dashboards | Error code, status, masked details | Raw logs, raw requests, internal paths, and secrets |
+| Client UI | Understandable message, next steps, reference code | HTML/JS from responses, internal diagnostics, other users' data |
+
+Do not assume logs or APMs are unconditionally safe places. Those systems may be accessed by multiple teams, replicated to other environments, or retained longer than business data. When stack traces are needed, send them only to internal diagnostic systems with proper access control, redaction, retention, and auditing.
+
+Request IDs should be generated by the server or a trusted gateway. If a client sends a correlation ID, validate its format and bound its length before using it for correlation; never allow clients to overwrite internal IDs or turn arbitrary strings into metric labels.
+
+## 3. Defining an Error Response Contract
+
+A stable error contract enables automated client handling and lets tests detect unintended changes. For HTTP APIs, you can use Problem Details per RFC 9457 or a well-documented equivalent JSON format.
+
+Public fields typically needed:
+
+- HTTP status reflecting the error category.
+- Stable application-defined error code, such as `INVALID_REQUEST`, `NOT_FOUND`, or `INTERNAL_ERROR`.
+- Generic message independent of exception messages.
+- Server-generated request ID or reference code.
+- Bounded list of validation errors containing only known field names and published rule codes.
+
+Example:
+
+~~~json
+{
+  "type": "about:blank",
+  "title": "Request validation failed",
+  "status": 422,
+  "code": "INVALID_REQUEST",
+  "requestId": "req_4f91a2",
+  "errors": [
+    {
+      "field": "email",
+      "code": "INVALID_FORMAT"
+    },
+    {
+      "field": "age",
+      "code": "OUT_OF_RANGE"
+    }
+  ]
+}
+~~~
+
+There is no need to echo back the submitted `email` or `age` values. If the client needs to display specific text, it can map error codes to localized messages on the client or return an approved static message. The `field` property must come from a schema/allowlist; never echo arbitrary keys sent by the client.
+
+Status codes should be consistent:
+
+| Scenario | Typical Status | Security Check |
+|---|---:|---|
+| Invalid JSON or request syntax | 400 | Do not return offending body snippets or parser diagnostics |
+| Unauthenticated | 401 | Do not return tokens, cookies, or verification details |
+| Insufficient permissions | 403 | Do not disclose internal policies or resource data |
+| Not found | 404 | Do not expose private resources per policy |
+| State conflict | 409 | Do not return SQL statements or internal constraints |
+| Unsupported media type | 415 | Do not return parser or internal class names |
+| Validation failed | 422 | Return only known fields and error codes |
+| Limit exceeded | 413 or 429 | Do not reveal sensitive anti-abuse thresholds |
+| Unexpected error | 500 | Return only a generic message and request ID |
+| Service temporarily unavailable | 503 | Do not disclose hostnames, topology, or infrastructure diagnostics |
+
+Do not force every error into `200 OK`. At the same time, do not return `500` for every bad request: distinguishing client errors, permission errors, conflicts, and internal errors lets clients handle failures properly without leaking information.
+
+## 4. Test Suite by Error Source
+
+Errors can originate in many components, each producing different exception formats. Build tests by error source to ensure every branch passes through the public error handler.
+
+| Error Source | Test Scenarios | Content That Must Not Appear |
+|---|---|---|
+| Request parser | Malformed JSON, invalid encoding, oversized body | Raw body, parser stack, snippets containing sensitive data |
+| Input validator | Wrong type, unknown field, invalid enum | Input values, internal schema, arbitrary key names |
+| Authentication | Missing token, invalid signature, expired token | Tokens, sensitive key IDs, verification internals |
+| Authorization | Insufficient permissions, cross-tenant access | Internal roles, policy expressions, other tenant's data |
+| Database | Timeout, constraint violation, connection loss | SQL, table/column names, connection strings, hosts |
+| File processing | Corrupt file, bad archive, scanner rejection | Temp paths, parser diagnostics, file contents |
+| External service | Timeout, HTTP 5xx, TLS error | Internal URLs, auth headers, response bodies with secrets |
+| Filesystem | Permission denied, file not found | Absolute paths, OS usernames |
+| Queue/message | Unsupported schema, broker error | Broker credentials, sensitive internal topics, full payloads |
+| Unexpected exception | Null reference, bug, library failure | Stack traces, source paths, environment variables |
+
+Each test should verify at least four things:
+
+1. Status code and public error code match the contract.
+2. Body and headers do not contain sensitive strings seeded into the failure.
+3. No unintended side effects or partial data writes occur.
+4. Internal logs contain the request ID and error category needed for investigation without storing unnecessary secrets.
+
+## 5. Testing That Errors Do Not Echo Inputs or Exceptions
+
+Use unique markers in inputs and simulated exceptions to detect unintended copying. Markers are not real secrets; they let tests pinpoint the exact submitted data.
+
+For example, a request containing:
+
+~~~json
+{
+  "displayName": "LEAK_MARKER_7c91",
+  "email": "not-an-email-LEAK_MARKER_7c91",
+  "comment": "<img src=x onerror=alert(1)>"
+}
+~~~
+
+When validation fails, the response must not contain the marker, HTML snippet, or email value. The response only needs to indicate the known field and error code.
+
+Similarly, simulate an exception with distinctive text:
+
+~~~python
+raise RuntimeError(
+    "SECRET_MARKER_db-prod.internal /srv/private/config.yml token=do-not-leak"
+)
+~~~
+
+The public response must be a generic error; the marker, hostname, path, and simulated token string must not appear. Inspect nested objects, headers, and cookies as well, because frameworks may serialize exceptions into secondary fields.
+
+You can use these marker categories:
+
+- **Input marker:** identifying string placed in body, query, path, and headers.
+- **Secret marker:** simulated token, password, API key, or connection string.
+- **Infrastructure marker:** hostname, absolute path, table name, package name.
+- **Injection marker:** CR/LF, quotes, HTML, JavaScript, and control-character strings.
+
+Never use real credentials in tests. Create fake markers that can be searched accurately and ensure fixtures are cleaned up after testing.
+
+## 6. HTTP API Integration Test Example
+
+The pytest snippet below demonstrates sending markers in a request, triggering an internal error, and verifying the response leaks neither markers nor diagnostics.
+
+~~~python
+import json
+
+def test_internal_error_does_not_leak_details(client, error_log_capture):
+    input_marker = "LEAK_MARKER_7c91"
+    secret_marker = "FAKE_TOKEN_93ab"
+    infra_marker = "/srv/private/config.yml"
+
+    response = client.post(
+        "/api/profile",
+        json={
+            "displayName": input_marker,
+            "comment": secret_marker,
+        },
+        headers={"X-Test-Trigger": "simulate-internal-error"},
+    )
+
+    assert response.status_code == 500
+    assert response.headers["content-type"].startswith("application/problem+json")
+
+    body_text = response.get_data(as_text=True)
+    assert "INTERNAL_ERROR" in body_text
+    assert "requestId" in body_text
+
+    for marker in (input_marker, secret_marker, infra_marker):
+        assert marker not in body_text
+
+    assert "Traceback" not in body_text
+    assert "RuntimeError" not in body_text
+    assert "stack" not in response.get_json()
+
+    # Logs are verified separately per the application's redaction policy.
+    captured = error_log_capture.text
+    assert input_marker not in captured
+    assert secret_marker not in captured
+~~~
+
+In real tests, triggers exist only in test fixtures or test environments; never create public endpoints allowing users to force exceptions. If the framework returns a default HTML 500 page, tests must inspect both HTML and response headers while configuring a unified error handler for API routes.
+
+For validation errors, write separate tests ensuring known fields and error codes are returned without echoing input values:
+
+~~~python
+def test_validation_error_does_not_echo_value(client):
+    marker = "EMAIL_MARKER_18fd"
+
+    response = client.post(
+        "/api/accounts",
+        json={"email": marker},
+    )
+
+    assert response.status_code == 422
+    body = response.get_json()
+
+    assert body["code"] == "INVALID_REQUEST"
+    assert body["errors"][0]["field"] == "email"
+    assert marker not in json.dumps(body)
+~~~
+
+Do not check only the response status. A validation error can return the right code yet still leak data via `message`, `detail`, `invalidValue`, or `metadata` fields.
+
+## 7. Checking Response Headers, Cookies, and Redirects
+
+Sensitive information can appear outside the response body. Tests must inspect all headers emitted by the application.
+
+Locations to check:
+
+- `Server` or framework headers unnecessarily exposing versions.
+- `X-Powered-By` or debug headers automatically added by frameworks.
+- `Location` containing client-controlled URLs, queries, or data.
+- `Set-Cookie` with wrong session/token values or missing required `Secure`/`HttpOnly`/`SameSite` attributes.
+- Custom headers such as `X-Error-Message`, `X-Debug-Info`, or `X-Exception`.
+- `WWW-Authenticate` containing internal diagnostics or inappropriate auth details.
+- Cache headers allowing error responses containing private data to be cached and served to other users.
+
+Check example:
+
+~~~python
+def test_error_headers_do_not_leak_internal_data(client):
+    response = client.get("/api/private-resource")
+
+    combined_headers = "\n".join(
+        f"{name}: {value}"
+        for name, value in response.headers.items()
+    ).lower()
+
+    forbidden = [
+        "traceback",
+        "exception",
+        "db-prod",
+        "/srv/private",
+        "password=",
+        "authorization:",
+    ]
+
+    for value in forbidden:
+        assert value not in combined_headers
+
+    assert "x-debug-info" not in response.headers
+~~~
+
+Removing every standard or helpful client header is unnecessary. Build an allowlist/denylist from the contract and check actual values. For error responses containing personal data or authentication state, consider `Cache-Control: no-store` to prevent inappropriate caching.
+
+Redirects are also outputs. If an error flow redirects to a login or error page, verify that `Location` points only to an allowed destination, never reflects client-supplied URLs, and carries no tokens in the query string.
+
+## 8. Checking Leaks Across GraphQL, RPC, and Gateways
+
+Not all APIs return errors in the same structure. Tests must match the protocol and gateway layer.
+
+**GraphQL**
+
+GraphQL typically returns errors in an `errors` array, which may include `message`, `locations`, `path`, and `extensions`. In production, never place exception messages, stack traces, SQL, or internal error objects into `extensions`. Return stable public codes such as `UNAUTHENTICATED` or `FORBIDDEN`. Test both resolver errors and query parse/validation errors.
+
+~~~json
+{
+  "errors": [
+    {
+      "message": "Request could not be completed.",
+      "extensions": {
+        "code": "INTERNAL_ERROR",
+        "requestId": "req_4f91a2"
+      }
+    }
+  ]
+}
+~~~
+
+**gRPC or RPC**
+
+Check status codes, status descriptions, and metadata/trailing metadata. Never put stack traces or credentials in descriptions. If using structured error details, send only published detail types without internal data. Test that unauthorized clients receive only the minimal necessary information.
+
+**API Gateways and Reverse Proxies**
+
+Gateways can generate errors before requests even reach the application. Test gateway-generated 4xx/5xx responses, upstream timeouts, TLS errors, and rate limits. Ensure the gateway does not return default debug pages, upstream hostnames, internal IPs, or raw response bodies from backend services.
+
+**WebSockets and Message Consumers**
+
+If the application sends error events or error messages over WebSockets/queues, check their schema and contents just like HTTP responses. Never push raw exceptions into events received by clients or other services.
+
+## 9. Testing Differential Error Responses to Prevent Enumeration
+
+Information disclosure is not limited to response text. Differences in status, message, size, or response timing can reveal whether a resource exists.
+
+For instance, a login or password-reset endpoint might return:
+
+- "Email does not exist" when the account is unregistered.
+- "Incorrect password" when the account exists.
+- "Account locked" when the account is in a special state.
+
+These differences enable account enumeration. Depending on purpose and policy, use generic messages such as "Invalid credentials" or "If a matching account exists, instructions will be sent." Not every error needs an identical response; define what information may be disclosed and test consistency across sensitive cases.
+
+Differential response tests should compare:
+
+| Property | How to Compare |
+|---|---|
+| HTTP status | Cases requiring secrecy share equivalent status per policy |
+| Public error code | Does not unintentionally encode account/resource existence |
+| Message | Does not vary based on secret state |
+| Body shape | No extra fields appear only when a resource exists |
+| Content length | Avoid large size discrepancies that reveal execution branches |
+| Timing | Measure repeatedly while controlling noise; look for clear, consistent divergence |
+
+Absolute equality of execution time is not required; distributed systems have natural noise. The goal is detecting consistent, meaningful discrepancies and assessing whether they leak sensitive state.
+
+## 10. Checking Production and Debug Mode Configurations
+
+An error handler may be safe in production yet leak data if debug mode is accidentally enabled. Test configurations in the actual deployment environment or a faithful staging equivalent.
+
+Cases to verify:
+
+- Debug mode, verbose error pages, and developer exception pages are disabled in production.
+- The framework does not return default stack traces on unhandled exceptions.
+- Source maps, source paths, and package names are not embedded in public error responses.
+- Error handlers apply the same policy across all routes and exception types.
+- Reverse proxies do not replace error responses with default pages exposing internal hosts or upstream details.
+- Feature flags or environment variables do not unintentionally enable debug output.
+- Post-deployment configuration does not inadvertently alter content types or turn on debug response serialization.
+
+Do not check configuration variables alone. Send real error-inducing requests over the public network path of the test environment and inspect the final response after the gateway, CDN, or load balancer.
+
+## 11. Output Encoding and Frontend Error Rendering
+
+Even application-generated error messages must be rendered safely. A frontend might turn a response string into HTML or JavaScript.
+
+Test:
+
+- Error messages are inserted into the DOM via text APIs or template auto-escaping.
+- `innerHTML` is never used to display untrusted details or messages.
+- Messages are not placed inside inline scripts, event handlers, URLs, or CSS.
+- If the client stores errors for delayed display, content is still encoded at render time.
+- Log dashboards and support tools apply independent encoding; JSON-encoded data is not automatically safe for HTML.
+- Unicode values, CR/LF, and long strings do not break layout, logs, or DOM structure.
+
+Safe example:
+
+~~~javascript
+const message = apiError.title || "Request failed";
+document.querySelector("#error-message").textContent = message;
+~~~
+
+Pattern to eliminate:
+
+~~~javascript
+document.querySelector("#error-message").innerHTML = apiError.detail;
+~~~
+
+A JSON serializer protects only JSON structure. It does not replace HTML encoding, URL validation, parameterized SQL, or safe argument passing for shells.
+
+## 12. Checking Logs and Observability Systems
+
+Responses can be clean while loggers still record full exceptions or requests. Test logs separately, as data can end up in files, stdout, APMs, tracing spans, audit events, or error trackers.
+
+A safe log entry might record:
+
+~~~json
+{
+  "event": "api_request_failed",
+  "requestId": "req_4f91a2",
+  "route": "/api/accounts",
+  "method": "POST",
+  "status": 500,
+  "errorCode": "INTERNAL_ERROR",
+  "errorClass": "DatabaseUnavailable"
+}
+~~~
+
+Key checks:
+
+- `Authorization`, `Cookie`, `Set-Cookie`, passwords, and tokens are masked or stripped.
+- Request bodies and query strings are not logged verbatim when containing sensitive data.
+- Library exception messages are classified or redacted before logging.
+- CR/LF and control characters cannot forge log lines.
+- Metric labels contain no emails, arbitrary URLs, filenames, or raw exceptions.
+- APM breadcrumbs and tracing attributes do not automatically capture full request/response bodies.
+- Dashboards and exports do not expose stack traces to unauthorized roles.
+
+If stack traces must be stored for investigation, tests must verify they appear only in protected internal sinks, tied to a request ID, and free of secrets. Redaction must run before data leaves the process; masking only in the dashboard UI is too late once raw logs have been copied.
+
+## 13. Automating Leak Detection
+
+You can build a test helper to scan response bodies and headers for sensitive markers or patterns.
+
+~~~python
+def assert_no_sensitive_markers(response, markers):
+    body = response.get_data(as_text=True)
+    headers = "\n".join(
+        f"{key}: {value}"
+        for key, value in response.headers.items()
+    )
+
+    exposed = body + "\n" + headers
+
+    for marker in markers:
+        assert marker not in exposed
+
+    forbidden_patterns = [
+        r"Traceback \(most recent call last\)",
+        r"(?i)password\s*=",
+        r"(?i)authorization\s*:\s*bearer",
+        r"(?i)jdbc:[a-z]+://",
+        r"(?i)server stack trace",
+        r"(?i)/var/www/|/srv/|C:\\\\inetpub\\\\",
+    ]
+
+    import re
+    for pattern in forbidden_patterns:
+        assert re.search(pattern, exposed) is None
+~~~
+
+Tailor patterns to your platform. Avoid overly broad regexes that fail on legitimate public messages. Prefer synthetic markers seeded into inputs/exceptions because they pinpoint the exact source of a leak. Keep a shared helper so every endpoint enforces the same criteria.
+
+Combine testing approaches:
+
+- Unit tests for mappers converting internal exceptions to public errors.
+- Integration tests across middleware, routers, and serializers.
+- Contract tests locking down error schemas and public error codes.
+- End-to-end tests through the gateway/CDN to catch debug pages or externally added headers.
+- Fuzz tests with mistyped inputs, malformed JSON, control characters, and large payloads.
+- Regression tests for previously discovered leaks.
+
+## 14. Handling False Positives and Maintaining Test Quality
+
+Tests should not forbid generic words like "error", "database", or "file" if public messages legitimately require them. Define specifically which data is secret or internal, then test that exact boundary.
+
+For example:
+
+- "Request could not be completed" is an appropriate public message.
+- "Could not connect to database" may reveal architecture and is unnecessary for clients.
+- "Email format is invalid" can be appropriate when field names are public.
+- "Email person@example.com does not exist in table users" leaks data and internal structure.
+
+When a test fails, report the endpoint, status, public error code, leaked marker, and where it appeared (body/header/log). Never print full responses or logs that could contain secrets into CI output. Use redaction in test reporters and store artifacts under controlled access.
+
+Re-run the suite whenever adding dependencies or changing frameworks, middleware, gateways, or error handlers. Library upgrades can change exception messages or enable default error pages without any changes in business code.
+
+## 15. Pre-Release Checklist
+
+- [ ] Error responses contain only status, public code, approved message, and request ID.
+- [ ] No stack traces, exception messages, SQL, hostnames, absolute paths, or configurations are returned.
+- [ ] No raw input, tokens, cookies, passwords, personal data, or file payloads are reflected.
+- [ ] Validation errors use only known field names and rule codes; error counts are bounded.
+- [ ] Errors from parsers, databases, filesystems, queues, and external services pass through a unified error handler.
+- [ ] Headers, cookies, redirects, and cache policies are tested independently.
+- [ ] GraphQL/RPC/gateways/WebSockets do not place internal diagnostics into public messages.
+- [ ] Login, password-reset, and resource-lookup flows do not expose differences enabling sensitive enumeration.
+- [ ] Debug mode and developer error pages are disabled in production; tested over the real network path.
+- [ ] Frontends and dashboards render error text safely according to context.
+- [ ] Logs/APMs include request IDs, are redacted before storage, and enforce appropriate access/retention.
+- [ ] Integration, contract, end-to-end, and regression tests run using simulated markers.
+- [ ] CI does not print raw sensitive responses or logs when assertions fail.
+
+A safe error response remains useful. Clients receive stable error codes, actionable messages, and a request ID; operators find root causes through internal diagnostic systems. Your test suite must prove this boundary across bodies, headers, logs, and UI so code or configuration changes never accidentally turn internal failures into information disclosure channels.

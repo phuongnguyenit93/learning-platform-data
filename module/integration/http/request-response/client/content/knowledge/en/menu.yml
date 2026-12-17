@@ -381,3 +381,4 @@ menu:
   - Fetching Paginated Data with Quota Throttling and Resumability
   - Simulating Slow, Failing, and Overloaded Services to Verify Resilience
   - Completing Metrics, Tracing, Testing, and Diagnostics for a Client
+status: TRANSLATE

@@ -224,3 +224,4 @@ menu:
   - Testing Invalid SAN, Invalid EKU, Expired, and Not-Yet-Valid Certs
   - Testing Revoked Certificates When Revocation Services Are Temporarily Unavailable
   - Testing Proxy Access, Header Spoofing Attempts, and Direct-to-Backend Bypass
+status: TRANSLATE

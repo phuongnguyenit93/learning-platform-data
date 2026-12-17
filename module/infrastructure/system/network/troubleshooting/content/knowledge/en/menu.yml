@@ -414,3 +414,4 @@ menu:
   - Isolating Kubernetes Services with wrong targetPort, EndpointSlices, or NetworkPolicies
   - Comparing IPv6 failures against client IPv4 fallback behavior
   - Running an end-to-end troubleshooting session from hypothesis to verified recovery
+status: TRANSLATE

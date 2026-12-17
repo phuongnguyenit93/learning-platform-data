@@ -1,0 +1,1357 @@
+# Creating Databases, Running Queries, and Reading Results
+
+When a SAST tool returns an alert saying "SQL injection at line 83," the real work is just beginning: was that file analyzed with the right dependencies, which query detected the input flow, does a data path actually run from an HTTP request to a SQL sink, and was the fix verified on the exact commit? With **CodeQL**, the quality of the answer depends on three sequential stages: **creating the analysis database (CodeQL database)**, **running the right queries/query suite**, and **reading and verifying the results**.
+
+Not every CodeQL deployment mistake shows up as a red error message. There are cases where a database is created yet misses a Java module; analysis generates a valid SARIF file covering only part of the source; or the report shows `results: []` because the query set lacks a matching rule. Looking only at "green job, 0 alerts" can easily mislead a DevSecOps team into trusting an under-scoped result.
+
+The lesson **"Creating Databases, Running Queries, and Reading Results"** belongs to the **SAST with CodeQL** chapter of the **DEVSECOPS_SAST_DAST** module. The broader module goal is distinguishing SAST from DAST, choosing how to detect and verify vulnerabilities in source code and running applications, handling false positives, and integrating **Semgrep, CodeQL, and OWASP ZAP** into CI/CD in a verifiable manner.
+
+**After this lesson, you can:**
+
+1. Explain what information a CodeQL database contains and why it is **not** a business database.
+2. Prepare a source snapshot, right languages, build/extractor tools, and module scope before creating a database.
+3. Execute the CLI workflow **`codeql database create` → `codeql database analyze` → SARIF inspection**, recording tool/query versions.
+4. Distinguish `java-kotlin` from `javascript-typescript` and explain why different languages/build modes have different extraction requirements.
+5. Select security query suites, query packs, and custom queries, and understand why a new query can surface old issues.
+6. Read `runs`, `rules`, `results`, `locations`, and `codeFlows` in SARIF to trace source-to-sink paths.
+7. Classify true positive, false positive, needs verification, and coverage gap based on **code + runtime context**.
+8. Compare a Java/Spring SQLi issue against parameter binding; use fixtures and regression tests for verification.
+9. Design CI/CD controls for build/extraction errors, missing languages/modules, scan quality, secrets, and publication.
+10. Articulate when CodeQL must be supplemented by Semgrep rules, API tests, or ZAP/DAST on staging.
+
+> **Practice scope:** Use only source code or applications you are authorized to analyze. The "unsafe" Java snippets in this lesson are **static lab fixtures** with synthetic data; never run them on live services. CodeQL/SARIF can store source paths, code snippets, query messages, and sensitive codeflow paths; do not automatically send raw reports to broadly accessible channels.
+
+## 1. Where Does CodeQL Sit in the SAST Lifecycle?
+
+**CodeQL** extracts a source code model into a queryable database. **CodeQL queries** run on this model to identify structures or data flows of interest—such as data from `@RequestParam` reaching an API executing unparameterized SQL.
+
+```mermaid
+flowchart LR
+    A["Repository + commit SHA"] --> B["Build/extraction by language"]
+    B --> C["CodeQL database"]
+    D["Query packs / suites + versions"] --> E["CodeQL database analyze"]
+    C --> E
+    E --> F["SARIF / CSV / result artifacts"]
+    F --> G["Scan health + coverage checks"]
+    G --> H["Source-to-sink triage"]
+    H --> I["Fix + regression + CI gate"]
+    I --> J["Staging/API/DAST verification when needed"]
+```
+
+A key difference compared to text-based rule matching is that **CodeQL has a queryable program model**, allowing many queries to perform dataflow/callgraph analysis depending on language, libraries, and extraction. However, **not every query analyzes across files**, and having a database does not guarantee models understand every framework or custom wrapper.
+
+### Three Levels of "Success" to Separate
+
+| Level | What Is Proven | What Is Not Yet Proven |
+|---|---|---|
+| **Database created** | Database creation command met CLI conditions | All modules, languages, and files were adequately extracted |
+| **Queries analyzed** | Query suite ran and produced configured output | All risks are represented by queries; all data paths are modeled |
+| **Finding verified** | Code/runtime review proves a security invariant violation | Other parts of the application are completely secure |
+
+**Phrase to avoid:** "CodeQL produced an empty SARIF, so the code has no vulnerabilities." The accurate statement is: "No findings detected within **the scope of the database, suite, and versions successfully analyzed**."
+
+## 2. A CodeQL Database Is Not an Application Database
+
+A CodeQL database is an **analysis dataset generated by the extractor from source/build**. It is not the service's PostgreSQL/MySQL database, does not store user data for the scanner to query, and does not require a running production API.
+
+### Comparing Three Artifacts
+
+| Artifact | What It Contains | Purpose |
+|---|---|---|
+| **Application database** | Business tables, records, transactions | Running the application |
+| **CodeQL database** | Source model, symbols, relations, and extractor data | CodeQL queries analyze code |
+| **SARIF report** | Rules, findings, locations, messages, and optionally codeflows | Triage, code scanning, audit |
+
+A CodeQL database created from a checkout can contain information sensitive enough to protect like source code. A SARIF can also expose code snippets or literal test credentials. **Do not treat databases/reports as "harmless because they are just metadata."**
+
+### Database Creation Lifecycle
+
+```text
+approved source snapshot
+   → identify language(s)
+   → select extractor / build mode
+   → run extraction with build if applicable
+   → finalize database
+   → record extraction diagnostics and coverage
+   → run queries
+   → export findings for controlled review
+```
+
+A database serves a **specific snapshot**. When code or dependency/build config changes, you must have a process to create/update the corresponding database; never use an old database to prove a fix on a new commit.
+
+## 3. Lab Preparation and Checklist Before Running the CLI
+
+Before using CodeQL, identify:
+
+- **Repository, commit SHA, branch:** scan the exact chosen checkout, without a changing working tree during database creation.
+- **Actual languages:** Java, Kotlin, JavaScript, TypeScript, Python, Go, C#, etc.; do not infer solely from extensions.
+- **Modules and builds:** Maven/Gradle multi-module, npm/pnpm, generated sources, annotation processing, private dependencies.
+- **CodeQL CLI and query packs:** approved versions pinned/recorded in a manifest.
+- **Targets/threat model:** SQLi, XSS, path traversal, insecure deserialization, credential logging, authorization gaps.
+- **CPU/RAM/disk:** extraction, database files, and queries can consume heavy resources.
+- **Network/secret permissions:** grant only least privilege needed to build; never supply production credentials.
+- **Result storage channels:** restrict raw databases/SARIF permissions, sanitize shared reports.
+- **Acceptance conditions:** expected modules, query suites, parse/extraction errors, scan health, and baseline.
+
+### Illustrative Directory Tree Example
+
+```text
+orders-platform/
+├── services/
+│   └── orders/
+│       ├── src/main/java/com/example/orders/
+│       │   ├── api/OrderController.java
+│       │   ├── service/OrderService.java
+│       │   └── repo/OrderQueryRepository.java
+│       ├── src/main/resources/application.yml
+│       └── build.gradle.kts
+├── shared/
+│   └── security/src/main/java/...
+├── web/
+│   ├── src/components/OrderSearch.tsx
+│   ├── package.json
+│   └── tsconfig.json
+├── settings.gradle.kts
+└── .github/workflows/security.yml
+```
+
+This is a **hypothetical repo**. The CLI commands below use a similar structure. In real usage, adjust paths/languages/builds based on the authorized repository, without creating or reading files outside your assigned task.
+
+### Two Initial Principles
+
+**First:** `--source-root` defines the boundary of extracted source; picking the wrong root can omit shared modules. **Second:** a successful build command does not guarantee the CodeQL extractor observed every necessary compile invocation. You must check **module/extractor coverage** using diagnostics or CI verification mechanisms.
+
+## 4. Installing and Identifying the CodeQL CLI Version
+
+In managed environments, the CodeQL CLI is typically provided from an **approved bundle/CLI release**, CI action, or image with a fixed version/digest. Do not include downloading binaries/query packs from untrusted sources as part of an exercise.
+
+### Pre-Scan Inspection Commands
+
+```bash
+# In a terminal with CodeQL CLI on PATH.
+codeql version
+
+# Inspect languages available in the installed CLI.
+codeql resolve languages
+
+# Inspect query packs resolvable in the environment.
+codeql resolve qlpacks
+```
+
+These commands check the current environment; **they do not prove every language and framework will be analyzed accurately**. Language support, option syntax, and query pack capabilities vary across CLI releases/installations, so inspect the help of the **pinned version**:
+
+```bash
+codeql database create --help
+codeql database analyze --help
+```
+
+### Why Record Both CLI and Packs?
+
+The CodeQL CLI/extractor version determines language syntax understanding, database extraction, and many analysis behaviors. The **query pack** determines detection logic. Analyzing the same source commit with different query packs can yield different finding counts.
+
+You should store:
+
+```yaml
+analysis_environment:
+  codeql_cli_version: "record-installed-version"
+  extractor_versions: "record-installed-versions"
+  query_pack_ref: "approved-version-or-digest"
+  source_commit: "approved-commit-sha"
+  build_tool: "Gradle or Maven with verified version"
+  operating_system: "CI-runner-image-ref"
+  scope: "approved-Java-and-TypeScript-modules"
+```
+
+This template is **conceptual metadata**, not direct CodeQL configuration. Never fill in "latest" instead of a reproducible version.
+
+## 5. Database Language: Choosing Right and Completely
+
+The CodeQL CLI accepts specific language codes. Common groups across supported CLI releases:
+
+| Group | Common Language Identifier | Points to Verify |
+|---|---|---|
+| Java/Kotlin | `java-kotlin` | Java and Kotlin sources; compiler/build mode, generated files |
+| JavaScript/TypeScript | `javascript-typescript` | JS/TS/JSX/TSX; source roots and dependencies |
+| Python | `python` | Imports, virtual environments, framework sources |
+| C# | `csharp` | Solution/build configuration and generated code |
+| Go | `go` | Modules, build tags, and packages |
+| C/C++ | `cpp` | Compile commands, native code, and builds |
+| Ruby | `ruby` | Framework models and versions |
+| Swift | `swift` | Platform/toolchain/build support |
+| Rust or other languages | Depends on current release/support | Do not guess; check `resolve languages` |
+
+**Do not assume production-grade support for every row from this table.** This is a checklist to **verify compatibility conditions** on your installed version. For example, CLI acceptance of `java-kotlin` does not mean query suites/models understand every custom Kotlin coroutine or Spring annotation.
+
+### Per-Language Databases in a Monorepo
+
+A Spring + React monorepo may require separate databases/analyses per language:
+
+```text
+analysis/
+  codeql-db-java/  → Java/Kotlin modules
+  codeql-db-js/    → JavaScript/TypeScript modules
+```
+
+These are **example path names**. Do not overwrite the Java database with the JS database; do not treat a Java scan as having checked `OrderSearch.tsx`. Aggregate according to the expected language/module inventory.
+
+## 6. Creating a Java/Spring CodeQL Database via Controlled Build
+
+Below is an illustrative sequence executed in an authorized **test Java/Gradle repository** with a compatible CodeQL CLI. Use the project's standard build script or an owner-approved command.
+
+### Step A — Identify Source Root and Build
+
+Assumptions:
+
+- The repo is a multi-module Gradle project.
+- Source contains `services/orders` and `shared/security`.
+- `./gradlew` is a trusted Gradle wrapper in the approved checkout.
+- The build needs no production credentials and calls no out-of-scope services.
+
+### Step B — Create Database
+
+```bash
+# From repository root on a POSIX runner, create a new database.
+# Use only on reviewed source and build scripts.
+codeql database create codeql-db-java \
+  --language=java-kotlin \
+  --source-root=. \
+  --command="./gradlew clean classes"
+```
+
+This is an **illustrative command following common CLI usage**, not a command guaranteed to run verbatim across every version/project. Options/modes change across releases; verify against `codeql database create --help` of your pinned CLI. Some projects use Maven or per-module builds. Releases supporting other build modes may permit alternative extraction approaches; select per your engine's guidance and **verify the amount of extracted code**.
+
+### What Happens?
+
+1. CodeQL prepares the database and extractor for `java-kotlin`.
+2. The extractor observes source/build per language and mode mechanisms.
+3. The tool generates queryable analysis data.
+4. The command completes or reports errors if build/extraction fails.
+5. The pipeline must verify **expected modules** are actually present.
+
+### When Using Maven
+
+```bash
+# Example build command only; different module layouts need adjustment.
+codeql database create codeql-db-java \
+  --language=java-kotlin \
+  --source-root=. \
+  --command="./mvnw -DskipTests compile"
+```
+
+**Do not assume disabling tests is "safe" for every repo.** That is an illustrative optimization for extraction when tests are unnecessary; for projects generating source/code from test/build plugins or relying on test setup steps, assess the impact. Never disable a mandatory security check just to create a database faster.
+
+### Avoiding Root and Build Scope Mistakes
+
+```bash
+# Needs review: command may compile only one submodule.
+codeql database create codeql-db-java \
+  --language=java-kotlin \
+  --source-root=services/orders \
+  --command="./gradlew :services:orders:classes"
+```
+
+If a finding can cross `shared/security` and `services/orders`, the paths above may miss source or cross-module models. **Do not infer from database names**; check actual source extraction.
+
+## 7. Creating a Java/Kotlin Database Properly with Monorepos and Codegen
+
+### Key Questions
+
+- Are there multiple `build.gradle.kts`/`pom.xml` files and interdependent modules?
+- Does the build command compile all required packages/targets?
+- Do annotation processors generate sources/mappers/JPA metamodels?
+- Does OpenAPI/protobuf codegen occur **before or after** the CodeQL extractor runs?
+- Are there custom compile tasks, generated Java source roots, or profiles?
+- Is Kotlin compiled during the observed build?
+- Which JDK, annotation processors, and private dependencies does the repo use?
+- Could a build cache cause compile steps to be skipped without your noticing?
+- Are there conditional modules built only when flags/environment variables are set?
+- Are there native tools/worker components outside the Java/Kotlin database?
+
+### Build Cache and Extraction
+
+CodeQL needs the opportunity to extract **expected compilation units**. If the build tool fetches cached results without actually running the compile phase needing observation, database scope may differ from expectations depending on extractor/build mode. Therefore, align build commands and cache policies with your CodeQL version; verify outputs instead of assuming `BUILD SUCCESSFUL` means extraction is complete.
+
+### Generated Code Is a Coverage Decision
+
+| Type | Examples | How to Decide |
+|---|---|---|
+| Java first-party | Controllers/services/repositories | Must be in source scope |
+| Java/Kotlin generated runtime | API stubs, serializers/mappers | Consider both generator and generated output |
+| Generated DTOs/types | Type/value wrappers | Assess risk and priority |
+| Build artifacts | `.class`, archives | Not directly the CodeQL database source target |
+| External dependency bytecode | Frameworks/libraries | Library models/dependency context, not full extracted source |
+| Custom security wrappers | `requireOwner()`, `SecureSqlHelper` | Need queries/models verifying behavior |
+
+Do not apply an unconditional `**/generated/**` exclusion just to make the database "clean" when generated runtime code contains security logic.
+
+## 8. Creating a Database for JavaScript/TypeScript
+
+For React/TypeScript frontends or Node.js, CodeQL provides the `javascript-typescript` language group. Extraction differs from traditionally compiled languages; do not blindly copy `--command="./gradlew..."` to JS.
+
+### Database Creation Example
+
+```bash
+# From repository root containing web/src; CLI supports language identifier.
+codeql database create codeql-db-js \
+  --language=javascript-typescript \
+  --source-root=.
+```
+
+For CLI versions/modes requiring different setup/builds, inspect `--help` and verify TypeScript/TSX scope was extracted. After creating the database, confirm **source roots** include `web/src`, `web/src/api`, shared packages, and in-scope JSX/TSX modules.
+
+### What to Test with React/SPA
+
+- `OrderSearch.tsx` is present in source scope.
+- `location.search` and JSON responses can be untrusted data sources.
+- `innerHTML`, `dangerouslySetInnerHTML`, and event handlers/raw HTML are sinks needing review.
+- React text interpolation generally renders safe text; do not label every `<` in JSX as XSS.
+- Are lazy-loaded routes/components analyzed from the source snapshot?
+- Is the API client in `web/src/generated` runtime code or types-only?
+- Does a monorepo with multiple `package.json` files and npm/pnpm workspaces need an appropriate root?
+- Do other client-side sinks beyond browser HTML—such as URL navigation, `window.open`, logs, or local storage—have matching queries/models?
+
+**Having TypeScript files in the database does not prove a browser route can reach the sink.** When DOM behavior must be confirmed, supplement with browser tests/ZAP on staging.
+
+## 9. Diagnosing Database Health and Coverage
+
+After `database create`, treat the database as an **output that must be verified**, not merely an existing directory.
+
+### Layered Checks
+
+| Layer | Check | If Failed |
+|---|---|---|
+| Source snapshot | Commit/branch and worktree match | Do not attach results to another PR |
+| Language | Expected `java-kotlin`, `javascript-typescript` | `COVERAGE_GAP` |
+| Build/extraction | Did build run and extractor avoid failing? | `SCAN_FAILED/INCOMPLETE` |
+| Modules/packages | Are `orders`, `shared/security`, `web` in analysis scope? | `SCAN_INCOMPLETE` |
+| Files/symbols | Are controllers, services, query helpers, DOM components represented? | Investigate source root/build/globs |
+| Queries | Did packs resolve and suite run completely? | `SCAN_FAILED/INCOMPLETE` |
+| Output | Is SARIF/schema parseable, run/query metadata valid? | `REPORT_UNVERIFIED` |
+| Reporting | Are secrets filtered and artifact permissions restricted? | `PUBLICATION_BLOCKED` |
+
+### Signals to Record
+
+- CodeQL CLI version, extractor version, language ID.
+- Create command/mode and build exit status.
+- Number of verified modules/symbols/source files in scope; measurement method defined per tool version.
+- Warnings/errors regarding parsers, compilation, dependencies.
+- Query pack ref, suite, and number of queries actually executed.
+- Query timeouts, out-of-memory, or skipped queries.
+- Commit/source root, build toolchain, OS/runner image.
+- Database size/status and SARIF handled per restricted workflow.
+- Finding count, **though 0 never replaces other health signals**.
+
+**Do not assume a CodeQL command emits identical diagnostic fields across all versions.** CI integrations must pin CLI/formats and test failure modes to know which signals indicate missing extraction.
+
+## 10. How Do Query, Query Pack, and Query Suite Differ?
+
+A **CodeQL query** is a program that queries the code model. A **query pack** bundles one or more queries along with metadata/dependencies. A **query suite** selects a set of queries for a purpose, such as a security-focused set.
+
+| Concept | Purpose | Risk if Misunderstood |
+|---|---|---|
+| **Query file `.ql`** | Performs a specific analysis/detection | One query does not cover every CWE |
+| **Query pack** | Organizes/versions query sets and dependencies | Changing version alters alerts |
+| **Query suite `.qls`** | Selects which set of queries runs | Suite lacks required query despite complete DB |
+| **Library pack/model** | Provides dataflow logic/framework helpers | Missing model for custom wrapper causes FP/FN |
+| **SARIF rule metadata** | Describes the query that emitted a finding | Not proof of exploitability |
+
+### Practical Query Categories
+
+- Raw SQL/dynamic query injection.
+- XSS and unsafe DOM/templating data flows.
+- Path traversal/file handling.
+- SSRF/URL construction.
+- Insecure deserialization/XML parsing.
+- Credential/secret exposure via logs.
+- Cryptography/API misuse.
+- Framework-specific security configuration patterns.
+- Certain authorization heuristics where queries/models apply.
+
+**Never claim default CodeQL query suites automatically find all BOLA bugs:** object/tenant authorization depends on business invariants that generic static queries rarely know. Code review and API/DAST tests using a permissions matrix are required.
+
+### Security Suite vs. Extended/Custom
+
+A security-focused default suite may balance **signal and noise**; an extended suite may yield extra findings while increasing runtime/false positives. Custom query sets model internal frameworks if the team can maintain them.
+
+Every decision should specify:
+
+- In-scope risk categories.
+- Mandatory rule/query IDs.
+- Dataflow/model assumptions.
+- Expected time budget.
+- Positive/negative regression fixtures.
+- Owner when upgrading packs or modifying sanitizer models.
+
+Do not judge a "good query suite" merely by **maximizing the number of queries**.
+
+## 11. Running Database Analysis with `codeql database analyze`
+
+Once the database is created and its scope verified, run analysis using the **selected query suite**.
+
+### Java/Kotlin Example
+
+```bash
+# Query suite referenced via query pack; name and path
+# must resolve under the installed CodeQL version.
+codeql database analyze codeql-db-java \
+  'codeql/java-queries:codeql-suites/java-security-extended.qls' \
+  --format=sarif-latest \
+  --output=restricted-codeql-java.sarif
+```
+
+### JavaScript/TypeScript Example
+
+```bash
+codeql database analyze codeql-db-js \
+  'codeql/javascript-queries:codeql-suites/javascript-security-extended.qls' \
+  --format=sarif-latest \
+  --output=restricted-codeql-js.sarif
+```
+
+**Version note:** The package paths/suites above are **examples of CLI syntax and query pack references**, not a guarantee that every installation shares the exact names/paths. Before using, run `codeql resolve qlpacks`, consult docs/help for your pinned CLI/query pack version, and select a **query suite actually present**. For custom queries, use paths/packs reviewed by the team.
+
+### Meaning of Each Part
+
+- `codeql database analyze`: runs selected queries against an existing database.
+- `codeql-db-java` / `codeql-db-js`: database paths, not business services/databases.
+- `codeql/java-queries:...`: resolvable pack/query path or suite name.
+- `--format=sarif-latest`: outputs SARIF in the format provided by the CLI; pipelines needing a stable schema must verify version and consumer requirements.
+- `--output=...`: writes the result file, which may contain sensitive source data.
+
+### When to Use CSV?
+
+The CodeQL CLI can support exporting other formats in certain modes/versions. **SARIF is better suited for code scanning** because it holds rules, locations, messages, and optionally codeflows. Tabular/CSV output can help during query research, but should not replace security metadata when triaging a source-to-sink path.
+
+## 12. `database analyze` Differs from Running a Single Query
+
+During an alert investigation, a developer may want to test one specific query; in a CI gate, teams typically use an **approved suite**.
+
+### Distinguishing Purposes
+
+| Need | Reasonable Choice | What to Remember |
+|---|---|---|
+| Full security scan | `database analyze` + approved suite/pack | Verify full query suite and coverage |
+| Triage a single rule | Analyze one query or select matching query | Do not call targeted results a full scan |
+| Developing custom queries | Compile/test/run per CodeQL QL workflow | Query correctness and negative controls |
+| Comparing rule versions | Run same database snapshot with different packs | Distinguish `NEW_BY_RULE` from code changes |
+| Comparing code versions | Run same suite on compatible databases | Check build, language, extraction |
+| CI policy | Analyze → SARIF → normalize → triage/gate | Scanner exit 0 does not equal policy PASS |
+
+The CodeQL CLI includes separate commands for `query compile`/`query run` and handling raw query results (such as BQRS) during query development. For beginners, **do not start with query authoring** before mastering `database create`, `database analyze`, and reading SARIF.
+
+### Metadata in `.ql`
+
+Some security queries carry metadata for identification, query kind, precision, or info helping consumers classify results. Tags like `@kind problem` and `@kind path-problem` indicate the **type of result produced**, not that every finding has a complete exploit path. Query **security severity/precision** differs from the **final risk priority** after triage.
+
+## 13. What Is SARIF and Why Read Its Structure?
+
+**SARIF** (Static Analysis Results Interchange Format) is an interchange format for static analysis results; code scanning tools can ingest and display findings. CodeQL can typically export SARIF showing rules, locations, and codeflows.
+
+### Conceptual Structure
+
+```text
+SARIF file
+  version
+  runs[]
+    tool
+      driver
+        name
+        rules[]
+    artifacts[]                     (depends on output)
+    results[]
+      ruleId
+      level
+      message
+      locations[]
+      codeFlows[]                    (if query produces paths)
+      relatedLocations[]             (depends on query)
+      partialFingerprints            (depends on producer)
+      properties                     (depends on query)
+```
+
+**Do not assume every SARIF includes all these fields.** `codeFlows`, `relatedLocations`, `properties`, and fingerprints may be absent in individual results. Consumers must validate schema and handle optional fields without crashing or fabricating conclusions when missing.
+
+### Meaning of Common Fields
+
+| Field | Role During Triage | Limitations |
+|---|---|---|
+| `runs[].tool.driver.name` | Scanner/report producer | Does not prove which queries ran without a manifest |
+| `rules[].id` | Rule/query identity | Rule ID can change when packs upgrade |
+| `rules[].shortDescription` | Explains issue class | Not exploit proof on its own |
+| `results[].ruleId` | Links finding to rule | Must map via rules metadata |
+| `results[].level` | Tool-assigned alert level | Does not replace risk assessment |
+| `results[].message.text` | Suspected issue | May contain sensitive data/source |
+| `results[].locations` | Source file and line/region | Sink/detection location is not necessarily the entry point |
+| `results[].codeFlows` | Data path steps when present | Requires inspecting models, guards, runtime |
+| `results[].partialFingerprints` | Aids alert correlation across scans | Not strictly immutable; must not hold secrets |
+| `artifacts[]` | Metadata on files/locations | May disclose repo structure |
+
+## 14. Minimal SARIF Example to Practice Reading
+
+This is **illustrative JSON**, not SARIF from an actual CodeQL run. It depicts a query detecting SQL string construction from untrusted data.
+
+```json
+{
+  "version": "2.1.0",
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "CodeQL",
+          "rules": [
+            {
+              "id": "java/example-sql-injection",
+              "shortDescription": {
+                "text": "Possible SQL injection"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "java/example-sql-injection",
+          "level": "error",
+          "message": {
+            "text": "Untrusted input reaches dynamic SQL construction."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "services/orders/src/main/java/OrderSearch.java"
+                },
+                "region": {
+                  "startLine": 25
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Note:** The rule ID is fictional, and line numbers and code paths are synthetic data. Real SARIF can contain many more fields, including codeflow paths and query pack metadata. Do not alter/use the example `$schema` as compatibility confirmation for deployed tools; consumers must validate against the SARIF specification and actual outputs.
+
+### Step-by-Step Result Reading Workflow
+
+1. Identify the `run`, tool, and snapshot in the manifest.
+2. Extract `ruleId` and look up the corresponding rule/query metadata.
+3. Read the message and severity/precision without assuming exploitability.
+4. Inspect which point in source `locations` refers to.
+5. If `codeFlows` exist, trace each step: source → transformations → sink.
+6. Look for validation, sanitization, authorization, or trusted constants along the steps.
+7. Verify whether build/extraction reflects executed code.
+8. Check false positive assumptions and safe reproduction conditions.
+9. Assign owner, artifact ref, confidence, and triage state.
+10. After fixing, re-run analysis on the right profile and regression tests.
+
+## 15. Reading Codeflow Instead of Only the Underlined Line
+
+A **path-problem** can help reviewers see data propagation steps. Example:
+
+```text
+SOURCE:
+  OrderController.search(@RequestParam String q)
+      q is controlled via HTTP query
+
+PROPAGATION:
+  OrderController.search(q)
+      → OrderSearchService.find(q)
+      → LegacyQueryHelper.createQuery(q)
+
+SINK:
+  JdbcTemplate.queryForList(dynamicSql)
+      dynamicSql contains query string directly concatenating q
+
+POTENTIAL CONTROL:
+  Is there type/schema validation?
+  Are SQL values passed via placeholders?
+  Is helper trusted only by assumption?
+  Is route reachable with current security config?
+```
+
+This is a **conceptual path**, not an actual CodeQL log. When a query displays a codeflow, inspect:
+
+- **Source:** does input originate from caller/HTTP/request/queue or previously stored data?
+- **Propagation:** via string builders, functions, fields, collections, deserializers, wrappers?
+- **Barrier/sanitizer:** is the control for the **right vulnerability class**? HTML encoding is not SQL sanitization.
+- **Sink:** does the API actually interpret the string as code/query/HTML/path?
+- **Context:** do parameter binding, template autoescaping, or framework behavior prevent the vulnerability?
+- **Reachability:** are the route, role, feature flag, and deploy path actually active?
+- **Confidence:** does the CodeQL model truly understand custom wrappers or only approximate them?
+
+### A Common Misconception
+
+"CodeQL shows a codeflow from `q` to `jdbc.queryForList`, so SQLi is definitely exploitable." Not necessarily. The query along the path may already be parameterized, input may only go into a data argument, or the detector may lack a model for a safe wrapper. Read the **exact API overload and how SQL is constructed**, not just the method name.
+
+## 16. Java/Spring Practice: Finding Raw SQL vs. Parameter Binding
+
+Assume in an **isolated lab repo**, an order search API receives `q` from a query parameter. We create two implementations with the same business logic: one deliberately builds the SQL statement via string concatenation, and one uses a prepared statement.
+
+### 16.1. Unsafe Version — For SAST Fixture Use Only
+
+```java
+// LAB ONLY - do not deploy this endpoint to environments with real data.
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import java.util.List;
+import java.util.Map;
+
+@RestController
+class UnsafeOrderSearchController {
+    private final JdbcTemplate jdbc;
+
+    UnsafeOrderSearchController(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @GetMapping("/lab/unsafe-orders")
+    List<Map<String, Object>> search(@RequestParam String q) {
+        String sql = "SELECT id, name FROM orders WHERE name = '" + q + "'";
+        return jdbc.queryForList(sql);
+    }
+}
+```
+
+**Security invariant:** HTTP input is data and must not form SQL syntax. Above, `q` participates directly in the SQL statement; if the query executes with arbitrary SQL semantics, that is the root cause to fix.
+
+### 16.2. Safe Version — Values Are Bound
+
+```java
+// Real apps also require authorization, pagination, and input limits.
+@RestController
+class SafeOrderSearchController {
+    private final JdbcTemplate jdbc;
+
+    SafeOrderSearchController(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @GetMapping("/lab/safe-orders")
+    List<Map<String, Object>> search(@RequestParam String q) {
+        return jdbc.queryForList(
+            "SELECT id, name FROM orders WHERE name = ?",
+            q
+        );
+    }
+}
+```
+
+**Why are they different?** The value `q` becomes a data parameter of the prepared query rather than part of the SQL statement. This addresses the SQL injection root cause for the **value** parameter in this example. Dynamic column names/sort directions still require allowlisting identifiers from server-controlled constants; placeholders cannot bind arbitrary SQL identifiers.
+
+### 16.3. When Source and Sink Span Multiple Files
+
+```java
+// Controller: HTTP source
+@GetMapping("/lab/search")
+List<Map<String, Object>> search(@RequestParam String q) {
+    return service.search(q);
+}
+
+// Service: forwarded through internal helper
+List<Map<String, Object>> search(String queryText) {
+    return legacyHelper.searchByName(queryText);
+}
+
+// LegacyHelper: sink in another file/library
+List<Map<String, Object>> searchByName(String input) {
+    return jdbc.queryForList(
+        "SELECT id FROM orders WHERE name = '" + input + "'"
+    );
+}
+```
+
+This is a **logic excerpt**, not a complete Java file: class fields, constructors, imports, and class names are supplied by the lab. Its goal is testing **interprocedural and cross-module dataflow modeling**.
+
+### 16.4. Analysis Expectations
+
+| Case | Expected Data | Interpretation |
+|---|---|---|
+| `UNSAFE_DIRECT` | Query likely flags raw SQL sink with HTTP source | Triage true/false positive via codeflow |
+| `SAFE_BOUND` | No confirmed SQLi since `q` is bound | If flagged, inspect model/overload |
+| `UNSAFE_CROSS_FUNCTION` | Appropriately modeled query finds path via helper | If unreported, check coverage/model/query |
+| `NON_REACHABLE_LAB` | Source exists only in fixture, not deployed | Do not call it an exploitable production bug |
+| `BUILD_FAILURE` | Helper was not extracted | `SCAN_INCOMPLETE`, not a true negative |
+
+**Do not use CodeQL to prove an actual payload ran against a database.** SAST provides code-path evidence; runtime verification, if needed, belongs in authorized staging with synthetic data without harming live systems.
+
+## 17. Pre/Post-Fix Testing and Negative Controls
+
+A solid CodeQL measurement requires at least three components:
+
+- **Positive control:** an intentionally created vulnerable path; the query must detect it or the team must explicitly document the limitation.
+- **Negative control:** the same input reaching a safe API (bound parameter); the query must not assume injection merely because data is untrusted.
+- **Failure control:** build/extraction misses a module or queries fail to run; the pipeline must detect missing coverage.
+
+### Test Matrix
+
+| Test | Fixture | Expected Observation | Status When Wrong |
+|---|---|---|---|
+| `QL-01` | Controller concatenates `q` into SQL string | Raw SQL path detected if query/model supports | Investigate rule/scope/model |
+| `QL-02` | JdbcTemplate binds `?` with `q` | No confirmed SQLi | Triage false positive |
+| `QL-03` | Source → service → helper → SQL | Dataflow traverses wrapper if modeled | Coverage gap or false negative |
+| `QL-04` | Helper file outside extracted modules | Gate detects missing module | `SCAN_INCOMPLETE` |
+| `QL-05` | Query suite lacks SQLi detector | Report metadata reflects missing detector | `RULE_COVERAGE_GAP` |
+| `QL-06` | Scanner SARIF unparseable | Reporter/gate fails closed | `REPORT_UNVERIFIED` |
+| `QL-07` | Fix replaces concat with bind parameter | SAST path gone and regression test PASS | Only after verifying exact artifact |
+| `QL-08` | Disable SQLi query then rescan | Gate catches query profile change | Do not auto-mark FIXED |
+
+### Do Not "Fix" Bugs by Banning All Quotes
+
+If business logic permits product names containing apostrophes, stripping characters from input corrupts data without changing the nature of raw SQL construction. Use prepared statements, test valid data, and enforce type/length contracts.
+
+### Layered Regression
+
+1. Unit test query builders/repositories with synthetic text containing valid special characters.
+2. Integration test verifying parameters do not alter SQL structure and results match fixtures.
+3. Run CodeQL/Semgrep SAST on the post-fix commit, confirming rule/profile/coverage.
+4. If the endpoint runs in staging, API tests confirm ALLOW behavior and error states; DAST only when authorized and free of side effects.
+5. Record artifact digest, expected/actual, and owner before moving the finding to `FIXED_VERIFIED`.
+
+## 18. Reading CodeQL Findings with a Consistent Triage Process
+
+A good alert should be translated from a **scanner identifier** into an **actionable security issue**, not just pasted into a ticket.
+
+### Triage Ticket Template
+
+```yaml
+finding_id: "SEC-ORDER-017"
+tool: CodeQL
+rule_id: "java/example-sql-injection"
+report_type: SARIF
+service: orders-api
+source_commit: "approved-source-sha"
+database_ref: "restricted-codeql-db-ref"
+query_pack_ref: "approved-security-suite-ref"
+environment: "source-analysis"
+source: "HTTP_QUERY_PARAMETER"
+sink: "RAW_SQL_EXECUTION"
+path_summary: "controller -> service -> repository"
+risk: "NEEDS_CONTEXT"
+confidence: "NEEDS_VERIFICATION"
+state: "NEEDS_VERIFICATION"
+owner: "orders-team"
+restricted_evidence_ref: "EV-RESTRICTED-017"
+```
+
+**This is a hypothetical finding**, not an actual scan result; the rule ID is also illustrative. Never fill in source/sink/risk/confidence as fact if SARIF did not supply them or the reviewer has not verified them.
+
+### Verifying with Six Questions
+
+1. **Did the tool and suite actually run?** Are database source/build/queries right?
+2. **Is the source untrusted?** Request parameter, body, headers, serialized event, or trusted constant?
+3. **How does the sink interpret data?** SQL string, HTML parser, process builder, file path, or URL fetch?
+4. **Is there a context-appropriate control?** Prepared statement, strict allowlist, contextual encoding, trusted sanitizer, or authorization guard?
+5. **Is the code path reachable?** Route, permissions, feature flags, runtime config, and affected artifact?
+6. **Is there a test proving violation/fix?** Synthetic fixtures and expected/actual checks, not merely a vanished alert?
+
+### Recommended Statuses
+
+| Status | Meaning | Conditions |
+|---|---|---|
+| `DETECTED` | Query emitted a result | Untriaged |
+| `NEEDS_VERIFICATION` | Missing evidence/context | Has owner and open questions |
+| `CONFIRMED` | Evidence proves invariant violation | Clear root cause and impact |
+| `FALSE_POSITIVE` | Alert does not indicate a bug in reviewed context | Has rationale and evidence |
+| `MITIGATED` | Risk reduced by compensating control | Root cause not assumed fixed |
+| `FIX_CANDIDATE` | Patch prepared/deployed | Needs regression |
+| `FIXED_VERIFIED` | Fix and checks on exact artifact/scope pass | Has test evidence |
+| `ACCEPTED_RISK` | Risk accepted for a limited time | Must have approval, scope, expiry |
+| `REOPENED` | Issue recurred | Triage as regression |
+| `SCAN_INCOMPLETE` | Measurement lacked full scope | Must not be treated as "0 findings" |
+
+**False positive differs from accepted risk.** A false positive is proven not to be a vulnerability in the current context; accepted risk acknowledges the risk remains while the organization temporarily accepts it per process.
+
+## 19. Common Sources of False Positives in CodeQL Analysis
+
+### 19.1. Query Sees a Source, But Actual Sink Is Parameterized
+
+CodeQL may report a SQL-related dataflow path when the application actually separates input from SQL syntax via a verified overload/abstraction. Inspect **the parameters passed to the API**, not just the method name.
+
+### 19.2. Sanitizer Matches the Vulnerability Class, Yet Is Unmodeled
+
+The app has a helper that only accepts same-origin URLs or escapes HTML for the exact context. If the query/model does not understand the helper, the tool may alert even though input never reaches the sink dangerously. Read the helper's code and tests before suppressing.
+
+### 19.3. Trusted Constants and Fixtures
+
+A sink like `innerHTML`/raw SQL builder using a strictly server-defined constant may be a pattern worth reviewing, yet lacks an attacker-controlled source. If no runtime path uses user input, actual severity differs from the raw alert.
+
+### 19.4. Branch Unreachable in the Current Artifact
+
+Code compiled under another profile, disabled by a feature flag, or an unexposed route. Do not consider it permanently safe; record conditions and triggers to re-evaluate when config/routes change.
+
+### 19.5. Inaccurate Framework or Library Model
+
+Queries may see dataflow too broadly or too narrowly due to custom dependency injection, ORM wrappers, reactive flows, or generated code. Clearly record **model limitations** during triage.
+
+### Rules for Handling False Positives
+
+- Never mark `FALSE_POSITIVE` merely because a developer says "not exploitable."
+- Document source/sink, transformations, reachability conditions, and effective controls.
+- Require code review and, when needed, unit/integration/browser tests.
+- Suppress narrowly by finding/rule/path with rationale and review expiration.
+- Re-evaluate whenever framework/query versions or configs change.
+- Never disable an entire CWE category just to clean up a dashboard.
+
+## 20. Common Causes of False Negatives
+
+A query reporting no findings can still miss real bugs because of:
+
+- **Build/extraction missing source:** Java/Kotlin submodule or generated code absent from database.
+- **Wrong language or query suite:** JS/TS database lacking dangerous DOM queries.
+- **Unrecognized wrapper:** custom `RawQueryExecutor` hides the real SQL sink.
+- **Different data source:** input arrives from queue, file, persisted record, or webhook while query only models HTTP.
+- **Different sanitizer behavior:** model assumes helper is safe while implementation has a bypass branch.
+- **Control-flow complexity:** reflection, dynamic invocation, runtime configuration, plugin architecture.
+- **Generated source omitted:** security code only appears post-build.
+- **Framework/version drift:** query pack does not yet know a new API/library.
+- **Only PR file scope:** source/sink lies outside changed files.
+- **Timeout or query failure:** job outputs results while missing a subset of queries.
+- **Tool intentionally limits analysis:** an issue class lies outside the suite's semantics.
+
+### Turning Runtime Incidents Back into Stronger Detectors
+
+When an API test or ZAP catches a bug while CodeQL stays silent:
+
+1. Confirm the finding with a controlled test in a valid environment.
+2. Locate the corresponding source, sink, route, and artifact.
+3. Confirm the code is in the database and the query suite actually ran.
+4. If source was absent, fix extraction/coverage.
+5. If queries/models were missing, add custom models/rules or supplement with Semgrep/integration tests.
+6. Add positive/negative fixtures to guard the detector change.
+7. Document a **known limitation** if safe modeling is not yet possible.
+8. Never use CodeQL's silence to dismiss verified runtime evidence.
+
+**No single scanner proves an application has no vulnerabilities of any kind.** SAST and DAST inspect different layers, and code review remains vital for authorization logic or domain-specific business conditions.
+
+## 21. When to Write Custom Queries/Models and When Not to Rush
+
+A system with a homegrown framework or many wrappers may need custom queries. However, **query authorship** is a distinct engineering effort with a lifecycle like production code.
+
+### Signs Custom CodeQL Modeling Should Be Considered
+
+- HTTP sources enter via a proprietary annotation/framework adapter.
+- Internal ORM/query builders assemble SQL strings while default queries miss the sink.
+- Authorization guards have many overloads not modeled as desired.
+- Data arrives from queues/webhooks unrecognized by the suite.
+- HTML content is sanitized by a custom policy, requiring context-aware FP reduction.
+- A shared library exhibits recurring unsafe usage patterns.
+- A verified incident proves default queries missed a source-sink path.
+
+### Detector Change Workflow
+
+```mermaid
+flowchart TD
+    A["Runtime incident / code review gap"] --> B["Reproduce synthetic source-sink"]
+    B --> C["Confirm database/extraction coverage"]
+    C --> D["Choose query/model strategy"]
+    D --> E["Write/test positive and negative fixtures"]
+    E --> F["Run on approved snapshot"]
+    F --> G{"FP/FN + performance acceptable?"}
+    G -->|No| D
+    G -->|Yes| H["Review, version and add to query pack"]
+    H --> I["Baseline migration + CI monitoring"]
+```
+
+### Distinguishing Query Logic from Framework Models
+
+- **Query:** finds structural/dataflow issues via expressions and rule logic.
+- **Source/sink/sanitizer model:** explains how specific APIs/frameworks affect data flows.
+- **Query pack:** versions and distributes that logic.
+- **Suite:** selects which queries run in a profile.
+
+When modifying models, alert counts may rise or fall without code changes. Report `NEW_BY_DETECTOR` or `QUERY_MODEL_CHANGE` where appropriate, rather than blaming the latest PR.
+
+### Do Not Start with Customization When…
+
+- The build has not extracted sufficient Java/Kotlin source.
+- The query pack was not downloaded/selected properly.
+- Tool version mismatches language syntax.
+- Workspace/monorepo source roots are wrong.
+- Report consumers strip codeFlows/results.
+- The scanner lacks access/conditions to analyze the module.
+
+**Fix the foundation before writing new queries** to avoid investing in a detector that never runs on the needed target.
+
+## 22. Reading SARIF via Safe Derived Reports
+
+In CI, not everyone viewing a dashboard needs raw SARIF containing source paths, code snippets, or dataflows. A **sanitized summary** can preserve counts by query ID and severity without copying raw evidence.
+
+### Allowlist Principle
+
+**Allowed to export:** internal schema version, tool name, format-validated query ID, level within approved set, finding count, service ID/commit digest provided by trusted CI.
+
+**Do not export by default:** `message.text`, `locations`, `codeFlows`, `artifacts`, raw `properties`, unknown JSON fields, HTTP traces, strings containing credentials, source snippets.
+
+### Illustrative Python Code — Statistics Aggregation Only
+
+```python
+# summarize_codeql_sarif.py
+# Read SARIF only from authorized jobs; do not print raw findings.
+# In real CI: validate schema, limit file size, use restricted storage.
+
+import json
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+RULE_ID = re.compile(r"[A-Za-z0-9._:/-]{1,180}")
+LEVELS = {"error", "warning", "note", "none"}
+
+def summarize(data):
+    if not isinstance(data, dict) or data.get("version") != "2.1.0":
+        raise ValueError("Unsupported SARIF version")
+
+    runs = data.get("runs")
+    if not isinstance(runs, list) or not runs:
+        raise ValueError("Missing SARIF runs")
+
+    counts = Counter()
+
+    for run in runs:
+        if not isinstance(run, dict):
+            raise ValueError("Invalid SARIF run")
+
+        tool = run.get("tool")
+        driver = tool.get("driver") if isinstance(tool, dict) else None
+        if not isinstance(driver, dict):
+            raise ValueError("Missing tool driver")
+        if driver.get("name") != "CodeQL":
+            raise ValueError("Unexpected SARIF producer")
+
+        results = run.get("results")
+        if not isinstance(results, list):
+            raise ValueError("Missing results array")
+
+        for result in results:
+            if not isinstance(result, dict):
+                raise ValueError("Invalid result")
+            rule_id = result.get("ruleId")
+            level = result.get("level", "warning")
+
+            if (
+                not isinstance(rule_id, str)
+                or not RULE_ID.fullmatch(rule_id)
+                or level not in LEVELS
+            ):
+                raise ValueError("Unsafe or unknown summary field")
+
+            counts[(rule_id, level)] += 1
+
+    return {
+        "schema_version": "sanitized-codeql-counts-v1",
+        "source_type": "CodeQL-SARIF",
+        "groups": [
+            {"rule_id": rule, "level": level, "count": count}
+            for (rule, level), count in sorted(counts.items())
+        ],
+    }
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: summarize_codeql_sarif.py INPUT.sarif")
+    raw = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    output = summarize(raw)
+    print(json.dumps(output, ensure_ascii=False, indent=2))
+
+if __name__ == "__main__":
+    main()
+```
+
+### Example Output
+
+```json
+{
+  "schema_version": "sanitized-codeql-counts-v1",
+  "source_type": "CodeQL-SARIF",
+  "groups": [
+    {
+      "rule_id": "java/example-sql-injection",
+      "level": "error",
+      "count": 1
+    }
+  ]
+}
+```
+
+**Mandatory Limitations to Understand:**
+
+- This code is only an **offline illustration**, not a production SARIF parser. It assumes `ruleId` and `level` fit an allowlistable shape; many valid outputs carry other metadata and require version-matched schema adapters.
+- Missing `level` is defaulted to `warning` **for summary example purposes**; do not use this default to compute official risk severity.
+- A count-based summary **lacks scan health/coverage**. If CodeQL extracted too few modules or skipped queries, a count of 0 remains meaningless.
+- Query IDs/locations may reveal internal details; export only IDs in an approved set or map to team-approved categories when sharing externally.
+- Do not dump raw SARIF into tool logs on parse failure. If parsing fails, block publication and keep the restricted artifact for investigation.
+- Do not rely on count statistics to mark confirmed/false positive/fixed; canonical findings and separate triage are required.
+
+## 23. Normalizing Findings from SARIF for Governance Systems
+
+A report can have multiple `runs`/`results`. Two different scanners/queries may detect the **same root cause**, or one query may emit multiple alerts across multiple source paths.
+
+### Recommended Fields in a Canonical Finding
+
+| Field | Purpose |
+|---|---|
+| `canonical_finding_id` | Line-number-independent tracking |
+| `tool/query_id` | Trace rule and query version |
+| `cwe/category` | Root-cause grouping |
+| `service/module` | Owner and fix location |
+| `source/sink class` | Root-cause model |
+| `artifact_ref` | Inspected commit/deploy digest |
+| `codeflow_ref` | Reference only to restricted evidence |
+| `first_seen/last_verified` | Track age and progress |
+| `triage_state` | Confirmed/FP/needs verification |
+| `risk/confidence` | Prioritize by reality |
+| `owner/target_date` | Remediation and SLA |
+| `waiver_ref` | Time-bound exception if any |
+| `regression_tests` | Closure criteria for fixed |
+
+### Deduplicating by Essence
+
+- One SQLi in the same helper reported by both Semgrep and CodeQL → **one root cause**, multiple tool evidences.
+- One unsafe helper called by three APIs with three exposure levels → same root cause, yet **must preserve entry paths/roles** to triage impact.
+- A CodeQL rule changes ID → alert might look new; requires a reviewed migration map.
+- Code lines shift → line-number-only fingerprints create duplicates.
+- Raw URLs/sessions/PII must never be used directly as canonical IDs.
+
+**The count of SARIF results is neither the number of independent vulnerabilities nor the remediation task backlog.** Normalization and clear ownership are required.
+
+## 24. CodeQL in CI/CD: Separating Build, Analyze, and Policy Gate
+
+A sound CI process must **fail explicitly** when build/extraction or report parsing fails; never simply run CodeQL, upload SARIF, and rely wholly on a single job's status color.
+
+### Pipeline Model
+
+```mermaid
+flowchart LR
+    A["Protected commit / PR head"] --> B["Checkout + tool/version checks"]
+    B --> C["CodeQL database create + build/extract"]
+    C --> D{"Database/extraction health"}
+    D -->|Fail| X["SCAN_FAILED / INCOMPLETE"]
+    D -->|Pass| E["Approved query suites analyze"]
+    E --> F["SARIF schema + query health"]
+    F --> G["Sanitize + normalize + baseline"]
+    G --> H{"Policy & publication gate"}
+    H -->|PASS| I["Protected status check"]
+    H -->|BLOCK| J["Fix, verify, rerun"]
+    H -->|REVIEW| K["Authorized reviewer"]
+```
+
+### GitHub Actions Skeleton
+
+```yaml
+# STRUCTURAL ILLUSTRATION ONLY, DO NOT COPY-PASTE AS A REAL QUALITY GATE.
+name: codeql-database-review
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze-java:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout trusted source snapshot
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify approved CodeQL installation
+        run: |
+          # Runner must be provisioned with approved CLI + query pack.
+          # This step fails if codeql is not on PATH.
+          codeql version
+
+      - name: Create Java/Kotlin CodeQL database
+        run: |
+          codeql database create codeql-db-java \
+            --language=java-kotlin \
+            --source-root=. \
+            --command="./gradlew clean classes"
+
+      - name: Analyze with reviewed security suite
+        run: |
+          mkdir -p restricted-results
+          codeql database analyze codeql-db-java \
+            'codeql/java-queries:codeql-suites/java-security-extended.qls' \
+            --format=sarif-latest \
+            --output=restricted-results/codeql-java.sarif
+
+      - name: Verify a report exists
+        run: |
+          test -s restricted-results/codeql-java.sarif
+
+      - name: Placeholder for coverage, triage and publication gates
+        run: |
+          # TODO: perform schema validation, extraction health,
+          # query inventory, source-module coverage, and policy evaluation.
+          # This is NOT a complete security gate step.
+          echo "Full security gate requires implementation"
+```
+
+### What This Workflow Does Not Do Yet
+
+- **Does not install CodeQL CLI** or pin immutable CLI/query packs; `codeql version` will fail if the runner is unprovisioned. This is more honest than an `echo` pretending a scan occurred.
+- `actions/checkout@v4` is not pinned to an immutable commit SHA per supply-chain policy.
+- Lacks proper JDK/Gradle setup, private dependency handling, and cache policy.
+- Does not run a JavaScript/TypeScript database, shared modules, or query suites beyond the example.
+- Does not verify source extraction, compiler diagnostics, query counts, and SARIF schema.
+- Does not normalize findings against baseline, confidence, exceptions, and risk policy.
+- Lacks a **publication gate** for raw SARIF/code snippets.
+- Is not configured as a required status check on a protected branch.
+- Contains no ZAP DAST or API/authorization regression tests.
+
+**Do not treat `test -s restricted-results/codeql-java.sarif` passing as proof all source was analyzed.** It only checks the file exists and is non-empty.
+
+### Rules When Running on Untrusted PRs
+
+PR build scripts can execute code. Never place high-privilege credentials, signing keys, or production tokens into the build/extraction environment of untrusted code. Separate scan job permissions from upload/publish permissions; apply least privilege and review CI platform event triggers/permissions.
+
+## 25. Scan Integrity and Quality Gates Must Precede Alert Counting
+
+### Two Gate Tiers
+
+**Tier 1 — Mandatory: Inspection Quality**
+
+- Expected languages/modules were extracted.
+- Build/extractor and query suite completed cleanly, with no critical errors ignored.
+- Database holds the right source snapshot and is not stale.
+- SARIF parses cleanly and rule/query metadata match expected versions.
+- Diagnostics/rules/exclusions do not leave unexpected blind spots.
+- Reports are sanitized and shared only within authorized permissions.
+
+**Tier 2 — Security Policy**
+
+- Any new confirmed HIGH/CRITICAL finding violating policy?
+- Any regression of a previously fixed finding?
+- Any existing confirmed critical exceeding SLA, impacting release?
+- Any `needs verification` finding past triage deadline?
+- Any expired false-positive suppression or risk waiver?
+- Any sensitive code paths requiring supplementary DAST/API validation?
+
+### Decision Examples
+
+| Scenario | Conclusion | Action |
+|---|---|---|
+| CodeQL database create fails | `SCAN_FAILED` | Fix build/extraction |
+| Tool exits 0 yet misses `shared/security` | `SCAN_INCOMPLETE` | Expand scope/check modules |
+| Java/Kotlin scanned yet TS frontend omitted | `COVERAGE_GAP` | Create JS/TS database if required |
+| Query suite fails to resolve | `SCAN_FAILED` | Pin/install right query pack |
+| SARIF unparseable | `REPORT_UNVERIFIED` | Do not publish, investigate restricted |
+| New confirmed SQLi, risk HIGH | `BLOCK` | Fix with parameter binding, retest |
+| Alert on trusted constant, with FP evidence | `FP_WITH_REVIEW` | Narrow, time-bound suppression |
+| Old finding vanished because module dropped | `NOT_REOBSERVED` | Do not close FIXED |
+| Waiver expired | `REVIEW/BLOCK` per policy | Do not auto-renew |
+| ZAP saw only login page | `DAST_INCOMPLETE` | Fix test identity and journey |
+| Scope/rules/health pass, no gate violations | `PASS_WITHIN_SCOPE` | Proceed per workflow |
+
+Not every "0 findings" counts as success; first prove **meaningful checks actually ran**.
+
+## 26. Comparing CodeQL with Semgrep and OWASP ZAP
+
+| Dimension | CodeQL | Semgrep | OWASP ZAP |
+|---|---|---|---|
+| Method | SAST on code database/model | SAST pattern/taint rules by engine/config | DAST on live HTTP/browser/API runtime |
+| Inputs | Checkout, build/extraction, queries | Source files, rules, target selection | Staging target, API/UI flows, auth |
+| Testing strengths | Cross-function query/dataflow, code queries | Custom rules and fast profile feedback | HTTP responses, sessions, headers, DOM/behavior |
+| Coverage risks | Missing modules/extraction/models/queries | Excludes/rule mismatch/parser/taint limits | Unreached routes, roles/states, 401/404 |
+| Evidence | SARIF/codeflow, source locations | JSON/SARIF, pattern/taint messages | HTTP requests/responses, browser/state |
+| Reliability | Depends on query/model + triage | Depends on rule + triage | Depends on test setup/runtime + triage |
+| CI role | PR/full SAST per budget | Fast/full SAST per profile | Smoke/passive and scheduled scoped DAST |
+
+### A Practical Coordination Pattern
+
+1. **PR:** High-signal Semgrep + CodeQL analysis (when CI budget/build permits) + unit/security contract tests.
+2. **Post-merge:** Full CodeQL database/analyze on approved commit; updated full Semgrep/rule packs.
+3. **Staging:** ZAP passive/guided scan with valid auth; API/Playwright tests for BOLA/XSS using fixtures.
+4. **Triaging:** Cross-check source/sink, queries/rules, runtime routes, and business invariants.
+5. **Quality gate:** Prioritize new verified findings, track backlog with owners/SLAs, never hide scan failures.
+6. **Regression:** Fix source + test behavior, re-run same scope on the new artifact.
+
+**No single tool replaces all others.** CodeQL may miss a domain-specific tenant policy; ZAP may not reach an endpoint; Semgrep may match a pattern without enough codeflow to verify. Integration is judged by **complementary coverage**, not tool count.
+
+## 27. Troubleshooting When CLI or Reports Behave Unexpectedly
+
+| Symptom | Possible Cause | Investigation Direction |
+|---|---|---|
+| `codeql` command not found | CLI missing from PATH, wrong binary/version | `codeql version`, approved setup |
+| Database create fails | Wrong source root, build error, missing dependency | Check build command and restricted diagnostics |
+| Java DB misses shared module | Build only compiled individual service | Inventory/compilation tasks and extraction |
+| Kotlin files absent from model | Unsuitable build mode/language/compiler support | Check `java-kotlin` and compile stages |
+| TSX does not appear | Wrong JS source root/ignore or language config | Check source snapshot and extraction diagnostics |
+| Query pack fails to resolve | Pack uninstalled, wrong path/version | `resolve qlpacks`, suite refs |
+| Analyze too slow/OOM | Query profile, CPU/RAM, database size | Monitor limits, shards, and query diagnostics |
+| SARIF `results: []` despite fixture bug | Missing source/query, model gap, or bad fixture | Check source + positive control |
+| Many new alerts post-update | Query pack/model or source scope changed | Compare provenance, `NEW_BY_RULE` |
+| Alert vanishes when file moves | Excludes/build/query model changed | Do not auto-mark `FIXED_VERIFIED` |
+| Report has raw API key | Source literal in snippets/messages | Block publication, assess rotation per policy |
+| SARIF parse error after CLI upgrade | Consumer format/schema mismatch | Pin version, schema validation |
+| GitHub code scanning missing results | Permissions/upload/analysis job or different baseline | Check publish boundary, do not treat as zero scan |
+| ZAP does not reproduce SQLi | Auth/state/scope, unreachable SQLi, or FP | Baseline ALLOW, confirm source/sink safely |
+
+### When a Job Fails Mid-Way
+
+- Never use partial SARIF to declare a full scan PASS.
+- Keep diagnostics in restricted storage with policy-defined retention.
+- Report owner, tool version, commit, failed module/query, and reproduction steps.
+- Never print full `env` or raw tokens while debugging.
+- Fix the root cause and re-run on the appropriate snapshot.
+- Update the latest successful full-scan record **only after integrity passes**.
+
+## 28. End-to-End Practice Workflow on a Hypothetical Spring + React Repo
+
+**Context:** Service `orders-api` uses Spring Boot/Gradle, a shared Java library, and a TypeScript/React SPA. The team wants to find raw SQL, DOM injection points, and verify an authorization path via API tests. Everything runs in an authorized lab without real user data.
+
+### Task 1 — Declare Scope
+
+```yaml
+service: orders-api
+source_ref: approved-lab-commit
+languages:
+  - java-kotlin
+  - javascript-typescript
+required_modules:
+  - services/orders
+  - shared/security
+  - web/src
+queries:
+  java: approved-java-security-suite
+  javascript: approved-javascript-security-suite
+report_store: restricted
+environment: synthetic-staging
+```
+
+**Expected:** clearly define at least two language scopes and do not forget the shared security module.
+
+### Task 2 — Create Databases
+
+- Verify CodeQL CLI and query pack versions.
+- Use `database create` to build the Java/Kotlin database with an appropriate build command.
+- Create the JS/TS database with the right source root.
+- Record build/extraction health, extracted modules, and diagnostic warnings.
+- Do not call DB creation PASS a complete analysis pass if modules are missing.
+
+### Task 3 — Run Query Suites
+
+- Run `database analyze` with resolved Java and JS/TS suites.
+- Write SARIF outputs to a restricted area.
+- Verify output parses cleanly and query/rule IDs are valid.
+- Do not upload raw SARIF to PR/public artifacts.
+
+### Task 4 — Read at Least Three Result Types
+
+1. `UNSAFE_DIRECT`: inspect HTTP source → raw SQL sink.
+2. `SAFE_BOUND`: verify prepared statements are understood properly.
+3. `UNSAFE_CROSS_FUNCTION`: follow source through helper and inspect interprocedural modeling.
+
+If CodeQL misses a fixture, investigate **extraction → query suite → model** before calling it a false negative.
+
+### Task 5 — Coordinate with Semgrep
+
+Run the approved Semgrep ruleset on the same source snapshot to compare pattern detection against CodeQL dataflow. Deduplicate shared root causes; document CodeQL-only or Semgrep-only cases with explanations without treating either tool as infallible.
+
+### Task 6 — Runtime Validation When Needed
+
+In isolated staging with test identities, use API tests or ZAP passive/guided scans to confirm the endpoint is actually reachable and behaves properly. Only send safe requests with controlled fixtures and side effects. Never use exploit payloads against live services.
+
+### Task 7 — Close a Finding Properly
+
+Replace SQL concatenation with parameter binding; run unit/integration tests, create a new database on the fixed commit, analyze with the same suite, and inspect source and sink. Record `FIX_CANDIDATE` first, transitioning to `FIXED_VERIFIED` only when verification conditions genuinely pass.
+
+### Submission Form Template
+
+```yaml
+exercise_id: CODEQL-DB-QUERY-RESULTS-003
+status: DESIGN_ONLY
+service: orders-api
+source_commit: approved-lab-commit
+database:
+  java_kotlin: NOT_CREATED
+  javascript_typescript: NOT_CREATED
+extraction:
+  java_modules_expected: [orders, shared-security]
+  java_modules_verified: []
+  frontend_verified: false
+queries:
+  java_suite: NOT_RUN
+  javascript_suite: NOT_RUN
+results:
+  unsafe_sql: NEEDS_VERIFICATION
+  safe_sql: NEEDS_VERIFICATION
+  cross_function_sql: NEEDS_VERIFICATION
+reports:
+  sarif_schema: NOT_VERIFIED
+  publication: BLOCKED_UNTIL_SANITIZED
+ci_gate: NOT_RUN
+owner: appsec-team
+```
+
+`DESIGN_ONLY` indicates an unexecuted exercise. Learners must fill in **observed results** rather than flipping everything to PASS.
+
+## 29. Self-Check Questions
+
+1. **Is a CodeQL database a database storing order data?** No, it is a model for analyzing code.
+2. **Does creating a database successfully mean all modules were scanned?** No; extraction coverage must be verified.
+3. **Why does Java/Kotlin care about the build?** Extractors and models need matching source/compile context depending on version/mode.
+4. **Can the same Java database be used to analyze React TSX?** Do not assume so; dedicated JS/TS analysis is required.
+5. **How does `database create` differ from `database analyze`?** One generates analysis data, the other runs queries.
+6. **How do query packs and query suites differ?** Packs bundle/distribute queries; suites select which ones run.
+7. **Can changing query packs surface new findings in old code?** Yes, label them by detector version.
+8. **Why export SARIF?** It includes rule metadata, locations, and optionally codeflows for triage.
+9. **Does SARIF always contain `codeFlows`?** No; it depends on the query/result.
+10. **Does `ruleId` state exact exploitability?** No; context and evidence are required.
+11. **Does a codeflow from HTTP to a SQL method guarantee SQLi?** Not if parameterized or mis-modeled; read API semantics.
+12. **What could cause a query to miss an unsafe fixture?** Missing extraction, unexecuted query, or modeling gap.
+13. **How to handle a safe query flagged as SQLi?** Triage as false positive using negative tests and code review.
+14. **Should an entire rule be suppressed due to a few FPs?** No; use narrow, evidenced, time-bound suppressions.
+15. **If an alert vanishes after dropping a module from extraction, is it fixed?** No; that is a coverage gap.
+16. **Does exit code 0 from `database analyze` prove the security gate PASSED?** No; integrity/coverage and policy are required.
+17. **Does ZAP reporting no alerts refute a CodeQL finding?** Not if routes/roles/states were untested.
+18. **Does CodeQL replace per-tenant BOLA testing?** Not completely; business logic requires API assertions.
+19. **Why must raw SARIF have access controls?** It can contain code paths, snippets, secrets, and flow evidence.
+20. **Is a count-based summary enough to mark confirmed?** No; detailed triage is needed.
+21. **Which source must be analyzed after a fix?** The exact new commit/artifact, full modules, with identical or clearly understood query suite differences.
+22. **Is a waiver the same as a false positive?** No; a waiver temporarily accepts a real risk with an expiration.
+23. **Can a failed scan in one language be rolled up into "full SAST PASS"?** Not when that language is mandatory.
+24. **What should be done when upgrading a framework version?** Check extractor/query models and re-run fixtures.
+25. **What is the ultimate goal of CodeQL?** Producing explainable, verifiable SAST evidence for fixing and gating without hiding coverage gaps.
+
+## 30. Checklist for Deploying CodeQL into CI/CD
+
+- [ ] Selected exact repository/commit SHA, source root, build artifact, and scan permissions.
+- [ ] Recorded language IDs and required modules matching the actual stack.
+- [ ] Pinned or recorded reproducible versions for CodeQL CLI/extractors/query packs.
+- [ ] Build uses no production credentials and does not run untrusted PR code with privileged secrets.
+- [ ] Created Java/Kotlin database with the right build/extraction mode.
+- [ ] Created separate JS/TS database if frontend is in scope.
+- [ ] Evaluated codegen, shared libraries, annotations, compiler flags, and build cache.
+- [ ] Checked extraction/build diagnostics rather than only database directory existence.
+- [ ] Selected security query suites tailored to each language/threat model.
+- [ ] Verified suite/pack resolution and complete query execution.
+- [ ] Verified SARIF schema parses cleanly and links to source commit/query version.
+- [ ] Reviewers know how to read `runs`, `rules`, `results`, `locations`, and `codeFlows`.
+- [ ] Codeflows are not treated as confirmed exploits without evaluating API semantics/reachability.
+- [ ] Positive, negative, and failure fixtures exist for priority vulnerability classes.
+- [ ] Processes exist for FP/FN triage, custom models, and documented limitations.
+- [ ] Results are normalized into canonical findings with owner/risk/confidence/target date.
+- [ ] New findings, legacy, new-by-rule, and regressions are distinguished.
+- [ ] `FIXED_VERIFIED` is never assigned just because an alert disappeared when scope/queries changed.
+- [ ] Regression unit/integration and DAST/API tests exist when behavior proof is needed.
+- [ ] Raw databases/SARIF are protected; shared summaries pass through allowlist and publication gates.
+- [ ] CI validates scan health, extracted modules, query health, and report schema before finding counts.
+- [ ] `continue-on-error` is never used to turn scan failures into PASS.
+- [ ] Periodic full scans cover PR scan gaps, backed by freshness monitoring.
+- [ ] Every tool/query/build config change undergoes review and updates the coverage manifest.
+- [ ] This content is not yet academic Content QA or an approved organizational policy.
+
+**Conclusion:** CodeQL is not merely a command that outputs an alert report. A reliable workflow is **select exact source snapshot → create database via matching extraction/build → verify database coverage → run versioned query suite → read SARIF and codeflows → verify source–sink → fix root cause and regression-test on new artifacts**. For Java/Spring, distinguish SQL string concatenation from parameter binding; for TypeScript/React, understand input flowing to DOM sinks and frontend context. **Semgrep** complements with fast, customizable rules/patterns; **ZAP/DAST** adds runtime evidence when authorized. Only when CI/CD checks **scan quality, new detections, triage outcomes, and report safety** does CodeQL become a trustworthy DevSecOps control instead of an unsubstantiated alert dashboard.

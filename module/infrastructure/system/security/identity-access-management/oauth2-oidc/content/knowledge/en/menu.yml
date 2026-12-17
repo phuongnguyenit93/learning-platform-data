@@ -453,3 +453,4 @@ menu:
   - Practicing logout and verifying revocation boundaries
   - Simulating wrong-issuer, wrong-audience, or wrong-nonce tokens in isolation
   - Completing permission matrices, threat models, and integration runbooks
+status: TRANSLATE

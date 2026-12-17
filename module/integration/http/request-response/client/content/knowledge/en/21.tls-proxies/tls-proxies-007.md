@@ -1,0 +1,1666 @@
+# Proxy Authentication, Proxy Bypass Lists, and Environment Configuration
+
+## 1. Why Does an HTTP Client Work on a Personal Laptop yet Fail in Production?
+
+Imagine an `Order Service` calling `https://inventory.example.com/v1/stocks/SKU-42`. On a laptop, the request goes straight to Inventory and returns HTTP 200. When deployed into a corporate network, all outbound HTTP/HTTPS must traverse `proxy.corp.example:3128`. The deployment immediately hits one of these scenarios:
+
+- The HTTP client receives **`407 Proxy Authentication Required`** because it has not sent proxy credentials.
+- The client reports `407` even though Inventory's Bearer token is valid, because it sent the **wrong credential type**.
+- The client connects directly to Inventory despite policy mandating the proxy, hitting TCP timeouts or egress firewall blocks.
+- The internal hostname `inventory.svc.cluster.local` gets sent to the Internet proxy because `NO_PROXY` is not understood by the library or does not match the pattern.
+- One client reads `HTTPS_PROXY` from the environment while another uses Java system properties, creating **two different network paths inside the same JVM**.
+- HTTPS `CONNECT` succeeds, yet the TLS handshake fails due to truststore, certificate chain, or TLS inspection issues; operators mistake it for a proxy password error.
+- For a "quick fix," deployers disable certificate verification, enable direct fallback, or log `Proxy-Authorization`—introducing security risks.
+
+The core issue is not a lone `proxyHost` string. A reliable HTTP client must manage **routing, proxy authentication, bypass policy, TLS trust, credential scope, timeouts, observability, and per-environment configuration** as one cohesive contract.
+
+This lesson belongs to the **TLS and Proxies** chapter, module **`INTEGRATION_HTTP_REQUEST_RESPONSE_CLIENT`**, focused on building trustworthy service-integration HTTP clients: from URIs, headers, methods, and responses to authentication, timeouts, retries, connection pooling, Spring RestClient/WebClient, JDK HttpClient, network failures, observability, and testing. This lesson's direct topic is **proxy authentication, proxy bypass lists, and environment configuration**.
+
+Objectives after this lesson:
+
+1. Distinguish forward proxies, reverse proxies, HTTPS `CONNECT`, and the role of TLS.
+2. Correctly interpret `407`/`Proxy-Authenticate`/`Proxy-Authorization` vs. origin `401`/`WWW-Authenticate`/`Authorization`.
+3. Understand `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, and differences across environment variables, Java system properties, and per-client configuration.
+4. Design bypasses for localhost, internal services, domain suffixes, IPs, and ports without assuming a universal pattern syntax.
+5. Configure JDK HttpClient, Spring RestClient, Apache HttpClient 5, OkHttp, and WebClient/Reactor Netty within proper boundaries while recognizing version limits.
+6. Keep proxy credentials, origin tokens, truststores, and request metadata inside the **right trust boundaries**.
+7. Test 407, CONNECT, bypass, redirects, DNS/TLS, fail-closed behavior, and observability with controlled network fixtures.
+
+> **Version Scope:** Examples target Java 17+, Spring Framework 6.x/Spring Boot 3.x, Apache HttpClient 5.x, OkHttp 4.x/5.x, and Reactor Netty 1.x using common APIs. Never assume all versions, container runtimes, or frameworks parse the same proxy syntax; when applying to a project, verify against your actual dependencies, configuration properties, and transport docs. `example.com` and `corp.example` are illustrative addresses, not live proxies.
+
+## 2. Distinguishing Origin, Forward Proxy, and Reverse Proxy
+
+The **origin server** is the server the application intends to reach via the target URL. A **forward proxy** is an intermediary **chosen by the client** for outbound requests. A **reverse proxy** sits in front of the server and appears to the caller as the service endpoint, without necessarily configuring `HTTP_PROXY` on the caller.
+
+```mermaid
+flowchart LR
+    A["Order Service / HTTP client"] --> B["Forward proxy\nproxy.corp.example:3128"]
+    B --> C["Gateway / reverse proxy\ninventory.example.com"]
+    C --> D["Inventory application"]
+```
+
+| Component | Who primarily configures it? | Function |
+| --- | --- | --- |
+| Forward proxy | HTTP client, egress policy, or network platform | Selects outbound path, authenticates client, enforces quotas/policies |
+| Reverse proxy | Infrastructure in front of Inventory | TLS termination, routing, caching, load balancing, WAF |
+| Origin/application | Inventory Service | Handles routes, authorization, and business logic |
+| API gateway | Can sit on client or origin side per architecture | Auth, quotas, routing; identify which role it plays |
+| Service mesh sidecar | Platform/mesh | Can intercept egress, route, and enforce mTLS under its own policy |
+
+A `403` from a reverse proxy/WAF is not a `407` from a forward proxy. A `502` generated by a forward proxy does not necessarily mean the Inventory application returned `502`. Logs must distinguish the **failing hop** rather than blaming everything on the origin.
+
+## 3. HTTP Through a Forward Proxy: How Does the Request Travel?
+
+For plain HTTP, the client can send the request-target in **absolute-form** to the proxy:
+
+```http
+GET http://inventory.example.com/v1/stocks/SKU-42 HTTP/1.1
+Host: inventory.example.com
+Proxy-Authorization: Basic <redacted>
+Accept: application/json
+```
+
+The proxy reads the target URL, authenticates the client if required, and opens a connection onward to Inventory. HTTP traffic is unprotected by TLS on the client→proxy leg when using a plain HTTP proxy, so **Basic proxy credentials risk interception on that link**.
+
+**Never embed credentials in URLs** like `http://user:password@proxy.corp.example:3128` unless a stack formally requires it under strict secret controls; URLs easily leak into logs, process arguments, diagnostics, and config dumps. Prefer credential providers/secret managers and the client's authentication APIs.
+
+### 3.1. Host Header and Proxy Hop Are Not the Same
+
+The HTTP URL determines the origin; the proxy host determines **the path to the origin**. A client opens a socket to `proxy.corp.example:3128` while sending `Host: inventory.example.com`. Never change the origin `Host` to the proxy hostname to "fix routing."
+
+### 3.2. An HTTP Proxy Does Not Automatically Make Responses Trusted
+
+A forward proxy may return its own HTTP statuses (e.g., 407, 502, 503) or forward responses from the origin. The client must still validate status, content type, schema, TLS (where applicable), and target endpoint authorization.
+
+## 4. HTTPS Through an HTTP Proxy: CONNECT and Two Logical Connections
+
+When calling **`https://inventory.example.com`** through an **HTTP forward proxy**, the flow typically runs as follows:
+
+```mermaid
+sequenceDiagram
+    participant C as HTTP Client
+    participant P as Forward Proxy
+    participant O as Inventory Origin
+    C->>P: TCP connect to proxy:3128
+    C->>P: CONNECT inventory.example.com:443 HTTP/1.1
+    alt Proxy requires authentication
+        P-->>C: 407 Proxy Authentication Required
+        C->>P: Retry CONNECT with Proxy-Authorization
+    end
+    P->>O: TCP connect to inventory:443
+    P-->>C: 200 Connection Established
+    Note over C,O: TCP tunnel established
+    C->>O: TLS ClientHello through tunnel
+    O-->>C: TLS ServerHello + certificate
+    Note over C,O: TLS handshake, hostname + trust verification
+    C->>O: GET /v1/stocks/SKU-42 inside TLS
+    O-->>C: HTTP 200/401/403/... inside TLS
+```
+
+This represents a **standard CONNECT tunnel**, not a claim that every gateway/mesh follows this exact transcript. With an HTTPS proxy (TLS connection to the proxy), **client-to-proxy TLS** precedes `CONNECT`; support and constraints vary across stacks.
+
+**Two completely separate authentication layers:**
+
+1. **Proxy auth:** the proxy identifies/authorizes whether the client may open a tunnel; it can return `407` **before TLS to Inventory happens**.
+2. **Origin auth:** Inventory identifies/authorizes the HTTP request once the tunnel and TLS to the origin are established; it can return `401` or `403`.
+
+Never try refreshing Inventory's Bearer token when the error happens at `CONNECT` `407`, and never send the proxy username/password in Inventory's `Authorization` header.
+
+### 4.1. Can Proxied HTTPS Always Be Inspected?
+
+With a **pure CONNECT tunnel** and end-to-end TLS, the proxy forwards encrypted bytes and cannot natively read the HTTP path, body, or token. The proxy still observes the `CONNECT` `host:port` and connection metadata. An organization may deploy **TLS inspection/termination** using a corporate CA to decrypt and scan traffic; in that case, the trust model changes.
+
+**Never state "HTTPS through a proxy loses TLS" or "proxies can never read HTTPS."** Inspect the proxy/tunnel mode, configured trust roots, TLS inspection policy, and actual endpoint.
+
+## 5. 407 Proxy Authentication Required: Challenge from the Proxy
+
+When the proxy demands authentication:
+
+```http
+HTTP/1.1 407 Proxy Authentication Required
+Proxy-Authenticate: Basic realm="corporate-egress"
+Content-Length: 0
+```
+
+The client may use a proxy-supported scheme and **proxy-specific credentials**, then send:
+
+```http
+CONNECT inventory.example.com:443 HTTP/1.1
+Host: inventory.example.com:443
+Proxy-Authorization: Basic <redacted>
+```
+
+For Basic, the header value is Base64-encoded `username:password`—**not strong encryption**. To protect it on the client→proxy leg, require an appropriate security boundary such as **TLS to the proxy** where supported, a controlled internal tunnel, or a stronger proxy auth scheme. **Never disable TLS verification just to make Basic work.**
+
+### 5.1. Table Distinguishing 401 and 407
+
+| Criterion | Origin 401 | Proxy 407 |
+| --- | --- | --- |
+| Party requiring credentials | Origin/resource server or origin-facing gateway | Forward proxy |
+| Challenge response header | `WWW-Authenticate` | `Proxy-Authenticate` |
+| Credential request header | `Authorization` | `Proxy-Authorization` |
+| Example | Inventory Bearer access token | Basic/Negotiate/other scheme for proxy |
+| When it occurs | When the HTTP request reaches the server | When the proxy checks permission to use proxy/tunnel |
+| How to handle | Token manager/authorized client per origin | Proxy authenticator scoped to that proxy |
+| Typical mistake | Rotating proxy password when access token gets 401 | Refreshing origin token when proxy returns 407 |
+
+### 5.2. What Does 403 from a Proxy Mean?
+
+A proxy may authenticate credentials successfully yet **forbid `CONNECT` to the requested hostname/port**, returning `403` or a proxy-specific error. Retrying proxy passwords will not bypass an egress ACL. Identify the source (proxy logs/gateway hop) and verify policy rather than bypassing the proxy to "solve" 403.
+
+### 5.3. Never Retry Authentication Indefinitely
+
+Upon receiving `407`, the client can query its credential provider to answer the challenge. If verified credentials still receive `407`, stop after a max retry bound, record `PROXY_AUTH_REJECTED`, and investigate config. Never brute-force credentials or spin tokens hoping the proxy eventually accepts.
+
+## 6. HTTP Proxy Auth Schemes and Implementation Notes
+
+Proxies may accept Basic, Digest, Negotiate/Kerberos, or proprietary schemes. **Actual support depends on the HTTP stack, OS, JDK, and corporate configuration.**
+
+| Scheme | Notes |
+| --- | --- |
+| Basic | Widely compatible, yet credentials are Base64; protect transport and secrets |
+| Digest | Challenge-response; implementation/algorithm support varies; do not assume universal client support |
+| Negotiate/Kerberos | Depends on SPN, principal, credential cache, keytab, and domain controllers |
+| NTLM or enterprise schemes | Often library/vendor-specific; do not assume JDK HttpClient supports them |
+| Client certificate/TLS to proxy | Requires proxy TLS/mTLS support and trust management; distinct from origin Bearer |
+
+**Never force `Proxy-Authorization: Basic` in code for every host.** Configure the HTTP client to supply credentials only on challenges from an **approved trusted proxy**, reducing risk of leaking proxy credentials to wrong hosts or over direct routes.
+
+## 7. Three Configuration Sources, Not One
+
+When someone says "the app uses a proxy," clarify **which source the client actually reads**:
+
+1. **Environment variables:** `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (and lowercase variants), common in shells, containers, curl, and some HTTP libraries.
+2. **Java system properties:** `http.proxyHost`, `http.proxyPort`, `https.proxyHost`, `https.proxyPort`, `http.nonProxyHosts`, `java.net.useSystemProxies`, and other JDK-dependent properties.
+3. **Per-client/per-transport options:** JDK `ProxySelector`/`Authenticator`, Apache route planners/credentials providers, `OkHttpClient.proxy(...)`/`proxyAuthenticator(...)`, Reactor Netty `proxy(...)`.
+
+**There is no universal rule that the JVM reads `HTTP_PROXY` and applies it to every client.** One library reads system properties, another reads env vars, another requires explicit code config, and a gateway/mesh can intercept traffic even when the app picks direct.
+
+### 7.1. Container Environment Example
+
+```dotenv
+HTTP_PROXY=http://proxy.corp.example:3128
+HTTPS_PROXY=http://proxy.corp.example:3128
+NO_PROXY=localhost,127.0.0.1,.svc.cluster.local,.internal.example
+```
+
+**`HTTPS_PROXY=http://...` is not necessarily a typo:** the variable name specifies that target traffic is HTTPS, while the URI scheme describes **how the client connects to the proxy** (e.g., an HTTP proxy receiving `CONNECT`). If you want an **HTTPS proxy** (TLS from client to proxy), both the URI/config and the transport stack must support it.
+
+Never store `HTTP_PROXY=http://user:password@proxy...` in public config files; inject secrets from a managed secret system. Some diagnostic tools dump full environments—avoid leaking credentials.
+
+### 7.2. Uppercase and Lowercase Are Not Always Equivalent
+
+Different tools apply different precedence rules for `http_proxy`/`HTTP_PROXY`, `https_proxy`/`HTTPS_PROXY`, and `no_proxy`/`NO_PROXY`; some tools even reject uppercase `HTTP_PROXY` in CGI contexts for security reasons. **Never define both with conflicting values** expecting every runtime to agree. Standardize on one convention per deployment image and verify directly against your active HTTP stack.
+
+## 8. Why NO_PROXY Has No Single Universal Syntax
+
+`NO_PROXY` or `no_proxy` lists hosts/domains for which the client **skips the proxy**. Yet syntax and matching algorithms **vary across tools and runtimes**:
+
+```text
+NO_PROXY=localhost,127.0.0.1,.svc.cluster.local,.internal.example
+```
+
+| Entry format | Intended meaning | Compatibility risk |
+| --- | --- | --- |
+| `localhost` | Bypass proxy for hostname `localhost` | Some tools match exact host, others match suffixes |
+| `127.0.0.1` | Bypass proxy for IPv4 loopback | Does not automatically cover all of `127.0.0.0/8` |
+| `.internal.example` | Domain suffix and subdomains | Leading dot semantics differ across tools |
+| `*.svc.cluster.local` | Wildcard subdomains | Several tools do not support shell-style wildcards |
+| `inventory.internal.example:8443` | Host+port | Some runtimes ignore or reject ports in `NO_PROXY` |
+| `10.0.0.0/8` | Internal network CIDR | Not all tools support CIDR notation |
+| `*` | Bypass all hosts | Some tools treat as direct-all; risk of violating egress policy |
+| `[::1]` or `::1` | IPv6 loopback | Brackets, IPv6 normalization, and ports can differ |
+
+**Never use `NO_PROXY` as a security firewall.** It is a **client-side routing hint**, not a substitute for egress ACLs. If the app handles SSRF risks or untrusted URL input, an overly broad bypass rule can expose internal networks unintentionally.
+
+### 8.1. Example of Config That Looks Right Yet Fails Silently
+
+```text
+# Intended outcome: go direct to *.svc.cluster.local
+NO_PROXY=*.svc.cluster.local
+
+# On an HTTP client that does not understand wildcards:
+GET https://orders.svc.cluster.local/api
+  -> still routes via corporate proxy -> proxy cannot resolve cluster DNS
+  -> 502 or timeout
+```
+
+To fix it, check that **exact client's matcher**. One tool uses `.svc.cluster.local`; JVM `http.nonProxyHosts` uses `|` and `*`; Reactor Netty configurations may use regex. You cannot copy a single `NO_PROXY` string verbatim across every HTTP stack.
+
+## 9. Java System Properties for HTTP/HTTPS Proxies
+
+In Java environments, `-D` properties passed to the JVM can govern default proxy behavior for clients relying on Java networking/`ProxySelector`:
+
+```text
+-Dhttp.proxyHost=proxy.corp.example
+-Dhttp.proxyPort=3128
+-Dhttps.proxyHost=proxy.corp.example
+-Dhttps.proxyPort=3128
+-Dhttp.nonProxyHosts=localhost|127.*|*.svc.cluster.local|*.internal.example
+```
+
+These are **Java system properties**, **not shell environment variables**. Pass `-D...` flags to the Java launcher/JVM per deployment config; inside shell strings, `|` may require quoting so the shell does not treat it as a pipe.
+
+### 9.1. Crucial Differences in http.nonProxyHosts
+
+`http.nonProxyHosts` uses **`|` as its delimiter** and wildcard host patterns following Java rules—not comma-separated lists like `NO_PROXY`.
+
+```text
+NO_PROXY=localhost,.svc.cluster.local,127.0.0.1
+http.nonProxyHosts=localhost|*.svc.cluster.local|127.*
+```
+
+In many JDK networking implementations, `http.nonProxyHosts` governs HTTPS proxy bypass as well; **verify on your running JDK/provider** rather than setting `https.nonProxyHosts` and assuming clients read it. `http.nonProxyHosts` is not a standard CIDR ACL either.
+
+### 9.2. useSystemProxies Is Another Option
+
+`java.net.useSystemProxies=true` allows Java to inspect OS proxy settings on supported platforms. Behavior often ties to networking initialization timing and varies by runtime. **It does not guarantee reading PAC/WPAD or browser-like environment variables.** In containers/headless servers, prefer explicit, testable proxy configs.
+
+### 9.3. Risks of Global Properties
+
+`System.setProperty("https.proxyHost", ...)` mutates **JVM-wide state**, affecting other HTTP clients sharing the default `ProxySelector`. When multiple upstreams need distinct proxy policies, prefer **per-client configuration**; never mutate global properties per request, which causes data races and cross-tenant route/credential leaks.
+
+## 10. Precedence Rules Should Be Explicitly Defined by the Application
+
+A reliable app should not leave three config sources to "whichever wins at runtime." Define a clear contract:
+
+```text
+Illustrative policy (implemented by the application):
+
+1. Validated per-client explicit policy in configuration
+2. Deployment-approved environment variables (normalized first)
+3. Java system/OS proxy if intentionally enabled
+4. Direct only when permitted by egress policy
+
+Every choice must be observable and testable.
+```
+
+This is an **illustrative design policy**, not the built-in precedence of the JDK, Spring, or OkHttp. Frameworks combine sources differently; if you use a client builder without a configuration layer, your desired precedence **will not happen automatically**.
+
+### 10.1. Fail Closed or Direct Fallback?
+
+If corporate policy mandates **all external egress go through the proxy**, then when the proxy fails DNS or credentials expire, **never automatically try direct**. Direct fallback can bypass auditing/DLP/egress controls, send tokens over unapproved networks, or hit firewall drops.
+
+Use direct fallback only when security architecture **explicitly permits it**, paired with origin allowlists, TLS verification, and dedicated metrics; never treat a `407` as a transient network error triggering direct fallback.
+
+## 11. Define Bypass Lists by Origin, Not Intuition
+
+An application policy table might look like:
+
+| Destination | Desired route | Reason |
+| --- | --- | --- |
+| `localhost`, `127.0.0.1`, `::1` | Direct | Local/test loopback |
+| `*.svc.cluster.local` | Direct or mesh per platform | Internal DNS/service discovery |
+| `*.internal.example` | Direct **if egress ACL permits** | Internal service domain |
+| `inventory.example.com` | Proxy | External origin per policy |
+| `payments.example.com` | Dedicated proxy or egress gateway | Sensitive credentials/policy |
+| Metadata/link-local IPs | **Block** if user-controlled destination | SSRF defense; proxy bypass does not authorize |
+| Unclassified host | Deny or proxy per policy | Never silently go direct due to missing config |
+
+**"Direct" does not mean "permitted."** A user-supplied URL targeting `169.254.169.254` or `127.0.0.1` must still face SSRF guards/egress policy. `NO_PROXY` decides only whether to use or skip a proxy for a destination—it never authorizes access.
+
+### 11.1. DNS Resolution Affects Routing
+
+With an HTTP proxy, origin DNS resolution may run at the proxy or the client depending on scheme/mode; with direct calls, the client must resolve the origin to connect. Consequences:
+
+- Internal Kubernetes DNS `*.svc.cluster.local` typically **cannot be resolved by a corporate proxy**.
+- A public hostname can resolve to a private IP under split-horizon DNS.
+- Suffix checks run before DNS resolution may not stop DNS rebinding.
+- IP literals, IPv6, and Punycode/IDN must be normalized so policy applies consistently.
+
+Never assume a hostname containing the word "internal" is safe. When URLs derive from untrusted input, apply scheme/host/port allowlists alongside DNS/IP validation and egress controls.
+
+## 12. Bypass Policy Must Apply per Outbound Request
+
+A singleton `RestClient` or `WebClient` may call different upstreams, so bypass decisions must run **per destination**:
+
+```mermaid
+flowchart TD
+    A["Validated request URI"] --> B{"Allowed scheme/origin?"}
+    B -->|No| X["Reject (SSRF/egress policy)"]
+    B -->|Yes| C{"Hostname/IP matches bypass?"}
+    C -->|Yes| D{"Direct allowed by ACL?"}
+    D -->|Yes| E["DIRECT"]
+    D -->|No| X
+    C -->|No| F{"Proxy configured + permitted?"}
+    F -->|Yes| G["PROXY + auth if needed"]
+    F -->|No| X
+```
+
+**Never store a mutable `currentProxy` field on a singleton and flip it between request A and B.** Under concurrency, request A can pick tenant B's proxy. Prefer thread-safe proxy selectors/routers, separate client instances per trust domain, or a centralized egress gateway.
+
+## 13. JDK HttpClient: Explicit Proxy Configuration
+
+With `java.net.http.HttpClient`, `proxy(ProxySelector)` specifies the HTTP proxy. Example routing all client requests through **one fixed proxy**:
+
+```java
+import java.net.InetSocketAddress;
+import java.net.ProxySelector;
+import java.net.http.HttpClient;
+import java.time.Duration;
+
+HttpClient client = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(2))
+        .proxy(ProxySelector.of(
+                new InetSocketAddress(
+                        "proxy.corp.example", 3128)))
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build();
+```
+
+`ProxySelector.of(...)` is concise yet **cannot express custom bypass lists**. Use it when every endpoint on that client requires the proxy, not for a client serving both internal services and the Internet.
+
+### 13.1. Sending the HTTP Request
+
+```java
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+HttpRequest request = HttpRequest.newBuilder()
+        .uri(URI.create(
+            "https://inventory.example.com/v1/stocks/SKU-42"))
+        .timeout(Duration.ofSeconds(4))
+        .GET()
+        .build();
+
+HttpResponse<String> response = client.send(
+        request, HttpResponse.BodyHandlers.ofString());
+
+System.out.println("Origin/proxy HTTP status: "
+        + response.statusCode());
+```
+
+This snippet shows dispatch only, **without parser/schema validation, error classification, or credentials**. With an HTTPS origin and HTTP proxy, the client typically runs `CONNECT` then TLS to the origin. If `407` occurs, distinguish the `CONNECT` phase from an origin HTTP response; how libraries surface `CONNECT`/auth failures varies by JDK release. Never assume every `407` returns cleanly as an `HttpResponse<String>`.
+
+### 13.2. Per-Client Matters More Than Global System.setProperty
+
+An `HttpClient` configured with an explicit `ProxySelector` minimizes reliance on JVM-wide environment state and simplifies testing. If Inventory and Payment need different proxy policies, create/register **two shared clients scoped by trust domain** instead of calling `System.setProperty("https.proxyHost", ...)` per request.
+
+## 14. Custom JDK ProxySelector for a Bypass List
+
+To express exact bypass rules, implement a custom `ProxySelector`. This example handles **only** validated HTTP/HTTPS hostnames, one fixed HTTP proxy, and three bypass sets—do not mistake it for a full wildcard/CIDR/PAC engine.
+
+```java
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.net.URI;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+public final class EgressProxySelector extends ProxySelector {
+    private final Proxy corporateProxy;
+    private final Set<String> exactHosts;
+    private final List<String> domainSuffixes;
+
+    public EgressProxySelector(
+            String proxyHost, int proxyPort,
+            Set<String> exactHosts,
+            List<String> domainSuffixes) {
+        this.corporateProxy = new Proxy(
+                Proxy.Type.HTTP,
+                InetSocketAddress.createUnresolved(
+                        proxyHost, proxyPort));
+        this.exactHosts = exactHosts.stream()
+                .map(h -> h.toLowerCase(Locale.ROOT))
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        this.domainSuffixes = domainSuffixes.stream()
+                .map(s -> s.toLowerCase(Locale.ROOT))
+                .toList();
+    }
+
+    @Override
+    public List<Proxy> select(URI uri) {
+        if (uri == null || uri.getHost() == null) {
+            throw new IllegalArgumentException("Invalid URI host");
+        }
+        String scheme = uri.getScheme();
+        if (!"http".equalsIgnoreCase(scheme)
+                && !"https".equalsIgnoreCase(scheme)) {
+            throw new IllegalArgumentException(
+                    "Scheme not permitted");
+        }
+
+        String host = uri.getHost()
+                .toLowerCase(Locale.ROOT);
+        boolean bypass = exactHosts.contains(host);
+        if (!bypass) {
+            for (String suffix : domainSuffixes) {
+                // suffix includes leading dot, e.g. ".svc.cluster.local".
+                if (host.endsWith(suffix)) {
+                    bypass = true;
+                    break;
+                }
+            }
+        }
+        return List.of(bypass
+                ? Proxy.NO_PROXY
+                : corporateProxy);
+    }
+
+    @Override
+    public void connectFailed(
+            URI uri, SocketAddress address,
+            IOException failure) {
+        // Record redacted metrics/logs; never fall back to direct.
+    }
+}
+```
+
+Usage:
+
+```java
+ProxySelector selector = new EgressProxySelector(
+        "proxy.corp.example", 3128,
+        Set.of("localhost", "127.0.0.1", "::1"),
+        List.of(".svc.cluster.local", ".internal.example"));
+
+HttpClient client = HttpClient.newBuilder()
+        .proxy(selector)
+        .connectTimeout(Duration.ofSeconds(2))
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build();
+```
+
+**Limits to understand before production use:**
+
+1. `select(...)` **picks the route**, without verifying the host is authorized for egress. Block SSRF/disallowed ports/schemes outside the selector or enforce a controlled allowlist.
+2. `host.endsWith(".internal.example")` does not match the apex `internal.example`; add it to `exactHosts` if needed. The leading dot avoids matching `evilinternal.example`.
+3. Clients can pass IPv6 literals in differing canonical forms; test actual IPv6 literals rather than assuming `::1` alone covers all variants.
+4. `InetSocketAddress.createUnresolved(...)` defers resolving the proxy host until connection time; the proxy host must still resolve at runtime.
+5. If the proxy host is unreachable, the selector **does not return a direct fallback**.
+6. DNS rebinding, CIDR rules, and HTTPS-to-HTTP redirects still need external defenses.
+7. Never let callers alter `exactHosts`/`domainSuffixes` via untrusted request headers.
+8. `.toList()` requires Java 16+ (Java 17 fits).
+
+### 14.1. Why Not Use Arbitrary User-Supplied Regexes?
+
+A regex like `.*internal.*` can match `evil-internal.attacker.example` or unintended hosts. Build bypass rules from a **list managed by deployment/egress owners**, normalize domains, and test edge cases. For user-supplied hosts, **enforce a destination allowlist first** rather than using "is bypassed?" as an authorization decision.
+
+## 15. JDK Authenticator: Keeping Proxy Credentials Separate from Origin
+
+JDK `HttpClient.Builder.authenticator(...)` takes a `java.net.Authenticator` for client-supported authentication. **Return proxy credentials only when `RequestorType` is `PROXY` and the proxy host/port match**:
+
+```java
+import java.net.Authenticator;
+import java.net.PasswordAuthentication;
+import java.util.Locale;
+
+public final class CorporateProxyAuthenticator
+        extends Authenticator {
+    private final String expectedHost;
+    private final int expectedPort;
+    private final String username;
+    private final char[] password;
+
+    public CorporateProxyAuthenticator(
+            String expectedHost, int expectedPort,
+            String username, char[] password) {
+        this.expectedHost = expectedHost
+                .toLowerCase(Locale.ROOT);
+        this.expectedPort = expectedPort;
+        this.username = username;
+        this.password = password.clone();
+    }
+
+    @Override
+    protected PasswordAuthentication
+            getPasswordAuthentication() {
+        if (getRequestorType() != RequestorType.PROXY
+                || getRequestingHost() == null
+                || !expectedHost.equalsIgnoreCase(
+                        getRequestingHost())
+                || getRequestingPort() != expectedPort) {
+            return null;
+        }
+        return new PasswordAuthentication(
+                username, password.clone());
+    }
+}
+```
+
+Wiring the client:
+
+```java
+HttpClient client = HttpClient.newBuilder()
+        .proxy(selector)
+        .authenticator(new CorporateProxyAuthenticator(
+                "proxy.corp.example", 3128,
+                proxyUsername, proxyPassword))
+        .connectTimeout(Duration.ofSeconds(2))
+        .build();
+```
+
+`proxyUsername` and `proxyPassword` must come from the deployment's secret provider, never hardcoded. Although the field uses `char[]`, copies still live on the heap; manage secret lifecycles carefully, never log strings/arrays, and do not assume `char[]` guarantees zeroing inside libraries.
+
+### 15.1. Special Note: Basic over HTTPS CONNECT in the JDK
+
+In many JDKs, **Basic proxy authentication is disabled by default for HTTPS `CONNECT` tunneling** to avoid exposing usernames/passwords over unencrypted proxy links. The relevant JDK property is `jdk.http.auth.tunneling.disabledSchemes` (alongside `jdk.http.auth.proxying.disabledSchemes` depending on runtime).
+
+Thus you may observe:
+
+```text
+Client configured with Authenticator
+  -> CONNECT inventory.example.com:443
+  -> Proxy returns 407 Basic challenge
+  -> Client refuses to send Basic credentials for tunneling
+  -> Auth/CONNECT error persists
+```
+
+**Do not hastily set `-Djdk.http.auth.tunneling.disabledSchemes=` (empty) in production to bypass the restriction.** Doing so weakens security protections. Clarify the proxy transport (HTTP vs. HTTPS), corporate rules, protection on the client→proxy leg, and alternative auth schemes before changing settings after a security review. Behavior and properties vary across JDK releases/schemes; confirm with integration tests against the real proxy.
+
+### 15.2. When Authenticator Has No Effect
+
+Having an `Authenticator` does not mean the client supports every scheme like NTLM or Kerberos. If a proxy requires an unsupported scheme, pick a capable transport/SDK or an approved egress platform solution. Never send the origin's `Authorization` header to cure `407`.
+
+## 16. Spring RestClient with the JDK Request Factory
+
+Spring `RestClient` is a synchronous facade. Proxy, TLS, and most timeouts live on the **`ClientHttpRequestFactory`/HTTP transport**:
+
+```java
+import java.net.http.HttpClient;
+import java.time.Duration;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
+
+HttpClient javaClient = HttpClient.newBuilder()
+        .proxy(selector)
+        .authenticator(proxyAuthenticator)
+        .connectTimeout(Duration.ofSeconds(2))
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build();
+
+JdkClientHttpRequestFactory requestFactory =
+        new JdkClientHttpRequestFactory(javaClient);
+requestFactory.setReadTimeout(Duration.ofSeconds(3));
+
+RestClient restClient = RestClient.builder()
+        .baseUrl("https://inventory.example.com")
+        .requestFactory(requestFactory)
+        .build();
+
+Stock stock = restClient.get()
+        .uri("/v1/stocks/{sku}", "SKU-42")
+        .retrieve()
+        .body(Stock.class);
+```
+
+`Stock` is an application DTO; `selector` and `proxyAuthenticator` come from validated config. This code illustrates wiring only, omitting Inventory auth tokens and HTTP 4xx/5xx error handling—never copy it straight into production without response validation.
+
+**If the proxy returns `407` during `CONNECT`, `RestClient.retrieve()` may throw an underlying transport exception rather than `HttpClientErrorException.ProxyAuthenticationRequired`.** Inspect the cause chain/`CONNECT` phase for your JDK and request factory version.
+
+### 16.1. Never Let an Interceptor Copy Proxy Credentials to the Origin
+
+A `ClientHttpRequestInterceptor` setting `Authorization: Bearer ...` for Inventory is **separate from** the proxy `Authenticator`. Never attach `Proxy-Authorization` as a default `RestClient` header sent on all requests, as it can leak to wrong targets or appear in diagnostics on direct calls.
+
+### 16.2. Spring RestTemplate
+
+`RestTemplate` also depends on its request factory. Depending on the factory (`SimpleClientHttpRequestFactory`, `JdkClientHttpRequestFactory`—support varies by release—or `HttpComponentsClientHttpRequestFactory`), configure proxy and authentication on the matching transport. Never assume a generic Spring property like `proxy.host` configures every `RestTemplate` bean automatically.
+
+## 17. Apache HttpClient 5: Route Planner and Credentials Provider
+
+For systems needing pooling, pool lease timeouts, and dedicated proxy authentication, Apache HttpClient 5 commonly powers Spring `RestClient`. Example with a **fixed HTTP proxy**, without bypass yet:
+
+```java
+import org.apache.hc.client5.http.auth.AuthScope;
+import org.apache.hc.client5.http.auth.UsernamePasswordCredentials;
+import org.apache.hc.client5.http.impl.auth.BasicCredentialsProvider;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.routing.DefaultProxyRoutePlanner;
+import org.apache.hc.core5.http.HttpHost;
+
+HttpHost proxy = new HttpHost(
+        "http", "proxy.corp.example", 3128);
+
+BasicCredentialsProvider credentials =
+        new BasicCredentialsProvider();
+credentials.setCredentials(
+        new AuthScope(proxy),
+        new UsernamePasswordCredentials(
+                proxyUsername, proxyPassword.clone()));
+
+CloseableHttpClient apache = HttpClients.custom()
+        .setRoutePlanner(
+                new DefaultProxyRoutePlanner(proxy))
+        .setDefaultCredentialsProvider(credentials)
+        .build();
+```
+
+`proxyUsername`/`proxyPassword` come from the secret manager per app lifecycle. `AuthScope(proxy)` scopes credentials to the proxy host/port; ensure your implementation does not share one broadly scoped credentials provider across unrelated origins.
+
+### 17.1. Swap the Routing Strategy When Bypass Is Needed
+
+`DefaultProxyRoutePlanner(proxy)` routes all targets through the fixed proxy. For destination-based bypass, use a `ProxySelector`-backed route planner such as `SystemDefaultRoutePlanner` in compatible HC5 APIs, or a tested custom route planner.
+
+```java
+import org.apache.hc.client5.http.impl.routing.SystemDefaultRoutePlanner;
+
+CloseableHttpClient apacheWithSelector = HttpClients.custom()
+        .setRoutePlanner(
+                new SystemDefaultRoutePlanner(selector))
+        .setDefaultCredentialsProvider(credentials)
+        .build();
+```
+
+`selector` here is the tested selector from section 14. **Exact compatibility across `ProxySelector`, `AuthScope`, route planners, and proxy credential dispatch must be verified on your pinned Apache HttpClient 5 minor version.** Even if a route planner selects direct, egress ACLs still decide whether direct access is allowed.
+
+### 17.2. Spring RestClient Using Apache Transport
+
+```java
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
+
+var factory = new HttpComponentsClientHttpRequestFactory(
+        apacheWithSelector);
+
+RestClient client = RestClient.builder()
+        .baseUrl("https://inventory.example.com")
+        .requestFactory(factory)
+        .build();
+```
+
+In production, also configure:
+
+- `PoolingHttpClientConnectionManager` with appropriate max-total and max-per-route limits.
+- Pool acquisition / connection request timeout.
+- Connect, TLS handshake, and response/read timeouts per transport version.
+- Explicit retry and redirect policies; never auto-retry non-idempotent `POST`s.
+- Bean lifecycle management for the HTTP client and connection manager, **closing only on app shutdown**, never after one failed request.
+- Proper response/body consumption/release per RestClient/Apache contracts, verifying leased/pending pool metrics in tests.
+
+### 17.3. Bypassing the Proxy Does Not Mean Skipping TLS
+
+When a hostname routes directly, Java/Apache must still verify the TLS certificate, hostname, trust chain, and mTLS if required by the origin. Never force a trust-all SSL strategy just to "make internal services work."
+
+## 18. OkHttp: proxySelector and proxyAuthenticator
+
+OkHttp exposes distinct APIs: `proxy(...)` for a fixed proxy, `proxySelector(...)` for URL-based proxy selection, and `proxyAuthenticator(...)` for `407` challenges.
+
+Example using a bypass-capable selector:
+
+```java
+import okhttp3.OkHttpClient;
+import okhttp3.Credentials;
+
+OkHttpClient client = new OkHttpClient.Builder()
+        .proxySelector(selector)
+        .proxyAuthenticator((route, response) -> {
+            // Avoid infinite proxy auth retry loops.
+            if (response.request()
+                    .header("Proxy-Authorization") != null) {
+                return null;
+            }
+            return response.request().newBuilder()
+                    .header("Proxy-Authorization",
+                            Credentials.basic(
+                                    proxyUsername, proxyPasswordText))
+                    .build();
+        })
+        .connectTimeout(
+                java.time.Duration.ofSeconds(2))
+        .readTimeout(
+                java.time.Duration.ofSeconds(3))
+        .callTimeout(
+                java.time.Duration.ofSeconds(5))
+        .build();
+```
+
+In this snippet, `proxyPasswordText` comes from a secret provider; never log or hardcode it. **This lambda assumes Basic proxy auth has been security-approved; other schemes require matching handlers.** Verify challenge type and route/proxy allowlists before returning credentials rather than handing Basic creds to an untrusted proxy. The abbreviated snippet omits those checks and is therefore **not a complete production-hardened authenticator**.
+
+### 18.1. Why Not Use .proxy(...) and Expect NO_PROXY to Work?
+
+When configuring a fixed `Proxy` via `.proxy(proxy)`, OkHttp may ignore `ProxySelector` for host-based bypasses. When bypass is needed, use `proxySelector(...)` instead of forcing every call to a single proxy.
+
+```java
+import java.net.Proxy;
+
+// Fixed proxy: NOT suitable when some hosts must go direct.
+OkHttpClient fixedProxy = new OkHttpClient.Builder()
+        .proxy(new Proxy(
+                Proxy.Type.HTTP,
+                new java.net.InetSocketAddress(
+                        "proxy.corp.example", 3128)))
+        .build();
+```
+
+### 18.2. Releasing Responses on Every Branch
+
+```java
+import okhttp3.Request;
+import okhttp3.Response;
+
+Request request = new Request.Builder()
+        .url("https://inventory.example.com/v1/stocks/SKU-42")
+        .get()
+        .build();
+
+try (Response response =
+        client.newCall(request).execute()) {
+    if (!response.isSuccessful()) {
+        throw new IllegalStateException(
+                "HTTP status " + response.code());
+    }
+    // Parse/validate response body with size limits.
+}
+```
+
+A `407` during tunnel creation may be handled by `proxyAuthenticator` or returned as an error if unresolvable. `Response.close()` releases the body delivered to the caller; **it does not imply proxy credentials were valid**. Never immediately retry with identical credentials once rejected by the proxy.
+
+## 19. Spring WebClient and Reactor Netty: Proxy with nonProxyHosts
+
+`WebClient` on Reactor Netty can be configured via `reactor.netty.http.client.HttpClient` wrapped in `ReactorClientHttpConnector`:
+
+```java
+import java.time.Duration;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.netty.http.client.HttpClient;
+import reactor.netty.transport.ProxyProvider;
+
+HttpClient netty = HttpClient.create()
+        .proxy(spec -> spec
+                .type(ProxyProvider.Proxy.HTTP)
+                .host("proxy.corp.example")
+                .port(3128)
+                .nonProxyHosts(
+                    "(?i)(?:localhost|127\\.0\\.0\\.1|"
+                    + "(?:.*\\.)?svc\\.cluster\\.local|"
+                    + "(?:.*\\.)?internal\\.example)")
+                .username(proxyUsername)
+                .password(user -> proxyPasswordText))
+        .responseTimeout(Duration.ofSeconds(3));
+
+WebClient client = WebClient.builder()
+        .clientConnector(
+                new ReactorClientHttpConnector(netty))
+        .baseUrl("https://inventory.example.com")
+        .build();
+```
+
+**Crucial pattern warning:** Reactor Netty's `nonProxyHosts(...)` parameter on supporting versions is evaluated as a **Java regular expression**—**not comma-separated `NO_PROXY`** or `|`-delimited `http.nonProxyHosts`. In Java source strings, matching a literal dot requires escaping twice (`\\.`) so the regex engine receives `\.`. The sample pattern covers hostnames with or without subdomains; it does not replace full IPv6/IP/CIDR matchers. **Verify behavior on your exact Reactor Netty version**, as hostname normalization, matching, and proxy types can vary.
+
+`proxyUsername` and `proxyPasswordText` come from an app-managed secret provider. Never perform blocking secret-store I/O inside `password(user -> ...)` on the event loop; supply preloaded/refreshed credentials safely per lifecycle.
+
+### 19.1. Avoid Mixing Reactor Context and Proxy Context
+
+`Reactor Context` carries subscription/tracing metadata; `HttpClient.proxy(...)` is **transport configuration**. Never put per-tenant proxy passwords into `Reactor Context` expecting the connector to swap proxies dynamically per request unless you deliberately implement and verify a tested mechanism. For multiple trust domains, create **separate `WebClient` beans** or use a centralized policy-enforcing egress gateway.
+
+### 19.2. WebClient Using Another Connector Has Different Configuration
+
+`WebClient` does not imply Reactor Netty in every project. If backed by JDK, Apache async, or a vendor connector, configure proxying on that transport. `HTTPS_PROXY` in container env **does not prove** Reactor Netty uses it unless explicit hooks/config read it.
+
+## 20. Quick Comparison Across HTTP Stacks
+
+| Client/transport | Proxy routing | Proxy authentication | Host bypass | What to verify |
+| --- | --- | --- | --- | --- |
+| JDK `java.net.http.HttpClient` | `ProxySelector` on builder | `Authenticator` | Custom `ProxySelector` or JDK default | Basic `CONNECT` restrictions, redirects, TLS |
+| JDK `HttpURLConnection` | Default networking/system props or per-connection `Proxy` | `Authenticator` | JVM `http.nonProxyHosts` per provider | Global properties and thread safety |
+| Spring `RestClient` with JDK factory | Via underlying JDK client | Via underlying JDK authenticator | Per JDK selector | Request factory/version/timeout |
+| Spring `RestClient` with Apache HC5 | Route planner | Credentials provider/strategy | Route planner/selector | Pool, auth scope, `CONNECT` handling |
+| OkHttp | `proxy` or `proxySelector` | `proxyAuthenticator` | Selector if not pinned to fixed proxy | `407` loops, scheme, per-call body |
+| Reactor Netty `HttpClient` | `proxy(...)` and transport config | Proxy provider config | `nonProxyHosts` regex per version | Pattern matching, TLS, connection pool |
+| Spring `WebClient` | Depends on active connector | Depends on connector/auth filters | Depends on connector | Context, cancellation, subscription |
+| Feign | Depends on HTTP client backend | Depends on backend and Feign config | Depends on backend | JDK/Apache/OkHttp backend choice, Retryer |
+
+**There is no universal `application.yml` proxy property automatically respected by every client.** Projects mixing HTTP stacks need explicit config adapters and integration tests for each running stack.
+
+## 21. Per-Environment Configuration: Local, CI, Staging, and Production
+
+When the same code deploys across networks, **externalize** proxy config behind a validated schema. Example of an application-specific config (**not built-in Spring Boot properties**):
+
+```yaml
+integration:
+  inventory:
+    base-url: https://inventory.example.com
+    proxy:
+      mode: REQUIRED
+      scheme: http
+      host: proxy.corp.example
+      port: 3128
+      username-secret-ref: inventory-egress-username
+      password-secret-ref: inventory-egress-password
+      bypass-exact:
+        - localhost
+        - 127.0.0.1
+        - "::1"
+      bypass-suffix:
+        - ".svc.cluster.local"
+        - ".internal.example"
+    connect-timeout: 2s
+    response-timeout: 3s
+    overall-deadline: 5s
+```
+
+A `@ConfigurationProperties` class can bind this into typed settings and construct the matching JDK `ProxySelector`, Apache route planner, or Reactor Netty `proxy(...)`. **Never assume Spring Boot reads `integration.inventory.proxy.*` and configures HTTP clients without your own wiring code.**
+
+### 21.1. Prefer an Explicit Mode Over a Boolean
+
+An enum communicates intent better than `proxyEnabled=true/false`:
+
+| Mode | Meaning | When to use |
+| --- | --- | --- |
+| `REQUIRED` | Non-bypassed hosts must traverse proxy; fail closed on proxy error | Mandatory external egress |
+| `OPTIONAL` | Proxy is permitted; direct fallback requires explicit policy | Environments explicitly permitting it |
+| `DIRECT_ONLY` | Direct calls only to allowlisted destinations | Internal service mesh/loopback per policy |
+| `SYSTEM` | Deliberately uses runtime/system proxy selector | Host-managed/desktop environments, tested |
+
+These are **application-defined mode names**, not built-in Java, Spring, or Reactor Netty enums. Validate and test each mode; never fall back from `REQUIRED` to `DIRECT_ONLY` on `407`.
+
+### 21.2. Local Dev and Production Should Not Leave a Security Gap
+
+Local dev can go direct to `localhost`, while staging uses a real proxy. Tests should never pressure developers into **disabling TLS verification** to traverse a proxy. If internal environments use a private CA, distribute the right truststore; if using proxy TLS inspection, document the organization-approved trust boundary.
+
+## 22. Docker/Kubernetes: Environment Variables Might Never Reach the HTTP Stack
+
+Containers frequently inject env vars in deployment manifests:
+
+```yaml
+# Illustrative snippet of container env section; not a full Deployment.
+env:
+  - name: HTTPS_PROXY
+    value: "http://proxy.corp.example:3128"
+  - name: HTTP_PROXY
+    value: "http://proxy.corp.example:3128"
+  - name: NO_PROXY
+    value: "localhost,127.0.0.1,.svc.cluster.local,.internal.example"
+  - name: PROXY_USERNAME
+    valueFrom:
+      secretKeyRef:
+        name: inventory-egress
+        key: username
+  - name: PROXY_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: inventory-egress
+        key: password
+```
+
+**This YAML only injects values into the process environment.** It **does not prove JDK `HttpClient`, Reactor Netty, or Apache HttpClient reads those variables automatically**. Applications need an adapter translating env vars into backend-specific config or proven client support.
+
+### 22.1. Caution with Secrets in Environment Variables
+
+Environment variables can leak in diagnostics, crash dumps, process inspection, or container exec access. `valueFrom.secretKeyRef` avoids hardcoding secrets in manifests, yet does not make env vars immune to disclosure. Some deployments prefer mounted secret files or workload identity over static passwords.
+
+**Never dump all of `System.getenv()`** when debugging. Log only the active config profile, proxy host/port if allowed by policy, bypass decisions, and secret reference/version **without credential values**.
+
+### 22.2. JAVA_TOOL_OPTIONS and JVM Properties
+
+`JAVA_TOOL_OPTIONS` can pass JVM flags in some containers/launchers; launcher handling and visibility in logs/process lists vary. Example passing proxy system properties:
+
+```text
+JAVA_TOOL_OPTIONS="-Dhttp.proxyHost=proxy.corp.example -Dhttp.proxyPort=3128 -Dhttps.proxyHost=proxy.corp.example -Dhttps.proxyPort=3128"
+```
+
+Never place usernames/passwords on the JVM command line where they appear in process listings, diagnostics, or deployment metadata. When `http.nonProxyHosts` includes `|`, escape/quote it properly across shell, YAML, and launcher, and verify what the JVM actually receives rather than trusting the raw string.
+
+### 22.3. Build-Tool Proxies Differ from Runtime Application Proxies
+
+Maven, Gradle, npm, Docker builds, and your Java HTTP client can use **separate proxy configs**. Fetching dependencies through a Maven proxy during image build **does not prove** the running app's HTTP client uses the right proxy. Test CI/build networking separately from runtime outbound connectivity.
+
+## 23. Validate Config at Startup—Don't Wait for Requests to Fail
+
+A config loader should verify:
+
+1. If `mode=REQUIRED`, proxy host and port are present and valid.
+2. The proxy scheme is supported by the transport; never interchange `socks5://` and `http://`.
+3. Username/password/credential provider exist when proxy auth is required.
+4. Bypass entries are normalized, with no blanket `*` unless approved by the egress owner.
+5. Reject blank hosts, URIs containing userinfo, and non-allowlisted IPs/ports per security rules.
+6. Zero secrets appear in URLs, logs, or metric labels.
+7. Connect, pool acquire, TLS handshake, and response timeouts are finite.
+8. The proxy selector and credential provider are wired into the **live HTTP client instance**, not an unused config bean.
+
+### 23.1. Controlled Parsing of Proxy URLs
+
+Helper for a simple HTTP proxy URL:
+
+```java
+import java.net.URI;
+import java.util.Locale;
+
+public record ProxyEndpoint(
+        String scheme, String host, int port) {
+
+    public static ProxyEndpoint from(String raw) {
+        URI uri = URI.create(raw);
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        int port = uri.getPort();
+
+        if (scheme == null || host == null
+                || port < 1 || port > 65535
+                || uri.getRawUserInfo() != null
+                || uri.getRawQuery() != null
+                || uri.getRawFragment() != null
+                || (uri.getRawPath() != null
+                    && !uri.getRawPath().isEmpty())) {
+            throw new IllegalArgumentException(
+                    "Invalid proxy URI");
+        }
+        scheme = scheme.toLowerCase(Locale.ROOT);
+        if (!scheme.equals("http")
+                && !scheme.equals("https")) {
+            throw new IllegalArgumentException(
+                    "Unsupported proxy scheme");
+        }
+        return new ProxyEndpoint(
+                scheme, host.toLowerCase(Locale.ROOT), port);
+    }
+}
+```
+
+**Important:** syntactically accepting `https://` **does not prove the chosen transport supports TLS to an HTTPS proxy**. Validate stack **capabilities** separately and fail configuration rather than sending plain HTTP to an HTTPS proxy port.
+
+### 23.2. Never Default Proxy Port from the Origin Port
+
+`https://inventory.example.com` normally uses origin port 443, whereas a proxy may listen on 3128, 8080, or another port. In a proxy URI, the port is the proxy's port, **not Inventory's port**. Mixing them causes connection refused errors and sends operators chasing TLS trust issues.
+
+## 24. Avoid Confusing Host Bypass Lists with Security Allowlists
+
+Hosts like `orders.svc.cluster.local` normally go direct because proxies outside the cluster cannot resolve cluster DNS. Yet a bypass list is **not** a list of authorized destinations.
+
+Separate the defense layers:
+
+```mermaid
+flowchart TD
+    A["Outbound URL"] --> B["Validate URI / origin / scheme / port"]
+    B --> C{"Origin permitted?"}
+    C -->|No| X["Reject SSRF / policy"]
+    C -->|Yes| D["Select proxy or direct per route policy"]
+    D --> E{"Route allowed by egress ACL?"}
+    E -->|No| X
+    E -->|Yes| F["DNS + TCP + TLS along route"]
+    F --> G["Separate proxy/origin auth"]
+    G --> H["HTTP response + body validation"]
+```
+
+User-controlled URLs can use IP literals, DNS-rebinding hostnames, IDN/punycode, or redirects to slip past naive lists. If the app fetches arbitrary URLs (webhooks, test URLs, image fetchers), enforce dedicated **SSRF guards**:
+
+- Permit only approved HTTP/HTTPS schemes.
+- Allowlist and validate hosts/ports after canonicalization.
+- Handle private/link-local/loopback IPs per security policy, never via string suffixes alone.
+- Restrict redirects and re-validate origin/IP on every hop.
+- Enforce egress firewalls/network policies independently of `NO_PROXY`.
+- Never forward origin tokens across redirects to unapproved hosts.
+
+**Never add `169.254.169.254` to `NO_PROXY` thinking it blocks it:** bypassing the proxy can send the client **directly to the cloud metadata endpoint**, the exact opposite of SSRF defense.
+
+## 25. Proxy TLS Inspection, Corporate CAs, and Truststores
+
+When HTTPS fails only behind a corporate proxy, do not immediately assume the proxy username/password is wrong. Some organizations enforce **TLS inspection**:
+
+```mermaid
+sequenceDiagram
+    participant C as JVM HTTP Client
+    participant P as Inspection proxy
+    participant O as Inventory Origin
+    C->>P: CONNECT inventory.example.com:443
+    P-->>C: 200 Connection Established
+    Note over C,P: Client-side TLS terminated by proxy per policy
+    P->>O: Separate TLS connection to origin
+    O-->>P: Origin certificate/response
+    P-->>C: Certificate signed by corporate CA for origin hostname
+    Note over C: JVM verifies trust chain + hostname
+```
+
+With TLS inspection, the JVM sees a leaf certificate signed by the **corporate CA** instead of the usual public CA. Until that CA is trusted, the client reports `PKIX path building failed`, `SSLHandshakeException`, or similar validation errors.
+
+**This is a major trust-boundary change**, not merely "adding a flag to make TLS work." Install corporate CAs only when approved, distributed cleanly per environment, managed for lifecycle/rotation, and scoped appropriately.
+
+### 25.1. Never Use Trust-All or NoopHostnameVerifier
+
+Anti-pattern:
+
+```text
+trustAllCertificates = true
+disableHostnameVerification = true
+```
+
+Both flags disable the core of TLS server authentication, creating MITM and credential-disclosure exposure. **Never apply them in production**, even if errors appear only through a proxy.
+
+### 25.2. JVM Truststore Differs from Client Certificates
+
+| Component | Function | When needed |
+| --- | --- | --- |
+| Truststore / TrustManager | Verifies the peer's certificate chain | TLS to origin or TLS proxy |
+| Keystore / KeyManager | Supplies client cert/private key | mTLS when server or proxy requires it |
+| Proxy username/password | Authenticates to proxy at HTTP level | `407` Basic/Negotiate challenges |
+| Origin Bearer token | HTTP auth to resource server | `401` Bearer per contract |
+| TLS hostname verification | Verifies peer identity hostname | Every TLS connection with a hostname |
+
+Editing the truststore never fixes `407`; adding a proxy password never fixes an untrusted certificate. If mTLS fails **before HTTP**, the client may never receive `401` or `407`.
+
+## 26. Configuring TLS Trust Without Weakening Validation
+
+The JVM can load a truststore via standard JSSE properties depending on transport:
+
+```text
+-Djavax.net.ssl.trustStore=/run/secrets/company-truststore.p12
+-Djavax.net.ssl.trustStoreType=PKCS12
+```
+
+Supply truststore passwords (if needed) via a secret-aware mechanism—never in plaintext docs, source, or exposed JVM args. These properties apply globally to consumers of the JSSE default context, **without guaranteeing every HTTP transport/vendor connector reads the default truststore**.
+
+Several clients accept a dedicated **`SSLContext`** or SSL provider/`TrustManager`, letting you scope trust per domain rather than expanding JVM-wide trust. When trusting an inspection proxy CA for one integration without loosening others, design per-client trust policies per security review and transport version.
+
+### 26.1. HTTPS Proxy and HTTPS Origin: Potentially Two TLS Layers
+
+If the proxy endpoint is `https://proxy.corp.example:8443` and the origin is `https://inventory.example.com`, the client may need:
+
+1. A TLS connection **to the proxy** validating `proxy.corp.example`'s hostname/certificate.
+2. HTTP `CONNECT` inside the proxy connection.
+3. A TLS connection **to Inventory through the tunnel** (unless policy applies TLS inspection).
+
+Not every HTTP client/transport/version supports nested TLS identically. **Verify capability** rather than simply changing `http://proxy...` to `https://proxy...` and assuming it works.
+
+### 26.2. Certificate Pinning and Inspection Can Conflict
+
+If a client pins Inventory's public key/certificate, corporate TLS inspection swaps the chain and breaks pinning. That can be **intended protective behavior**, not a bug. Never strip pinning or weaken hostname verification arbitrarily; align trusted egress architecture with the security owner.
+
+## 27. Timeout Phases Through a Proxy
+
+A proxied HTTPS request traverses multiple phases:
+
+```text
+Queue / bulkhead / pool acquire
+  -> DNS proxy host
+  -> TCP connect to proxy
+  -> TLS handshake to proxy (if HTTPS proxy)
+  -> HTTP CONNECT + proxy authentication (possibly multiple challenges)
+  -> TCP connect from proxy to origin
+  -> TLS handshake to origin
+  -> HTTP request headers/body
+  -> response headers/body
+  -> decode/validate + release connection
+```
+
+| Phase | Common symptom | Limit to inspect |
+| --- | --- | --- |
+| Queue or pool wait | Pending rises; timeouts before socket acquired | Pool lease/queue timeout |
+| Proxy DNS | Unknown host or resolver timeout | DNS/cache/resolver policy |
+| TCP to proxy | Connection refused / connect timeout | Connect timeout |
+| Proxy auth | `407` or `CONNECT`/auth exception | Auth rounds, credentials/scheme, overall deadline |
+| Proxy→origin | Proxy-generated `502`/`503`/`504` or `CONNECT` fail | Proxy timeout/policy, caller deadline |
+| TLS to origin | Handshake/PKIX/hostname mismatch | TLS handshake timeout and truststore |
+| Origin HTTP response | `401`/`403`/`429`/`5xx` | HTTP error classification/retry policy |
+| Streaming body | Truncated body, trickle bytes | Read timeout, total duration, max bytes |
+
+**Connect timeout does not cover the entire `CONNECT` + TLS + HTTP body chain.** Read timeouts often apply per I/O idle gap rather than guaranteeing an overall streaming deadline. Propagate **remaining time budget** across queues, proxies, auth rounds, retries, and response handling.
+
+### 27.1. Proxy Auth Challenges Must Not Reset the Deadline
+
+If a request spends 800 ms connecting to the proxy and hits `407`, only 700 ms remain under a 1.5s SLA. Never restart a fresh 1.5s timer for the second `CONNECT`/auth round. When the transport handles challenges internally, wrap an external overall operation deadline around the call.
+
+### 27.2. Caller Timeout Does Not Always Stop Network I/O
+
+`CompletableFuture.get(timeout)` stops the caller from waiting without guaranteeing the HTTP socket closed. With JDK `sendAsync`, OkHttp `Call.cancel()`, or Reactor subscriptions, ensure true cancellation propagation and response/body release. If a proxy holds a tunnel open, zombie calls tie up pools and threads.
+
+## 28. Pooling: Proxy Connections and Origin Connections Can Differ
+
+When all external origins share one proxy, an HTTP client may maintain connections to the proxy, `CONNECT` tunnels per origin, and multiple HTTP/2 streams where supported. **Never equate one HTTP request with one TCP connection.**
+
+A misconfigured pool can suffer:
+
+- Low pool limits queuing requests even while proxy and origin are healthy.
+- Broken reuse or unclosed bodies steadily growing `leased` counts.
+- Proxy caps on tunnels/connections or quotas per client identity.
+- Repeated auth retries multiplying HTTP attempts and holding sockets longer.
+- Per-proxy/origin routes causing max-per-route to behave differently from max-total.
+- Direct-routed internal hosts using a separate route pool from proxied routes.
+
+### 28.1. Never Close a Shared Client Because One Request Got 407
+
+If a `RestClient`/Apache/OkHttp/WebClient bean serves 500 concurrent requests, a `407` on request A is **no reason to close the entire shared client/pool**. Request A should terminate and release its response/connection; shared clients close only with the **application lifecycle**. Proxy credential rotation should also follow controlled refresh/warm-up rather than tearing down active pools abruptly.
+
+### 28.2. Connection Credentials vs. HTTP Request Credentials
+
+Depending on scheme, proxy auth can bind to the **connection** or the **request/tunnel**. Never store per-tenant auth state in a mutable application singleton when transports pool connections across threads or auth schemes aren't multiplexing-safe. If workloads/tenants require separate proxy identities, isolate clients/pools or route through a policy-enforcing egress gateway.
+
+## 29. Is Retrying 407 Safe?
+
+Distinguish a `407 → Proxy-Authorization → retry` challenge cycle from network/5xx retries:
+
+1. Answer challenges only from an **approved, configured proxy**.
+2. Use only client-supported, security-approved schemes.
+3. Never cycle through multiple usernames/passwords within one request to probe access.
+4. Cap auth rounds and enforce the overall deadline.
+5. For requests with bodies, know what the transport already transmitted before retrying.
+6. For `POST`/`PUT`/`PATCH` or streaming uploads, verify **body replayability and idempotency** rather than replaying blindly when state is uncertain.
+7. Never send the origin's Bearer token as a proxy credential.
+8. When a proxy repeatedly returns `407`, **stop** and surface a clear proxy-sourced error—never go direct under `REQUIRED`.
+
+With standard HTTPS `CONNECT`, the proxy typically challenges **before the client sends encrypted request body bytes to the origin**, yet you must still verify stack replay contracts and side effects across outer retry layers. Never assume "one 407 proves the origin definitely never received any attempt" across multi-hop/multi-retry operations.
+
+### 29.1. Rebuilding Headers on Retry
+
+When a proxy challenge re-dispatches a request:
+
+- `Proxy-Authorization` targets the proxy; `Authorization` targets the origin.
+- Never duplicate or leak sensitive headers across cross-origin redirects.
+- Never reuse stale nonces/signatures for challenge schemes requiring regeneration.
+- Ensure body publishers are replayable or explicitly block unsafe replays.
+- Keep the logical trace ID consistent while distinguishing per-attempt metadata.
+
+## 30. When the Proxy Is Unavailable: Fail Closed, Fall Back, or Switch Proxies?
+
+Suppose `proxy.corp.example` fails DNS or returns `503`. Several strategies exist, yet **none should be assumed without policy**:
+
+| Policy | Behavior | Conditions |
+| --- | --- | --- |
+| Fail closed | Return dependency/egress unavailable; never go direct | Mandatory proxy / controlled egress |
+| Secondary proxy | Switch to another allowlisted proxy | Matching credentials, trust, quotas, and routing |
+| Direct | Bypass failing proxy | Only for security-approved destinations and use cases |
+| Queue/retry | Back off within bounds | Task still has deadline or is a durable idempotent job |
+| Degraded/cache | Return low-sensitivity cached data per freshness policy | Never fabricate inventory, pricing, or payments |
+
+**Never return `[proxy, Proxy.NO_PROXY]` from `ProxySelector.select(...)` as a "fallback list" if you intend to fail closed**; depending on the HTTP client, it may go direct after the proxy fails. Under `REQUIRED`, return only authorized proxy candidates and fail the operation if none are reachable.
+
+### 30.1. Who Gets the Circuit Breaker?
+
+A proxy is a network dependency **separate from Inventory**. If a proxy fails with `407`/`503` or saturates, a circuit breaker scoped solely to Inventory can trip unnecessarily and block healthy direct calls. Use separate observability/bulkheads per proxy route alongside upstream SLO protection. Never collapse `PROXY_AUTH_REJECTED` and `ORIGIN_503` into one error bucket.
+
+## 31. Proxy, TLS, and Origin Errors: Classifying by Source
+
+A unified error taxonomy keeps adapters, logs, dashboards, and retry policies aligned:
+
+| Symptom | Likely source | Real HTTP response? | Primary action |
+| --- | --- | --- | --- |
+| `407` + `Proxy-Authenticate` | Forward proxy | Yes, from proxy | Check proxy auth scheme/creds; do not refresh origin token |
+| `401` + `WWW-Authenticate` | Origin or origin gateway | Yes, HTTP response | Handle origin authentication |
+| `403` from proxy ACL | Forward proxy | Possibly proxy response | Inspect egress policy; do not bypass blindly |
+| `403` from Inventory | Resource server/WAF | Origin/hop response | Inspect authorization/resource policy |
+| `502` after failed `CONNECT` | Proxy/gateway | Possibly proxy response | Check proxy→origin DNS/connect |
+| `503` from proxy | Overloaded/maintaining proxy | Yes | Shed outbound load; fail over to allowed proxy |
+| `504` from gateway/proxy | Intermediary timed out | Yes | Identify which hop timed out |
+| `SSLHandshakeException` | TLS to proxy or origin | Possibly no HTTP status yet | Check certificate/trust/SNI/mTLS |
+| `UnknownHostException` | Proxy or direct resolver | No HTTP response | Check which host failed resolution at which hop |
+| `ConnectException` | TCP to proxy or origin | No HTTP response | Check route/port/firewall |
+| Proxy pool pending/acquire timeout | HTTP client transport | Not necessarily | Inspect pool/release/concurrency |
+| Repeated `407` rounds | Proxy rejected credentials | Proxy response or exception | Stop auth attempts and alert |
+| Deadline expired waiting on proxy | Client logical operation | Not necessarily | Cancel/clean up; do not retry after expiry |
+
+**Never fabricate status 407 for a request lacking an HTTP response merely because logs say "proxy auth failed."** Some clients surface `CONNECT` `407` as an exception; telemetry should capture both **auth stage** and **transport failure** rather than inventing fake HTTP status codes.
+
+### 31.1. Origin Headers Are Not Proxy Headers
+
+For `401` from Inventory, inspect the origin's `WWW-Authenticate`. For `407` from a proxy, inspect `Proxy-Authenticate`. Never echo proxy challenges verbatim in public HTTP responses—they can reveal internal realms, proxy hostnames, or auth mechanisms.
+
+### 31.2. Avoiding Retry Amplification
+
+If JDK/OkHttp/Apache retries proxy credentials internally, the application retries HTTP three times, and a service mesh retries twice, **one logical call multiplies into many tunnel/`CONNECT`/HTTP attempts**. Enforce an overall deadline, cap max attempts, apply jittered backoff, and label attempts per layer. `407` from a bad password is not a transient network glitch to hammer continuously.
+
+## 32. Unit Testing ProxySelector: Proving Which Hosts Go Direct
+
+Testing proxy bypass **needs no Internet**: call `select(URI)` directly and assert the returned `Proxy` type. Using `EgressProxySelector` from section 14:
+
+```java
+import static org.junit.jupiter.api.Assertions.*;
+import java.net.Proxy;
+import java.net.URI;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+class EgressProxySelectorTest {
+
+    private EgressProxySelector selector() {
+        return new EgressProxySelector(
+                "proxy.corp.example", 3128,
+                Set.of("localhost", "127.0.0.1", "::1"),
+                List.of(".svc.cluster.local", ".internal.example"));
+    }
+
+    @Test
+    void localhostAndClusterServiceAreDirect() {
+        assertEquals(
+                Proxy.NO_PROXY,
+                selector().select(
+                        URI.create("http://localhost:8080/ready"))
+                        .get(0));
+
+        assertEquals(
+                Proxy.NO_PROXY,
+                selector().select(URI.create(
+                        "https://inventory.svc.cluster.local/api"))
+                        .get(0));
+    }
+
+    @Test
+    void externalHostGoesThroughProxy() {
+        Proxy selected = selector().select(URI.create(
+                "https://inventory.example.com/v1/stocks"))
+                .get(0);
+
+        assertEquals(Proxy.Type.HTTP, selected.type());
+        assertNotEquals(Proxy.NO_PROXY, selected);
+    }
+
+    @Test
+    void lookalikeDomainMustNotBypass() {
+        Proxy selected = selector().select(URI.create(
+                "https://evilinternal.example/v1/stocks"))
+                .get(0);
+        assertEquals(Proxy.Type.HTTP, selected.type());
+    }
+
+    @Test
+    void unsupportedSchemeMustBeRejected() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> selector().select(
+                        URI.create("file:///etc/passwd")));
+    }
+}
+```
+
+**Why test `evilinternal.example`?** An overly broad check like `endsWith("internal.example")` allows lookalike spoofs to bypass the proxy; requiring a leading dot `".internal.example"` restricts matches to proper subdomain suffixes. If the apex `internal.example` should go direct, add it explicitly to the exact-host set.
+
+### 32.1. Bypass Test Matrix Beyond Happy Paths
+
+| URI | Expected in sample policy | Notes |
+| --- | --- | --- |
+| `http://localhost:8080` | Direct | Exact host |
+| `http://127.0.0.1:9090` | Direct | Exact IPv4 loopback |
+| `https://inventory.svc.cluster.local` | Direct | Cluster subdomain |
+| `https://svc.cluster.local` | Proxy or deny per policy | Apex not allowlisted |
+| `https://orders.internal.example` | Direct | Internal suffix |
+| `https://internal.example` | Proxy or deny | Does not match leading-dot suffix |
+| `https://evilinternal.example` | Proxy or deny | Must not match fake suffix |
+| `https://inventory.example.com` | Proxy | External host |
+| `ftp://inventory.example.com` | Reject | Disallowed scheme |
+| `http://[::1]:8080` | Verify IPv6 normalization | Avoid relying on raw URI/JDK literal quirks |
+| `http://169.254.169.254` | **Reject via SSRF guard** | `ProxySelector` alone does not reject |
+| `http://user:pass@example.com` | **Reject at URI validation** | `ProxySelector` alone does not block userinfo |
+
+A "Proxy" result here **does not mean the target is safe to call**: SSRF guards and egress allowlists sit outside the selector and need dedicated tests.
+
+## 33. Integration Test: Bypass Actually Skips the Proxy
+
+A unit test on the selector does not prove the HTTP client **actually wired that selector**. Run a local origin and a fake proxy on separate ports to verify where requests land.
+
+Example with `MockWebServer` 4.x and JDK `HttpClient`:
+
+```java
+import static org.junit.jupiter.api.Assertions.*;
+import java.net.ProxySelector;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.Set;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import org.junit.jupiter.api.Test;
+
+class ProxyBypassIntegrationTest {
+
+    @Test
+    void localhostRequestNeverReachesProxy() throws Exception {
+        try (MockWebServer origin = new MockWebServer();
+             MockWebServer fakeProxy = new MockWebServer()) {
+            origin.start();
+            fakeProxy.start();
+            origin.enqueue(new MockResponse()
+                    .setResponseCode(200)
+                    .setBody("origin-ok"));
+
+            ProxySelector selector = new EgressProxySelector(
+                    "127.0.0.1", fakeProxy.getPort(),
+                    Set.of("localhost", "127.0.0.1"),
+                    List.of(".internal.example"));
+            HttpClient client = HttpClient.newBuilder()
+                    .proxy(selector)
+                    .build();
+
+            URI target = URI.create(
+                    origin.url("/check").toString());
+            HttpResponse<String> response = client.send(
+                    HttpRequest.newBuilder(target).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+
+            assertEquals(200, response.statusCode());
+            assertEquals("origin-ok", response.body());
+            assertEquals(1, origin.getRequestCount());
+            assertEquals(0, fakeProxy.getRequestCount());
+        }
+    }
+}
+```
+
+In `MockWebServer` 4.x, `url(...)` typically emits a loopback host matching exact bypass; **verify the actual URI host** if your harness/runtime differs. This tests **HTTP localhost**, not HTTPS `CONNECT`/TLS proxying.
+
+### 33.1. Inverse Test: External Host Must Reach the Proxy
+
+Point the target URL at `http://external.example.invalid/resource` with a fake proxy recording requests. When the client uses the HTTP proxy properly, the proxy can return a mock response **without resolving the origin hostname**. Assert:
+
+- The fake proxy receives the request.
+- The client opens no direct connection to `external.example.invalid`.
+- Request-target and `Host` match HTTP proxy semantics.
+- If the proxy returns `407`, the client classifies it as proxy auth without calling the origin's token provider.
+
+Never point tests at the live Internet: `.invalid` test hostnames immediately expose if the client tries to resolve the origin directly. For HTTPS, use a test harness supporting **`CONNECT` tunneling** and TLS rather than just a `MockWebServer` returning 200.
+
+## 34. Integration Testing HTTP Proxy 407 with a Controlled Server
+
+To test challenges and credentials against your actual client implementation, run a fake **HTTP forward proxy** on a local port:
+
+```text
+Client -> FakeProxy
+  GET http://upstream.example.invalid/check
+
+FakeProxy response #1:
+  HTTP/1.1 407 Proxy Authentication Required
+  Proxy-Authenticate: Basic realm="test-egress"
+
+Client retries per Authenticator if scheme/version supports it:
+  Proxy-Authorization: Basic <test-credential>
+
+FakeProxy response #2:
+  HTTP/1.1 200 OK
+  Content-Type: text/plain
+  proxy-ok
+```
+
+**Minimum assertions:**
+
+1. No proxy credential appears in the **origin's `Authorization` header**.
+2. `Proxy-Authorization` is sent only to the configured test proxy.
+3. Bad test credentials do not trigger an infinite loop.
+4. HTTP request/`CONNECT` counts stay bounded and the client honors timeouts.
+5. Basic header values and passwords never appear in logs.
+6. With `REQUIRED` proxy mode and an unresolved `407`, the client **never falls back to direct**.
+
+### 34.1. Caution Regarding JDK HTTPS CONNECT Basic Auth
+
+A fake proxy returning `407` then `200` for plain HTTP **does not prove** the JDK permits Basic proxy auth when opening an HTTPS tunnel. The JDK can block Basic in `CONNECT` via `jdk.http.auth.tunneling.disabledSchemes`. Write a dedicated integration test:
+
+```text
+HTTP Client (active JDK version)
+  -> HTTP proxy supporting CONNECT + auth
+  -> Test HTTPS origin with trusted cert
+
+Checks:
+  Is CONNECT allowed under a secure scheme?
+  Is 407 handled or rejected?
+  Does the TLS handshake to origin verify hostname?
+  Does origin receive the right request after CONNECT?
+  Are response/body/pool cleaned up on failure?
+```
+
+**Never alter global security properties across all of CI/production just to make Basic tests pass.** If Basic `CONNECT` is disabled for security reasons, the test should confirm **a clear failure is surfaced** or validate an approved proxy auth mechanism.
+
+## 35. Testing TLS and Certificates at the Right Hop
+
+Include at least these tests:
+
+| Fixture | Expected |
+| --- | --- |
+| HTTP tunnel proxy, trusted origin TLS cert | `CONNECT` + TLS succeed |
+| Proxy `CONNECT` returns `407` | Never misparsed as expired origin token |
+| Expired origin cert | TLS authentication fails; verification stays enabled |
+| Origin hostname mismatch | Handshake/hostname verification fails |
+| TLS inspection cert signed by untrusted CA | Fails on trust; do not guess bad proxy password |
+| Approved corporate CA in right truststore | Handshake succeeds with hostname validation intact |
+| HTTPS proxy with invalid cert | Fails at TLS to proxy before `CONNECT` |
+| mTLS origin missing client cert | Fails per TLS/mTLS policy; no endless Bearer retries |
+| Proxy scheme/client lacks HTTPS proxy support | Fails config/connect clearly; never sends plain HTTP to TLS port |
+
+### 35.1. Reading Root Causes from the Exception Chain
+
+`SSLHandshakeException` may wrap `CertPathValidatorException`, `CertificateException`, or hostname failures. **Not every `SSLHandshakeException` comes from the truststore**: protocols, ciphers, SNI, mTLS, and server behavior matter too. Record the **error category/phase** rather than logging raw requests or disabling SSL verification.
+
+### 35.2. Test TLS Inspection Only in Authorized Environments
+
+If your organization permits inspection, generate a controlled test CA, issue a cert with the right hostname/SAN, and inject a **test-scoped truststore** into the test client. Never commit private keys or internal CAs into docs/CI logs. Where policy prohibits TLS inspection via pinning, tests must prove **the client rejects interception** rather than bypassing verification.
+
+## 36. Failure Matrix and Expected Behavior
+
+| Scenario | How to simulate | What must be proven |
+| --- | --- | --- |
+| Proxy down | Fake proxy not listening | Connect timeout; no direct fallback if `REQUIRED` |
+| Proxy DNS fails | Bad proxy hostname | Error phase is proxy DNS; no origin token refresh |
+| Proxy `407` Basic | Fake proxy requires auth | Challenge answered per credential policy |
+| Repeated proxy `407` | Bad credentials | Bounded auth rounds; no spam |
+| Proxy blocks `CONNECT` port 443 | Proxy returns `403` | Egress policy error; no direct bypass |
+| Proxy `502` | Proxy cannot reach origin | Proxy gateway failure separated from origin `502` |
+| Origin `401` Bearer | Tunnel/TLS pass; origin returns `401` | Proxy password untouched |
+| Origin `403` scope | Origin returns `403` | No proxy auth retry |
+| Proxy `429` | Proxy enforces quota | Bounded retry/backoff within deadline; no token storm |
+| Client lacks HTTPS proxy support | Config `https://proxy` | Fails cleanly; never downgrades |
+| `NO_PROXY` wrong separator | JDK receives comma list instead of `|` | Test real route; fix converter/config |
+| Lookalike domain suffix | `evilinternal.example` | Must not bypass |
+| Internal host | `*.svc.cluster.local` | Direct to cluster network if ACL allows |
+| Loopback IPv4/IPv6 | `127.0.0.1`/`::1` | Direct per matcher; does not grant auth |
+| CIDR in `NO_PROXY` | `10.0.0.0/8` | Test support; never assume universal support |
+| Env proxy conflicts with JVM props | Conflicting values | Effective source follows documented precedence |
+| Cross-origin redirect | Origin redirects to foreign host | Never forwards Bearer/`Proxy-Authorization` |
+| HTTPS downgrade redirect | `https` → `http` | Blocked to prevent credential leak |
+| Invalid TLS cert | Bad test server cert | Never trust-all |
+| Unclosed response body | Hold stream open after response | Pool leased/pending leak caught |
+| One-shot request body + `407` | Streaming upload | No invalid replay without contract |
+| Deadline expires mid-auth retry | Stall challenge response | No further attempts launched |
+| Many replicas authenticating to proxy | Burst `CONNECT` | Quotas/rate limits/circuit policy prevent storm |
+| Multiple proxy identities | Two workloads/tenants | No cross-leak of credentials or pools |
+
+**Every test should verify both routing and resource cleanup.** `assertThrows(...)` alone does not prove sockets or connection pools weren't leaked when proxy/auth/connect failed.
+
+## 37. Observability: Seeing the Proxy Route Without Exposing Credentials
+
+In production, proxy failures are often wrapped inside high-level exceptions like `ResourceAccessException`, `WebClientRequestException`, or `IOException`. Attach metadata identifying the **exact source and phase**:
+
+| Signal | Purpose |
+| --- | --- |
+| `outbound_route=PROXY/DIRECT` | Shows the request's actual routing choice |
+| `proxy_identity` or proxy alias | Distinguishes approved proxies without passwords |
+| `proxy_auth_challenge_total` | Counts `407`/challenges per proxy |
+| `proxy_auth_failure_total` | Detects sustained credential/scheme failures |
+| `proxy_connect_duration` | Measures time to proxy/`CONNECT` |
+| `tls_handshake_duration` | Separates TLS from response latency |
+| `origin_http_status` | Records origin status when received |
+| `proxy_http_status` | Records proxy status when known |
+| `egress_bypass_decisions_total` | Spots unexpected shifts in bypass routing |
+| `proxy_pool_leased/pending` | Pinpoints pool saturation or leaks |
+| `request_total_duration` | Overall deadline of the logical operation |
+| `outbound_attempts_per_operation` | Reveals auth/retry amplification |
+| `redirect_cross_origin_block_total` | Surfaces blocked potential credential leaks |
+| `tls_validation_failure_total` | Classifies certificate/hostname/trust failures |
+
+These are **suggested signal names**, not metrics guaranteed automatically by JDK/Apache/OkHttp/Reactor Netty. With Micrometer/Observation/OpenTelemetry, prefer standard conventions and **low-cardinality** labels. Never use dynamic IPs, raw URIs, tenant IDs, or token values as metric labels.
+
+### 37.1. Sample Structured Log
+
+```json
+{
+  "client": "inventory-gateway",
+  "method": "GET",
+  "route": "/v1/stocks/{sku}",
+  "outboundRoute": "PROXY",
+  "proxyAlias": "corporate-egress-1",
+  "proxyScheme": "http",
+  "proxyAuthScheme": "Basic",
+  "phase": "CONNECT_AUTH",
+  "proxyHttpStatus": 407,
+  "originHttpStatus": null,
+  "retryCount": 0,
+  "elapsedMs": 138,
+  "outcome": "PROXY_AUTH_REJECTED"
+}
+```
+
+**Never log:** `Proxy-Authorization`, `Authorization`, usernames/passwords, `Set-Cookie`, refresh tokens, proxy URLs containing userinfo, raw error bodies with PII, full URIs with sensitive queries, or full environment dumps.
+
+### 37.2. Metrics That Easily Mislead Operators
+
+- `originHttpStatus=null` on a `CONNECT` `407` is accurate; never coerce it to `401` or `500`.
+- `http.client.requests` counts proxy/auth retries differently depending on instrumentation; track **logical calls** and **transport attempts** separately.
+- When a request bypasses the proxy directly, the absence of proxy logs **does not mean the request was lost**. Inspect client route decisions and origin request counts.
+- Pool leased connections can legitimately stay >0 while streaming responses; check trends and post-timeout/cancel cleanup instead of calling one snapshot a leak.
+
+## 38. Diagnostics: Which Step Failed When Only Production Uses a Proxy?
+
+Step-by-step diagnostic workflow:
+
+```mermaid
+flowchart TD
+    A["HTTP client fails"] --> B{"What is the effective route?"}
+    B -->|Unexpected DIRECT| C["Check selector/env/JVM props"]
+    B -->|PROXY| D{"TCP connected to proxy?"}
+    D -->|No| E["Proxy DNS/TCP/firewall"]
+    D -->|Yes| F{"407/403 before tunnel?"}
+    F -->|407| G["Proxy credentials/scheme"]
+    F -->|403| H["Proxy egress ACL"]
+    F -->|No| I{"CONNECT established?"}
+    I -->|No| J["Origin route/DNS/port from proxy"]
+    I -->|Yes| K{"TLS handshake OK?"}
+    K -->|No| L["Truststore/hostname/mTLS/inspection"]
+    K -->|Yes| M["Origin HTTP status/body"]
+    M --> N["Origin auth, timeouts, schema, retries"]
+```
+
+### 38.1. Symptom → Right Layer to Check
+
+| Symptom | Check first | Avoid doing |
+| --- | --- | --- |
+| `407` only on corporate network | Proxy challenge, credential provider, Basic `CONNECT` policy | Repeatedly refreshing Inventory Bearer token |
+| `401` after `CONNECT` succeeds | Origin `WWW-Authenticate` and token audience/scope | Rotating proxy password |
+| `403` at proxy gateway | Egress ACL/host/port restriction | Enabling unauthorized direct fallback |
+| `UnknownHostException: proxy.corp.example` | Proxy DNS, configured hostname | Editing Inventory certificates |
+| `inventory.svc.cluster.local` DNS error at proxy | Bypass/cluster DNS routing | Adding wildcard `*` to bypass all |
+| PKIX error behind inspection proxy | TLS trust chain, CA policy | Enabling trust-all SSL |
+| Hostname mismatch | SAN/SNI/target hostname | Disabling hostname verification |
+| Proxy `502`/`504` | Proxy→origin reachability, timeouts, upstream health | Blaming Order API auth |
+| RestClient bean works, WebClient fails | Underlying connector/config/`NO_PROXY` semantics | Assuming one env var configures both |
+| Curl works, Java fails | Curl env semantics differ from JVM `ProxySelector` | Treating curl as proof of Java config |
+| Long proxy pool waits | Pool size/per-route, body leaks, slow streams | Raising max connections infinitely |
+| User A logs request B's proxy identity | Mutable shared client state / `ThreadLocal` leak | Dropping tenant isolation |
+
+### 38.2. "Curl Works" Does Not Confirm the JVM Is Configured Correctly
+
+`curl` parses `https_proxy` and `no_proxy` under its own syntax, whereas Java networking may read `https.proxyHost` and `http.nonProxyHosts` or a custom selector. Therefore verify:
+
+1. The effective endpoint/port and proxy route of the **Java process**.
+2. Which HTTP client/connector real requests actually use.
+3. Auth scheme configuration and JDK/transport restrictions.
+4. The certificate chain presented **to the JVM**, not merely the shell tool's truststore.
+5. Whether status/headers came from the proxy or the origin.
+
+Never test with one CLI tool and declare every configured client works.
+
+## 39. Security: Anti-Patterns to Eliminate
+
+| Anti-pattern | Risk | Replacement |
+| --- | --- | --- |
+| `trustAll` or `NoopHostnameVerifier` | MITM, token/body exposure | Proper truststore/hostname policy |
+| Proxy password in URL | Leaks in logs/config/process args | Credential provider/secret manager |
+| Using `Authorization` instead of `Proxy-Authorization` | Sends wrong creds to origin | Separate proxy authenticator |
+| Using origin Bearer to answer `407` | Token leak or error loop | Proxy auth challenge handler |
+| Copying all inbound headers outbound | Leaks cookies/tokens, hop-by-hop headers | Explicit allowlist |
+| `NO_PROXY=*` to "fix" timeouts | Bypasses egress audit/controls | Minimal matcher, verified |
+| Direct fallback when `REQUIRED` proxy fails | Violates DLP/egress policy | Fail closed or approved backup proxy |
+| Accepting untrusted hosts into bypass list | SSRF against internal network | Destination allowlist and policy owner |
+| Shared mutable `currentProxyPassword` | Data races, mixed credentials | Per-client trust domain / immutable config |
+| Disabling `CONNECT` Basic restrictions unreviewed | Credential disclosure | Approved scheme/transport |
+| Sharing one token for proxy and origin | Wrong audience/credential boundary | Separate identities per hop |
+| Logging `Proxy-Authorization` during debug | Leaks Base64 credentials | Redaction, categorized metrics |
+| Adding arbitrary CAs to JVM-wide truststore | Unnecessary trust expansion | Scoped trust and controlled distribution |
+| Creating a new client per HTTP request | Socket/TLS/pool thrash | Shared managed clients + per-request headers |
+| Leaving response body unclosed on errors | Pool exhaustion, cascading timeouts | Consume/close/release on all branches |
+| Blindly retrying `POST`/uploads after `407` | Duplicate side effects or broken streams | Replay policy/idempotency |
+| Calling `System.setProperty` per request | Cross-request/tenant races | Per-client `ProxySelector`/route planner |
+
+### 39.1. Different Headers Have Different Trust Boundaries
+
+`Proxy-Authorization` targets the **proxy hop**; `Authorization` targets **origin authentication**. `X-Correlation-Id` supports observability, not authentication. `Forwarded`/`X-Forwarded-*` headers set by proxies/gateways are never trustworthy from Internet clients; downstreams require trust chains and anti-spoofing rules.
+
+### 39.2. Never Ignore CONNECT Status and TLS Errors
+
+Receiving `200 Connection Established` from `CONNECT` does not mean origin TLS is valid. Receiving HTTP `200` from the origin does not guarantee the response body matches the schema or is safe to expose. Enforce validation at every layer.
+
+## 40. Operational Runbook When Proxying Fails
+
+**Scenario:** A deployment causes Inventory GETs to time out more often, some calls return `407`, while calls to `localhost` succeed. Before rolling back or altering global settings:
+
+1. **Identify the effective HTTP client:** JDK HttpClient, Apache RestClient, Reactor Netty WebClient, OkHttp, or Feign backend? Never guess from the facade alone.
+2. **Check the route decision:** target hostname/port, `PROXY` vs. `DIRECT`, and whether the bypass matcher fired.
+3. **Compare config sources:** container env, JVM properties, per-client config; spot conflicts without printing secrets.
+4. **Verify proxy TCP:** DNS, IP/port, firewall, service discovery, and IPv4/IPv6.
+5. **Inspect the challenge:** `407`/`Proxy-Authenticate`, scheme, auth rounds, and proxy-expected identity.
+6. **Check Basic `CONNECT` restrictions:** JDK policy and proxy transport/TLS requirements; never blindly disable protections.
+7. **Check `CONNECT` ACL:** does the proxy allow `host:443` and internal/external domains per policy?
+8. **Check TLS:** truststore/CA, certificate hostname/SAN, mTLS, and TLS inspection per security policy.
+9. **Check origin HTTP:** post-TLS, is Inventory returning real `401`/`403`/`429`/`5xx`, or body/contract errors?
+10. **Check resources:** active calls, leased/pending connections, executor queues, and response body cleanup.
+11. **Apply scoped fix:** update per-client config, secret rotation, or bypass pattern—never reset global JVM properties recklessly.
+12. **Run regression tests:** external via proxy, internal direct, bad-cred `407`, invalid TLS, cross-origin redirect, deadline/cancellation.
+13. **Monitor post-rollout:** errors drop, no `407` retry spikes, no unauthorized bypasses, no secrets in logs.
+14. **Write incident record:** proxy alias, config source, transport version, root cause, and approved security changes.
+
+### 40.1. When Proxy Credentials Rotate
+
+- Never print old or new secrets to terminals/logs.
+- Know whether proxy auth is cached per connection or per request.
+- Shared clients may need reinitialization/reload per transport capabilities; roll out cleanly instead of closing pools mid-flight for all requests.
+- Track `407` counts before and after rotation and verify all replicas share the same policy.
+- Never use staging credentials to "quickly test" a production proxy.
+
+### 40.2. When the NO_PROXY List Changes
+
+- Test exact hosts, suffixes/apexes, lookalikes like `evilinternal.example`, IPv6, IP literals, ports, and redirects.
+- Check for hosts newly bypassed direct that **lack egress ACL authorization**.
+- Update converters/configs for **every HTTP stack**, not just one env var.
+- Canary roll out to limited clients and monitor `outboundRoute`, DNS/errors, and proxy request counts.
+
+## 41. Scenario Exercise
+
+**Context:** `Order API` runs across 15 pods. All calls to `https://inventory.example.com` must traverse `http://egress.corp.example:3128`; all `*.svc.cluster.local` traffic must go direct inside the cluster. The proxy requires authentication yet forbids Basic over HTTPS `CONNECT` on the active JDK. Some pods use Spring `RestClient` with Apache HC5, while others use `WebClient`/Reactor Netty. Deployment configures:
+
+```dotenv
+HTTPS_PROXY=http://egress.corp.example:3128
+NO_PROXY=localhost,*.svc.cluster.local
+```
+
+After rollout, Inventory calls time out, cluster service discovery intermittently routes through the proxy, and egress access logs show `407`.
+
+**Questions:**
+
+1. Does `HTTPS_PROXY` guarantee both Apache `RestClient` and Reactor Netty `WebClient` use the proxy?
+2. Why might `*.svc.cluster.local` be interpreted inconsistently across clients?
+3. Which delimiter does Java `http.nonProxyHosts` use? Can you copy `NO_PROXY` verbatim?
+4. For Reactor Netty `nonProxyHosts`, why is a valid Java regex required?
+5. Does proxy `407` relate to Inventory's `inventory.read` Bearer token?
+6. If the JDK blocks Basic `CONNECT`, should you clear global `disabledSchemes` as a "quick fix"?
+7. When a corporate proxy uses a TLS inspection CA, how should `PKIX path building failed` be resolved?
+8. If the egress proxy goes down, should calls go direct to Inventory despite policy mandating the proxy?
+9. Why can 15 pods retrying `407` trigger a traffic storm?
+10. Which tests prove internal services go direct, external calls use the proxy, `407` auth stops properly, and TLS trust holds?
+
+**Suggested Answers:**
+
+- No guarantee exists that all HTTP stacks share environment variable parsing. Configure the **actual backend** and test real routing.
+- Comma-separated `NO_PROXY` cannot be pasted directly into `|`-delimited `http.nonProxyHosts` or Reactor Netty regex `nonProxyHosts`. Match subdomains/apexes per policy and test lookalikes to prevent overly broad bypasses.
+- `407` is proxy authentication; the origin's Bearer token solves `401` from Inventory, not `CONNECT` challenges.
+- JDK Basic `CONNECT` restrictions protect credentials on unencrypted proxy legs; pick an approved proxy auth scheme/transport rather than disabling JVM-wide safeguards.
+- `PKIX` requires validating the trust chain, hostname, truststore, and inspection CA policy—never trust-all.
+- When policy mandates the proxy, **fail closed** instead of falling back to direct.
+- Bounded retry/auth rounds plus jitter/rate limits prevent 15 pods from flooding `CONNECT`, while overall deadlines and pool cleanup protect threads/sockets.
+- Test `ProxySelector` + local origin/proxy on distinct ports, fake proxy `407`, an HTTPS `CONNECT` TLS harness, cross-origin redirects, pool leaks, and the actual source-of-truth config active in each pod.
+
+## 42. Summary
+
+**Proxy configuration is part of the security boundary and HTTP request lifecycle**, not just a hostname and port.
+
+- **`407 Proxy Authentication Required`** comes from the forward proxy: `Proxy-Authenticate`/`Proxy-Authorization` use **separate** credentials. Origin **`401 Unauthorized`** uses `WWW-Authenticate`/`Authorization`; never mix them up.
+- **HTTPS over an HTTP proxy** normally uses `CONNECT` followed by TLS to the origin. `CONNECT` success does not prove TLS trust or a valid response; Basic `CONNECT` may be restricted by the JDK due to credential-exposure risks.
+- **`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`**, JVM `http.proxyHost`/`https.proxyHost`/`http.nonProxyHosts`, and per-client configs **lack universal semantics or precedence**. Each HTTP stack requires dedicated config and routing tests.
+- **Bypass** decides direct vs. proxy only, never access authorization. Apply allowlists, DNS/IP validation, egress ACLs, SSRF guards, and redirect policies per trust boundary.
+- With **JDK HttpClient**, use `ProxySelector` and `Authenticator`; with **RestClient/Apache HC5**, use request factory, route planner, and credentials provider; with **OkHttp**, use `proxySelector`/`proxyAuthenticator`; with **WebClient/Reactor Netty**, use `proxy(...)`/regex `nonProxyHosts`. Each stack has distinct lifecycles and TLS capabilities.
+- Enforce **connect/TLS/response/overall timeouts**, retry budgets, connection pooling, cancellation/cleanup, and per-hop observability. Proxy failures must never make the app bypass egress security or leak credentials across hosts.
+- **Real testing** must prove which requests go direct, which traverse the proxy, that `407` stops on time, that TLS validation stays strict, and that connections/bodies are cleaned up.
+
+In the **`INTEGRATION_HTTP_REQUEST_RESPONSE_CLIENT`** module, an HTTP client is trustworthy only when it **routes accurately, authenticates at the right hop, protects TLS, avoids leaking secrets, and diagnoses failures phase by phase**. Defining an explicit proxy/bypass/trust contract per environment prevents production-only surprises and eliminates security-weakening "quick fixes."

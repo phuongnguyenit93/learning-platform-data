@@ -1,0 +1,706 @@
+# Identifying Sensitive Data That Can Reside in Attributes, Events, and Errors
+
+Traces help explain which services a request traversed, how long it took, and where an error occurred. However, spans do not contain only timing and parent-child relationships. Instrumentation can record URLs, HTTP headers, user information, SQL statements, error messages, stack traces, baggage, and custom attributes added by the application itself. These fields can inadvertently carry personal data, tokens, passwords, transaction data, or internal information into Jaeger.
+
+In Jaeger v2, traces are ingested through an OpenTelemetry-based pipeline. Sensitive data can appear in span attributes, Resource attributes, span events, exception fields, span names, status descriptions, and baggage converted into attributes. If the operations team inspects only what is displayed in the Jaeger UI, they may miss fields that are not rendered yet are still transmitted and stored in the backend.
+
+This lesson belongs to the **OBSERVABILITY_TRACING_TOOLING_JAEGER** module. The goal is to identify sensitive data across the entire trace model, establish minimal collection rules, apply allowlists and redaction at the SDK/Collector, protect transport and storage, and test to prove that sensitive data does not leak into Jaeger.
+
+## 1. Why Can Traces Contain Sensitive Data?
+
+OpenTelemetry allows attaching attributes to spans and Resources, as well as adding events, links, status, and context. These fields are very useful for investigation, but their values are often taken from actual requests or exceptions.
+
+For example, an HTTP span might contain:
+
+~~~text
+http.request.method = "POST"
+http.route = "/checkout/{orderId}"
+url.full = "https://shop.example/checkout/ORD-9182?email=alice@example.com"
+enduser.id = "customer-2841"
+http.request.header.authorization = "Bearer eyJ..."
+http.request.header.cookie = "session=..."
+~~~
+
+Another trace might contain an exception event:
+
+~~~text
+exception.type = "PaymentException"
+exception.message = "Payment failed for card 4111..."
+exception.stacktrace = "..."
+~~~
+
+These values can help with debugging, but they can also expose payment information, customer identifiers, or credentials. Sensitive data does not come only from business code. It can be generated automatically by agents, framework instrumentation, middleware, database clients, HTTP clients, or Collector processors.
+
+### 1.1. The Trace Model Has Multiple Data Locations
+
+| Location | Example | Risk |
+|---|---|---|
+| Span name | POST /customers/alice@example.com | Personal identifier in the operation name |
+| Span attributes | user.email, order.id, url.query | PII, transaction identifier, request data |
+| Resource attributes | host.name, k8s.pod.name, cloud.account.id | Infrastructure or tenant information |
+| Span events | exception.message, exception.stacktrace | Error data, queries, or request content |
+| Status description | Error: invalid token abc... | Secret recorded in the error description |
+| Baggage | customer.email, auth context | Data propagated across multiple services |
+| Links | attributes attached to a span link | Sensitive metadata accompanying trace relationships |
+| Logs correlated with trace | body, headers, trace_id | Sensitive data correlated across multiple signals |
+
+A field that does not appear on the default screen may still reside in the OTLP payload or be stored in the backend. Hiding a field from the UI is not redaction.
+
+### 1.2. Data Can Propagate Across Multiple Services
+
+Baggage and context propagation can carry values from the first service to downstream services. If an application puts an email, user ID, or access token into baggage, services may continue propagating that value via HTTP headers or context.
+
+A service that does not actively write `user.email` can still receive baggage from upstream and inadvertently record it on a span. Therefore, you must inspect both data created by the service itself and data inherited from the request context.
+
+## 2. Classifying Data Before Instrumenting
+
+You cannot protect data if you do not know which fields are allowed to be collected. Before enabling instrumentation, catalog attributes by purpose and sensitivity level.
+
+A practical classification can include:
+
+| Group | Example | Default Handling |
+|---|---|---|
+| Public | HTTP method, public route template | Can be collected if needed |
+| Internal | service.name, deployment.environment, operation name | Collect based on operational needs |
+| Confidential | tenant identifier, account reference, internal host | Collect only with a valid purpose and appropriate access permissions |
+| Restricted | password, access token, API key, session cookie, payment secret | Do not include in telemetry |
+
+This is an illustrative taxonomy. Organizations must map it to their existing data classification policies and security requirements.
+
+### 2.1. Questions to Ask for Each Attribute
+
+For each attribute, answer:
+
+1. Is this field generated by the SDK, framework, middleware, or business code?
+2. What specific investigation question does it answer?
+3. Can the value identify a user or an account?
+4. Does the value contain secrets, payloads, or free-form user content?
+5. Can its cardinality and size grow unbounded?
+6. Can it be replaced with a route template, enum, or value bucket?
+7. Can it be removed while preserving investigation capability?
+8. Who is allowed to view this data, and how long does it need to be retained?
+
+If there is no concrete use case, do not collect that field. Adding attributes because they "might be useful later" increases privacy risk, storage cost, and cardinality.
+
+### 2.2. Using a Data Inventory
+
+Create an inventory for key instrumentation:
+
+| Field | Source | Purpose | Classification | Decision |
+|---|---|---|---|---|
+| service.name | Resource detector | Group services | Internal | Allow |
+| http.route | HTTP instrumentation | Analyze latency by route | Internal | Allow after normalization |
+| url.query | HTTP request | Debug query | Potentially Confidential | Delete or allowlist approved keys |
+| user.email | Business code | Identify customer | Confidential/PII | Do not record |
+| authorization | HTTP header | Authentication | Restricted | Do not collect |
+| exception.message | Exception handler | Debug errors | Potentially Confidential/Restricted | Sanitize or replace with error code |
+| exception.type | Exception instrumentation | Classify errors | Internal | Allow if it does not contain dynamic data |
+
+The inventory must have an owner and be updated when adding instrumentation or upgrading agents.
+
+## 3. Sensitive Data in Span Attributes
+
+Span attributes are a common place to attach information about the request, operation, peer, and outcome. Pay special attention to the following groups.
+
+### 3.1. HTTP URLs, Routes, and Query Strings
+
+Actual URLs can contain:
+
+- Email addresses or phone numbers in the path.
+- Order IDs, customer IDs, or account numbers.
+- Tokens in the query string.
+- Search terms or user-entered content.
+- Session identifiers.
+- Redirect URLs containing credentials.
+
+Do not use the full URL as a span name or metric label. Prefer a route template:
+
+~~~text
+POST /customers/{customerId}/orders/{orderId}
+~~~
+
+Instead of:
+
+~~~text
+POST /customers/alice@example.com/orders/ORD-9182
+~~~
+
+For URL attributes, identify the semantic conventions being emitted by the SDK. If the query string is not needed, strip the query portion before export. If certain query parameters serve investigation purposes, allow only approved keys and ensure values do not contain personal data or secrets.
+
+Do not assume the URL parser automatically strips tokens. The query string, fragment, and path segments can all contain sensitive data.
+
+### 3.2. HTTP Headers
+
+Headers should not be collected indiscriminately:
+
+| Header | Risk | Handling |
+|---|---|---|
+| Authorization | Bearer token, Basic credentials | Do not capture |
+| Cookie / Set-Cookie | Session ID and login state | Do not capture |
+| X-Api-Key | API key | Do not capture |
+| Proxy-Authorization | Proxy credentials | Do not capture |
+| X-Forwarded-For | User IP | Keep only if there is a use case and policy |
+| User-Agent | Can identify device | Evaluate purpose and retention |
+| Content-Type | Usually low cardinality | Can allow |
+| Request ID | Can correlate user/request | Use only if policy permits; do not put into metric labels |
+
+If instrumentation supports capturing request/response headers, configure an explicit allowlist. Do not enable capturing all headers and only exclude a few known keys; new headers may appear in the future.
+
+### 3.3. User, Tenant, and Transaction Identifiers
+
+Fields such as `user.id`, `enduser.id`, `customer.id`, `tenant.id`, `order.id`, and `payment.id` can help correlate traces with business context, but they may be personal data or sensitive data under organizational policy.
+
+Safer options:
+
+- Do not record identifiers if not needed.
+- Use bounded value groups such as tenant tier or account type.
+- Use a randomized correlation ID designed for telemetry if policy permits.
+- Keep the mapping between the telemetry ID and real identity in a separately controlled business system.
+- Do not put identifiers into metric labels.
+- Do not hash an ID and assume it is already anonymized.
+
+A deterministic hash can still correlate activities of the same person and can be reversed if the input space is small. Pseudonymization is not synonymous with anonymization.
+
+### 3.4. Database Attributes
+
+Database fields can expose data:
+
+- `db.statement` or the full SQL statement.
+- Query parameters/literals.
+- Database names containing customer names.
+- Collection/table names carrying business information.
+- Connection strings.
+- Database usernames or internal hosts.
+
+Prefer recording `db.operation.name`, `db.system`, and normalized operation names. Use parameterized queries and do not record literals. If SQL statements are needed for investigation, consider normalized templates or purposefully designed fingerprints; do not put raw statements into traces by default.
+
+Do not record connection strings on spans. If connection errors need diagnosis, record the error type, database system, and approved dependency identity.
+
+### 3.5. Messaging and Payloads
+
+Message attributes can contain topics, routing keys, message keys, headers, and payloads. These fields sometimes carry emails, order IDs, or business data.
+
+Record only necessary topic/operation names. Do not capture message bodies by default. If correlation is needed, use a non-sensitive correlation identifier with clear retention and ownership.
+
+## 4. Sensitive Data in Resource Attributes
+
+A Resource describes the entity generating telemetry, such as a service, process, host, container, or Kubernetes workload. Resource attributes are typically attached to many spans, so a sensitive value can repeat across a very large number of traces.
+
+Fields to review:
+
+- `service.name` and `service.namespace`.
+- `service.instance.id`.
+- `deployment.environment.name`.
+- `host.name` and `host.id`.
+- `process.command_line`.
+- `process.environment` variables if collected.
+- `cloud.account.id` or `cloud.resource_id`.
+- `k8s.pod.name`, `k8s.pod.uid`, `k8s.namespace.name`.
+- `container.id` and `container.image.tag`.
+- Custom tenant or customer labels.
+
+Do not include command lines containing passwords or environment variables containing secrets in Resource attributes. Check Kubernetes labels/annotations attached to pods by applications or platforms; some teams may put customer names, emails, or ticket data into metadata.
+
+### 4.1. Resource Detection Requires an Allowlist
+
+Resource detectors help enrich infrastructure metadata, but you should not enable every detector and every attribute without review. Select the detectors and fields needed for operations. Pay particular attention to cloud accounts, host identity, pod labels, and process command lines.
+
+If the Collector enriches Resource attributes, inspect which processors add data and whether that data comes from the Kubernetes API, environment, or node metadata. Grant only the RBAC permissions required to read metadata; do not grant broad permissions if only a subset of labels is needed.
+
+## 5. Sensitive Data in Span Events and Exceptions
+
+Span events typically record milestones occurring inside an operation. Exception events are a critical example because error content is generated at runtime and may contain input values.
+
+### 5.1. Exception Messages
+
+An exception message can contain:
+
+- Emails or phone numbers.
+- Customer names.
+- SQL values or database parameters.
+- URLs with tokens.
+- Request bodies or validation fields.
+- Payment details.
+- Credentials in connection errors.
+- User-supplied content.
+
+Unsafe example:
+
+~~~text
+exception.message = "Invalid password for user alice@example.com: ..."
+~~~
+
+Record a stable `error.type` or `error.code` instead:
+
+~~~text
+error.type = "AuthenticationFailed"
+error.code = "AUTH_INVALID_CREDENTIAL"
+~~~
+
+If additional information is needed, use a sanitized description that does not contain input values. Do not put the raw exception message into the status description.
+
+### 5.2. Stack Traces
+
+Stack traces are useful for locating errors, but they can contain:
+
+- Local variables or values concatenated into messages.
+- File paths and internal repository structure.
+- Internal class/package names.
+- SQL or URLs in the exception chain.
+- Data embedded in custom exceptions.
+
+Not every stack trace contains PII, but you should not assume all are safe. Evaluate frameworks and exception types, and restrict access and retention. If stack traces must be kept, inspect how exceptions are constructed and ensure messages do not carry input data.
+
+### 5.3. Custom Span Events
+
+Events such as `order.submitted`, `payment.authorized`, or `user.updated` can carry business payloads. Record only minimal metadata such as event type, outcome, and standardized error codes. Do not write entire objects or JSON requests into event attributes.
+
+### 5.4. Span Status and Description
+
+The `ERROR` status code can be retained without needing a detailed description containing data. Use a short, stable description free of secrets. Investigation details should live in controlled, secure logs or appropriate business systems, rather than pushing full content into traces.
+
+## 6. Baggage and Context Propagation
+
+Baggage is a set of key/value pairs propagated along the context between services. It is useful for passing information for routing or processing, but it can spread sensitive data widely.
+
+Do not put the following values into baggage:
+
+- Access tokens or session cookies.
+- Emails, phone numbers, or usernames.
+- Passwords, API keys, or credentials.
+- Request content.
+- Payment details.
+- Customer profiles.
+- Authorization claims not needed for telemetry.
+
+Propagate only key/value pairs needed for downstream processing. Baggage may be converted into span attributes or HTTP headers depending on instrumentation/configuration; inspect both the propagation path and where it is recorded.
+
+### 6.1. Baggage Propagation Is Not an Authorization Mechanism
+
+Do not use baggage to decide access permissions for traces or storage. A client can send baggage headers that it controls itself. If an application uses baggage for business routing, it must validate values and not trust external data.
+
+If tenant context is needed, authenticate the tenant at the application gateway and authorization layer. Do not rely solely on `tenant.id` in a span to isolate data.
+
+## 7. Minimal Collection Principles and Allowlists
+
+The safest approach is to avoid putting sensitive data into telemetry in the first place. Redaction at the Collector is an additional defense layer, not a reason for the SDK to collect everything.
+
+### 7.1. Allowlist Instead of Blacklist
+
+A blacklist only removes known keys. An instrumentation update can introduce a new header or attribute that the blacklist does not recognize.
+
+An allowlist explicitly defines which fields are permitted to enter telemetry. For HTTP headers, capture only `Content-Type` or approved correlation headers if genuinely needed. For business attributes, use a small schema, enums, or outcome codes.
+
+### 7.2. Normalize Instead of Recording Raw Values
+
+| Raw value | More appropriate form |
+|---|---|
+| /users/alice@example.com/profile | /users/{userId}/profile |
+| status message containing email | error.type=ValidationFailed |
+| SQL with literals | db.operation.name=SELECT |
+| request body JSON | request.size or request.type |
+| customer ID | customer.segment if there is a use case |
+| full IP address | region/network class if policy permits |
+| full URL with query token | sanitized scheme/host/route template |
+
+Keep only what is necessary to analyze latency, errors, and dependencies. Do not keep raw data just because it might be needed in the future.
+
+### 7.3. Do Not Use Hashing as the Sole Measure
+
+Hashing an email or user ID still produces a deterministic identifier and can link activity across traces. For emails or phone numbers, the value space can be brute-forced using a dictionary. If a pseudonymous identifier is required, use a dedicated design with key management, rotation, and risk assessment; still apply access control and retention.
+
+### 7.4. Do Not Record Request/Response Bodies by Default
+
+Bodies often contain highly sensitive data and are large in size. If a special use case requires payloads, it must have approval, a schema allowlist, pre-export redaction, size limits, and short retention. Do not enable body capture system-wide to debug an incident.
+
+## 8. Redaction at the Application and OpenTelemetry SDK
+
+Early redaction reduces the chance of sensitive data leaving the process. Place logic in instrumentation or middleware where the meaning of the data is clearly known.
+
+### 8.1. Create Only Safe Span Attributes
+
+Java example:
+
+~~~java
+Span span = tracer.spanBuilder("checkout.submit").startSpan();
+
+try (Scope scope = span.makeCurrent()) {
+    span.setAttribute("http.request.method", "POST");
+    span.setAttribute("http.route", "/checkout/{orderId}");
+    span.setAttribute("checkout.outcome", "accepted");
+
+    // Do not attach email, token, raw URL, or request body to the span.
+    submitOrder();
+} catch (PaymentException exception) {
+    span.setAttribute("error.type", "PaymentFailed");
+    span.setStatus(StatusCode.ERROR, "Payment operation failed");
+    throw exception;
+} finally {
+    span.end();
+}
+~~~
+
+This example illustrates selecting normalized attributes. If exceptions need to be recorded, inspect the message/stacktrace before adding an event; do not blindly record raw exceptions containing input data.
+
+### 8.2. Controlling HTTP Header Capture
+
+If the Java agent or framework instrumentation supports capturing headers, configure the allowlist according to the documentation for the exact agent version. Do not enable wildcard capture. Check the semantic attribute names emitted because conventions can change between versions.
+
+After changing the configuration, send a test request with dummy values in `Authorization`, `Cookie`, and a safe header. Verify that only approved headers appear in the trace payload.
+
+### 8.3. Controlling URLs
+
+Prefer route templates provided by the framework. If the application creates spans manually, do not set the span name to a raw URL. Strip query strings that may contain tokens or user data before recording attributes.
+
+For routes with IDs in the path, do not use the actual ID as the span name. Route templates preserve operation grouping and reduce cardinality.
+
+### 8.4. Exception Handling
+
+Generate stable error codes and log details under a separate policy. If the SDK/framework automatically creates exception events, check how to configure it not to capture sensitive messages or stacktraces if unnecessary.
+
+Do not blindly delete all exception telemetry if operations teams need to distinguish error types. Keep standardized `error.type` or `error.code` values to support alerting and analysis.
+
+## 9. Redaction at the OpenTelemetry Collector
+
+The Collector acts as an additional defense layer before traces reach Jaeger or other exporters. Processors must be placed in the right pipeline and before any exporter that can store data.
+
+### 9.1. Deleting Span Attributes with the Attributes Processor
+
+Illustrative configuration example for Collector Contrib:
+
+~~~yaml
+processors:
+  attributes/sanitize:
+    actions:
+      - key: http.request.header.authorization
+        action: delete
+      - key: http.request.header.cookie
+        action: delete
+      - key: enduser.id
+        action: delete
+      - key: user.email
+        action: delete
+      - key: url.query
+        action: delete
+      - key: db.statement
+        action: delete
+      - key: session.id
+        action: delete
+~~~
+
+Key names must match actual instrumentation data. The attributes processor and component availability depend on the distribution/version. Check the config schema of the Collector binary before deploying.
+
+Do not delete only an old attribute name. Semantic conventions may use different keys across agent versions; inspect actual payloads and update allowlist/redaction policies during upgrades.
+
+### 9.2. Handling Resource Attributes
+
+Resource attributes must be handled using the appropriate component/context, such as the `resource` processor or `transform` processor depending on the Collector distribution. Inspect fields like `process.command_line`, `host.id`, `cloud.account.id`, `k8s.pod.labels`, and custom tenant metadata.
+
+Do not delete `service.name` or `deployment.environment.name` if they are needed for querying and operations. Keep valuable metadata while stripping sensitive or unnecessary fields.
+
+### 9.3. Handling Span Event Attributes
+
+Exception events can contain `exception.message` and `exception.stacktrace`. Verify whether the processor supports modifying span event attributes in the exact version used. The OTTL `transform` processor in Collector Contrib can target the `spanevent` context when supported by the distribution and version.
+
+OTTL conceptual example:
+
+~~~yaml
+processors:
+  transform/sanitize-events:
+    error_mode: ignore
+    trace_statements:
+      - context: spanevent
+        statements:
+          - delete_key(attributes, "exception.message")
+          - delete_key(attributes, "exception.stacktrace")
+~~~
+
+This is an example configuration using OTTL; you must verify the parser, context, and component version of the deployed Collector. If no corresponding transform processor is available, handle it at the SDK/instrumentation layer or choose a distribution with verified components.
+
+### 9.4. Placing Processors Before Exporters
+
+The pipeline must apply redaction before anywhere data is stored or forwarded:
+
+~~~yaml
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/sanitize, transform/sanitize-events, batch]
+      exporters: [otlp/jaeger]
+~~~
+
+This snippet illustrates the logical order. Component names, availability, and exporters must match the actual binary/config. If a pipeline has multiple exporters or branches, ensure every storage branch receives sanitized data. Do not leave a raw exporter bypassing processors.
+
+### 9.5. Fan-Out and Multiple Collector Pipelines
+
+A single receiver can be used across multiple pipelines. If one branch applies redaction while another branch sends raw spans to a backend, data is still exposed. Inspect all `service.pipelines` and exporters, not just the primary Jaeger pipeline.
+
+If a temporary debug branch is needed, do not send raw traces to unprotected storage. Use synthetic data or an isolated environment.
+
+### 9.6. Filters and Redaction Have Different Purposes
+
+Filters drop entire spans/traces based on conditions; redaction keeps the span while removing or transforming specific values. Prefer redaction when you need to preserve latency and dependency information without storing sensitive payloads.
+
+If filtering a span for privacy, confirm that doing so does not break critical trace relationships or skew tail sampling/dependency analysis.
+
+## 10. Protecting Data in Transit over OTLP
+
+Redaction does not replace transport security. OTLP traffic between applications, Collectors, and Jaeger must be protected with TLS and authentication appropriate to the architecture.
+
+Verify:
+
+- TLS certificates and hostname validation.
+- mTLS if mutual workload identity is required.
+- Authentication tokens/service identities.
+- NetworkPolicies restricting sending sources.
+- Not exposing the OTLP receiver publicly without a protective gateway.
+- Proxies/load balancers not logging request bodies or sensitive headers.
+- Not passing credentials in query strings.
+- Certificate/token rotation and revocation.
+- Proxy logs not recording `Authorization`/`Cookie`.
+
+If using a service mesh, confirm mTLS actually applies to the hop that needs protection and that no bypass path exists. Internal OTLP endpoints still need network isolation; a private network does not imply absolute trust.
+
+## 11. Protecting Storage and the Query API
+
+Once traces are written, you must control who can read and export the data.
+
+### 11.1. Least Privilege
+
+Grant permissions by role:
+
+- Ingest identity: only sends telemetry to the receiver.
+- Query identity: only queries necessary data.
+- Storage identity: minimal backend permissions to read/write indices.
+- Admin identity: modifies configuration, retention, and lifecycle.
+- Backup identity: creates/reads snapshots per policy.
+
+Do not use a single shared admin account for SDKs, Collectors, Query UI, and backup jobs.
+
+### 11.2. Authentication and Authorization
+
+Jaeger Query UI/API can be placed behind an ingress, identity-aware proxy, or gateway with authentication/authorization. The exact mechanism depends on the deployment; do not assume the Jaeger Query service natively provides multi-tenant authorization in all configurations.
+
+If tenant isolation is required, enforce it at a gateway or verified storage architecture. Do not rely solely on `service.name` or `tenant.id` query parameters because clients can modify filters.
+
+### 11.3. Storage Encryption and Network Isolation
+
+Protect Jaeger connections to Elasticsearch/OpenSearch or other backends with TLS. Use encryption at rest and snapshot repository protection according to platform capabilities. Restrict network access so only required workloads can reach storage.
+
+Check backups and archives as well. Snapshots may contain raw attributes and exception events just like primary storage; corresponding access controls, encryption, and retention must be applied.
+
+### 11.4. Auditing and Exports
+
+Enable auditing for data queries or exports if the platform supports it. Track who queried, time range, service/tenant scope, and export actions. Do not write trace payloads into audit logs.
+
+If a trace download button is provided, enforce access control, size limits, and activity logging. An export endpoint should not allow retrieving all data merely because a user has permission to open the UI.
+
+## 12. Retention, Sampling, and Data Deletion
+
+### 12.1. Retention Reduces Lifetime, Not Collection
+
+If credentials have already been written to traces, shorter retention only reduces how long they are stored. It does not prevent credentials from being viewed during the window before expiration or inside backup copies.
+
+Redaction must happen before storage. Retention and backup lifecycle form the next lifecycle management layer.
+
+### 12.2. Sampling Is Not a Privacy Measure
+
+Sampling can reduce the number of stored traces, but it does not guarantee sensitive data will not appear. Selected traces can still contain tokens or PII. Do not use low sampling rates as justification for allowing unnecessary data collection.
+
+### 12.3. Deleting Data and Handling Leak Incidents
+
+If secrets or PII are discovered in traces:
+
+1. Stop the source generating additional sensitive data by fixing instrumentation or redaction policies.
+2. If credentials are usable, perform rotation/revocation per the credential incident process.
+3. Identify the affected timeframe, services, traces, and backends.
+4. Restrict access or exports during investigation.
+5. Identify primary indices, replicas, snapshots, archives, and downstream exporters holding copies.
+6. Execute deletion using supported mechanisms and organizational policy.
+7. Check backup lifecycles and copies in other systems.
+8. Record audit trails and verify data is no longer queryable within the scope requiring remediation.
+9. Add tests to prevent recurrence.
+
+Do not assume deleting a trace from the Jaeger UI removes data from every index, snapshot, replica, or log. Remediation must follow the specific backend and organizational security procedures.
+
+## 13. Testing Redaction and Preventing Leaks
+
+A policy is only effective when tests prove sensitive data does not appear anywhere requiring protection.
+
+### 13.1. Synthetic Canaries
+
+Create a dummy value that is not a real credential, for example:
+
+~~~text
+SENSITIVE_CANARY_DO_NOT_STORE_7F3A
+~~~
+
+Deliberately send this value into test locations:
+
+- Span attributes.
+- Resource attributes.
+- Span events.
+- Exception messages.
+- Status descriptions.
+- Baggage.
+- Mock HTTP headers.
+- URL query parameters.
+
+After redaction, verify the canary does not appear in OTLP payloads after processors, Jaeger Query, storage, or other exporters. Use an isolated test environment and do not put real secrets into canaries.
+
+### 13.2. Testing Across Multiple Layers
+
+| Layer | How to Verify |
+|---|---|
+| SDK | Unit/integration tests confirming attributes are not created |
+| Instrumentation | Test HTTP headers, URLs, exceptions, and baggage |
+| Collector | Test processors with span, Resource, and span event fixtures |
+| OTLP boundary | Capture test payloads before/after processors in an isolated environment |
+| Jaeger | Query test traces and inspect all spans/events |
+| Storage | Inspect fields/indices if backend permits |
+| Backup/export | Confirm redaction occurs before copying or forwarding |
+
+Do not check only the UI. A field may not be shown in the UI while still remaining in storage or snapshots.
+
+### 13.3. Version-Based Regression Testing
+
+Run tests when:
+
+- Upgrading OpenTelemetry SDKs or the Java agent.
+- Semantic conventions change.
+- Upgrading the Collector distribution.
+- Modifying attributes/transform processors.
+- Upgrading Jaeger v2.
+- Modifying storage schemas.
+- Adding instrumentation for HTTP/database/messaging.
+- Changing proxies or service meshes.
+
+Attribute names can change with conventions or agent versions. Regression tests help detect new fields slipping past allowlists.
+
+### 13.4. Validating Policies with Fixtures
+
+Maintain fixtures with synthetic values for each data category. Tests must check both that removed keys are gone and that safe keys remain. Overly broad deletion can strip `service.name`, routes, or `error.type` needed for operations.
+
+## 14. Real-World Scenarios
+
+### 14.1. Authorization Token Appears in HTTP Spans
+
+**Symptom:** Traces show a header attribute containing a bearer token.
+
+**Probable cause:** The Java agent or instrumentation is configured with overly broad request header capture.
+
+**Remediation:**
+
+1. Disable capturing all headers.
+2. Use an allowlist for headers that are genuinely needed.
+3. Redact the `Authorization` key at the Collector as an additional defense layer.
+4. Identify stored traces and copies.
+5. Handle the token via the rotation/revocation procedure.
+6. Add a canary test for headers and inspect storage.
+
+### 14.2. Email Appears in Span Names
+
+**Symptom:** Jaeger lists thousands of operation names containing emails or user IDs.
+
+**Cause:** Span names were constructed from raw URLs or business identifiers.
+
+**Remediation:** Use route templates, stable operation names, and error codes. Do not put emails in span names or metric labels. Check both auto-instrumentation and custom spans.
+
+### 14.3. Exception Message Contains SQL Literals
+
+**Symptom:** Exception events store SQL statements together with input data.
+
+**Cause:** Database drivers or application exceptions include queries in the message.
+
+**Remediation:** Use parameterized queries, and record `db.operation.name` and `error.type`. Sanitize exception messages/events before storage. Keep stack traces only after evaluating their content and access controls.
+
+### 14.4. Baggage Carries Tenant/User Data Across Multiple Services
+
+**Symptom:** A service that does not create user attributes still has customer identifiers on its spans.
+
+**Cause:** Upstream sends baggage and downstream instrumentation records it as attributes.
+
+**Remediation:** Inventory baggage keys, remove unnecessary keys, validate sources, and limit propagation. Do not use baggage as a trusted authorization context.
+
+### 14.5. Resource Contains Process Command Line
+
+**Symptom:** Many spans have command lines containing connection parameters or credentials.
+
+**Cause:** A resource detector collects `process.command_line`.
+
+**Remediation:** Disable or filter unnecessary fields; do not pass command lines containing secrets into telemetry. Inspect process environments and deployment arguments to avoid secrets on the command line.
+
+## 15. Process for Building a Trace Protection Policy
+
+1. **Inventory:** list SDKs, agents, Collectors, Jaeger, storage, and exporters.
+2. **Data discovery:** collect synthetic payloads to identify actual attributes, Resource, events, and exception fields.
+3. **Classification:** assign sensitivity levels and owners to each field.
+4. **Minimization:** eliminate data without an operational use case.
+5. **Source control:** configure SDKs and instrumentation not to generate secrets/PII.
+6. **Collector redaction:** apply allowlists, transforms, and filters in the right contexts.
+7. **Transport protection:** TLS, authentication, and network policies.
+8. **Storage protection:** encryption, least privilege, retention, and backup policies.
+9. **Query protection:** authentication, authorization, auditing, and export controls.
+10. **Validation:** synthetic canaries, regression tests, and checks across all backends.
+11. **Incident response:** procedure for handling discovered sensitive data.
+12. **Review:** revisit when upgrading SDKs, Collectors, Jaeger, or changing schemas.
+
+Each layer needs an owner. The application team is responsible for not generating sensitive data; the platform team owns pipelines and storage; security/privacy defines policies; service owners validate query and retention needs.
+
+## 16. Operational Principles
+
+- Collect only attributes with a clear investigative purpose.
+- Never record passwords, access tokens, API keys, cookies, or private keys.
+- Do not capture all HTTP headers or request/response bodies by default.
+- Use route templates instead of raw URLs and path identifiers.
+- Do not record raw SQL statements or query literals without approval.
+- Inspect `exception.message`, `exception.stacktrace`, and status descriptions.
+- Review Resource attributes, Kubernetes labels, and `process.command_line`.
+- Control baggage propagation and do not use baggage for authorization.
+- Use allowlists, normalization, and redaction at the SDK/Collector.
+- Place redaction before all exporters and all storage branches.
+- Inspect span attributes, Resource, and span events using the proper processor contexts.
+- Protect OTLP with TLS, identity, and network isolation.
+- Protect Query UI/API, storage, and snapshots with least privilege.
+- Do not treat sampling, hashing, or UI hiding as sufficient privacy measures.
+- Have retention, backup lifecycle, and data deletion procedures in place.
+- Use synthetic canaries and regression tests after every upgrade.
+- Never use real personal data or real credentials in tests.
+
+## 17. Completion Checklist
+
+- [ ] Understand data locations across spans, Resources, events, status, and baggage.
+- [ ] Have a data inventory and attribute classification.
+- [ ] Identified sensitive fields from HTTP, databases, messaging, and exceptions.
+- [ ] Do not capture Authorization, Cookie, API keys, or request bodies by default.
+- [ ] Use route templates instead of raw URLs.
+- [ ] Do not record emails, user IDs, or order IDs without an approved use case.
+- [ ] Do not record raw SQL or connection strings.
+- [ ] Inspect exception messages and stack traces.
+- [ ] Inspect Resource attributes and Kubernetes metadata.
+- [ ] Review baggage propagation across services.
+- [ ] Have allowlist and redaction policies at the SDK/Collector.
+- [ ] Redaction occurs before all exporters and storage.
+- [ ] Verified that processors support the proper span/resource/event contexts.
+- [ ] OTLP transport has appropriate TLS and authentication.
+- [ ] Jaeger Query and storage have access controls.
+- [ ] Backups/archives are protected and have separate retention.
+- [ ] Have a response procedure when secrets/PII are detected in traces.
+- [ ] Have synthetic canaries and tests across SDK, Collector, Jaeger, and storage.
+- [ ] Regression tests run when upgrading SDKs, Collectors, or Jaeger.
+- [ ] Have owners and a review schedule for the data policy.
+
+## References
+
+- [OpenTelemetry — Trace API and SDK](https://opentelemetry.io/docs/specs/otel/trace/)
+- [OpenTelemetry — Trace semantic conventions](https://opentelemetry.io/docs/specs/semconv/general/trace/)
+- [OpenTelemetry — HTTP semantic conventions](https://opentelemetry.io/docs/specs/semconv/http/)
+- [OpenTelemetry — Database semantic conventions](https://opentelemetry.io/docs/specs/semconv/db/)
+- [OpenTelemetry — Exception conventions](https://opentelemetry.io/docs/specs/semconv/exceptions/exceptions-spans/)
+- [OpenTelemetry Collector — Attributes processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/attributesprocessor)
+- [OpenTelemetry Collector — Transform processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/transformprocessor)
+- [OpenTelemetry Collector — Filter processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/filterprocessor)
+- [OpenTelemetry — Baggage](https://opentelemetry.io/docs/concepts/signals/baggage/)
+- [Jaeger v2 — Architecture](https://www.jaegertracing.io/docs/2.23/architecture/)
+- [Jaeger v2 — Configuration](https://www.jaegertracing.io/docs/2.23/deployment/configuration/)

@@ -413,3 +413,4 @@ menu:
   - Benchmarking before and after tuning connections, buffers, and compression
   - Deploying configs via CI, reloading safely, and rolling back
   - Designing a complete production config with test report and runbook
+status: TRANSLATE

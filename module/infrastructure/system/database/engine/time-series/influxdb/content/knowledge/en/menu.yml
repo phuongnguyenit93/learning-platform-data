@@ -421,3 +421,4 @@ menu:
   - Migrating a Live Data Stream from InfluxDB 2.x to InfluxDB 3
   - Justifying Schema Choices, Edition Selection, and Operational Trade-Offs
   - Evaluating the Project on Data Accuracy, Resilience, and Performance Targets
+status: TRANSLATE

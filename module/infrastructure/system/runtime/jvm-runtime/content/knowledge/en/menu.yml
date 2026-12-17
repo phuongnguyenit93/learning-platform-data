@@ -431,3 +431,4 @@ menu:
   - Comparing Platform Threads vs. Virtual Threads Under Resource Limits
   - Testing Container Limits, Graceful Shutdown, and Evidence Capture
   - Selecting Runtime Settings from Service Targets and Benchmark Evidence
+status: TRANSLATE

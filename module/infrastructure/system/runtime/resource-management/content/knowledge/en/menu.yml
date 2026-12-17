@@ -440,3 +440,4 @@ menu:
   - 'Lab: Building Dashboards and Runbooks for CPU, Memory, Threads, FDs, and Pools'
   - 'Lab: Testing Under Container CPU and Memory Limits'
   - 'Capstone: Resource Budget Report and Reclamation Verification'
+status: TRANSLATE

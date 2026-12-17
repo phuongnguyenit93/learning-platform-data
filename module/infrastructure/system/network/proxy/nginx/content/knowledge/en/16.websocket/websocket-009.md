@@ -1,0 +1,1090 @@
+# Troubleshooting Failed Handshakes and Dropped Connections Through a Reverse Proxy
+
+WebSocket starts with an **HTTP handshake**, then upgrades the connection into a bidirectional channel so client and server can exchange frames over a long period. With Nginx in between, a WebSocket connection has two hops: **client → Nginx** and **Nginx → backend**. Nginx must properly forward Upgrade headers on the backend hop, select the right virtual host/location, keep the connection alive long enough, and relay bidirectional data after the handshake succeeds.
+
+A web page can load normally while WebSocket still fails. A browser might receive 404 due to a wrong route, 400 due to an invalid handshake, 403 due to Origin or auth, 502 because Nginx cannot reach the backend, or receive 101 and then drop after an idle period. These situations have distinct causes and must be separated into **pre-upgrade failures** and **post-tunnel failures**.
+
+This lesson belongs to the **WebSocket** chapter, **NETWORK_PROXY_NGINX** module. It focuses on the HTTP/1.1 Upgrade handshake, status 101, hop-by-hop headers, reverse proxy configuration, TLS/WSS, timeouts and heartbeats, load balancing, Origin security, logging, and an echo-server lab to reproduce errors. The goal is to pinpoint the failing layer and keep connections stable through Nginx without sacrificing security constraints.
+
+## 1. How Does WebSocket Work Through a Reverse Proxy?
+
+WebSocket provides a full-duplex bidirectional channel. After the handshake, the client can send frames and the server can proactively push frames without opening a new HTTP request per message.
+
+~~~mermaid
+sequenceDiagram
+    participant C as Browser / WebSocket client
+    participant N as Nginx reverse proxy
+    participant B as WebSocket backend
+    C->>N: HTTP/1.1 GET + Upgrade: websocket
+    N->>B: HTTP/1.1 GET + Upgrade: websocket
+    B-->>N: 101 Switching Protocols
+    N-->>C: 101 Switching Protocols
+    Note over C,B: Connection switches to a bidirectional tunnel
+    C->>B: WebSocket frame
+    B-->>C: WebSocket frame
+    C->>B: Close frame
+    B-->>C: Close frame
+~~~
+
+Nginx receives the client-side HTTP request and forwards the handshake to upstream. When the backend returns **101 Switching Protocols** with valid headers, Nginx switches to tunnel mode and relays data bidirectionally between both connections.
+
+This differs from standard REST reverse proxying:
+
+| Standard REST/HTTP | WebSocket |
+| --- | --- |
+| One request, one response per HTTP | One handshake, then many bidirectional frames |
+| Connections may close after response or be reused via keepalive | Connections typically stay open long after status 101 |
+| Nginx processes HTTP statuses/bodies | After 101, traffic consists of WebSocket frames |
+| Backends can be picked per HTTP request | Backend is selected when setting up WebSocket; open sessions do not auto-migrate |
+| Timeouts normally tie to request/response | Must account for idle gaps, heartbeats, and session lifecycle |
+
+### 1.1. One WebSocket Session Has Two TCP Connections
+
+In HTTP reverse proxying, Nginx does not pass the client socket directly to the backend. Instead it maintains:
+
+~~~text
+Client  <---- TCP/TLS connection A ---->  Nginx
+Nginx   <---- TCP connection B -------->  Backend
+~~~
+
+If the client connects via **wss://**, hop A uses TLS. Hop B can use plaintext HTTP inside an internal network or separate TLS to the backend. The two hops have independent lifecycles and configurations; the backend does not necessarily know whether the client used TLS or HTTP/2 on the frontend.
+
+### 1.2. Using HTTPS Alone Does Not Make WebSocket Work
+
+HTTPS protects the HTTP handshake and data under TLS, yet does not guarantee:
+
+- Nginx forwards the right Upgrade/Connection headers.
+- The location matches the WebSocket path.
+- The backend exposes a WebSocket endpoint on the matching path.
+- Origin and authentication credentials are accepted.
+- The backend returns 101 rather than 200/404/426.
+- Intermediate devices do not close the session on idle timeout.
+- Nginx and the backend have enough connections/file descriptors.
+
+Therefore, when REST APIs succeed while WebSockets fail, investigate the handshake and tunnel separately instead of merely checking the frontend HTTPS certificate.
+
+## 2. HTTP/1.1 Upgrade Handshake and Status 101
+
+### 2.1. Request from the Client
+
+A classic WebSocket handshake over HTTP/1.1 looks like:
+
+~~~http
+GET /ws/ HTTP/1.1
+Host: app.example.test
+Upgrade: websocket
+Connection: Upgrade
+Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==
+Sec-WebSocket-Version: 13
+Origin: https://app.example.test
+~~~
+
+Key components:
+
+- **GET**: method used in classic WebSocket handshakes.
+- **Upgrade: websocket**: client requests a protocol switch.
+- **Connection: Upgrade**: declares that the hop-by-hop Upgrade header applies to this connection.
+- **Sec-WebSocket-Key**: Base64 nonce generated by the client for the handshake.
+- **Sec-WebSocket-Version: 13**: the commonly used WebSocket version today.
+- **Origin**: origin of the web page initiating the connection; backends can use it for policy checks.
+
+Nginx must forward Upgrade/Connection headers to the backend. By default, hop-by-hop headers like Connection and Upgrade are not automatically passed by proxies like regular headers.
+
+### 2.2. Successful Response
+
+The backend returns:
+
+~~~http
+HTTP/1.1 101 Switching Protocols
+Upgrade: websocket
+Connection: Upgrade
+Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+~~~
+
+Status **101** indicates the server accepted the protocol switch. Sec-WebSocket-Accept is computed from the client's key per WebSocket protocol rules, helping the client verify the response matches its handshake. Clients must not treat status 200 as a successful WebSocket handshake.
+
+After receiving a valid 101, client and server exchange WebSocket frames. Nginx relays data through the tunnel; handshake HTTP headers are not sent again for individual messages.
+
+### HTTP/2 Extended CONNECT Is Not HTTP/1.1 Upgrade
+
+HTTP/2 forbids using hop-by-hop headers such as **Connection** and **Upgrade** the way HTTP/1.1 does. WebSocket over HTTP/2 is standardized via **Extended CONNECT** (RFC 8441), where the client sends a CONNECT pseudo-header and websocket protocol rather than a GET request with Connection: Upgrade.
+
+The map/Upgrade configuration in the previous sections is a template for **classic HTTP/1.1 WebSocket handshakes**. Do not assume Nginx automatically translates Extended CONNECT into HTTP/1.1 Upgrade or supports RFC 8441 across all versions/builds. If WebSocket over HTTP/2 is required, explicitly verify Nginx, client, and backend support in your deployment version; if the stack lacks compatible support, expose the WebSocket endpoint over HTTP/1.1 or use a gateway supporting the required mechanism.
+
+Handshake and WebSocket frames are also distinct phases. Sec-WebSocket-Key, Sec-WebSocket-Accept, Origin, and subprotocols belong to the HTTP handshake phase. After 101, data flows as WebSocket framing; never use HTTP statuses to describe close codes of an active session.
+
+### 2.3. Why Is 101 a Critical Milestone?
+
+Before 101:
+
+- The request is still HTTP.
+- Route, authentication, Origin, DNS, TCP, TLS, or HTTP response errors can occur.
+- Nginx can try another peer in certain failure cases before sending a response to the client, if proxy policy permits.
+
+After 101:
+
+- A bidirectional tunnel is established.
+- Nginx does not inspect individual WebSocket messages to re-select an upstream.
+- A backend disconnect cannot be swapped to another peer to seamlessly continue the same session.
+- Recovery requires client reconnect and application-level state restoration by design.
+
+## 3. Minimal Nginx Configuration to Proxy WebSocket
+
+Nginx must forward Upgrade and Connection conditionally. Configurations commonly place a map directive in the http context:
+
+~~~nginx
+# Place in http { ... }, not inside location.
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+upstream websocket_pool {
+    server 10.0.2.11:8080;
+    server 10.0.2.12:8080;
+}
+
+server {
+    listen 443 ssl;
+    server_name app.example.test;
+
+    ssl_certificate     /etc/nginx/certs/app-fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/app.key;
+
+    location /ws/ {
+        proxy_pass http://websocket_pool;
+        proxy_http_version 1.1;
+
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_connect_timeout 3s;
+        proxy_read_timeout 75s;
+        proxy_send_timeout 75s;
+    }
+}
+~~~
+
+This illustrates Nginx directly receiving public connections. If a CDN or load balancer sits in front, determine client IP/scheme from trusted proxies; never blindly trust client-supplied X-Forwarded-For headers.
+
+### 3.1. Explanation of Core Directives
+
+| Directive | Effect |
+| --- | --- |
+| **map $http_upgrade $connection_upgrade** | Selects Connection value based on whether the request carries Upgrade |
+| **proxy_http_version 1.1** | Uses HTTP/1.1 when Nginx sends the handshake to the backend |
+| **proxy_set_header Upgrade** | Forwards the client's Upgrade header to upstream |
+| **proxy_set_header Connection** | Passes the Upgrade token in the hop-by-hop header |
+| **proxy_pass http://websocket_pool** | Forwards handshakes to the backend group |
+| **proxy_read_timeout** | Limits wait interval between reads from upstream |
+| **proxy_send_timeout** | Limits wait interval between writes to upstream |
+
+Both Upgrade and Connection must be set on the Nginx → backend side. Adding Upgrade without Connection: Upgrade can prevent the backend from recognizing the upgrade request.
+
+### 3.2. Why Use map?
+
+Map lets Nginx send Connection: Upgrade only when the client sends an Upgrade header. For standard HTTP requests, the variable becomes close per the example above. That avoids forcing every request in the location to use Connection: Upgrade.
+
+If an endpoint serves WebSockets exclusively and accepts no standard HTTP requests, you can configure a static value:
+
+~~~nginx
+location /ws/ {
+    proxy_pass http://websocket_pool;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "Upgrade";
+}
+~~~
+
+Map is more flexible when a location serves multiple request types or when reusing configuration. Remember that map is declared in the http context.
+
+### 3.3. proxy_pass and Backend Paths
+
+These two configurations follow different URI rules:
+
+~~~nginx
+location /ws/ {
+    proxy_pass http://websocket_pool;
+}
+~~~
+
+With proxy_pass having no trailing URI, Nginx passes the original request URI per proxy_pass rules.
+
+~~~nginx
+location /ws/ {
+    proxy_pass http://websocket_pool/;
+}
+~~~
+
+With a trailing-slash URI, the URI segment matching the location can be replaced by the declared URI. For example, a client calling /ws/chat may reach the backend as /chat instead of /ws/chat. If the backend registers only /ws/, the second configuration can cause 404 errors.
+
+Document the exact path the backend expects and test real requests. Never add a trailing slash out of habit without understanding how Nginx rewrites URIs.
+
+## 4. Host, Origin, Subprotocols, and Handshake Authentication
+
+### 4.1. Host Header Selects Backend Virtual Hosts
+
+By default, Nginx may send Host based on the upstream name used in proxy_pass. If the backend selects virtual hosts using Host, set the right value:
+
+~~~nginx
+proxy_set_header Host ws.service.internal;
+~~~
+
+If the backend expects the public hostname, use $host. The proper value depends on the contract between proxy and application. HTTP Host is not TLS SNI; if the upstream uses HTTPS/WSS, SNI name and certificate verification are configured via proxy_ssl_* directives.
+
+### 4.2. Origin Is a Browser Protection Policy
+
+Browsers usually send the Origin header when opening a WebSocket from a web page. The backend should check Origin against an allowlist, especially when using login session cookies. Accepting all Origins can let an attacker's website open WebSocket connections using the victim's existing credentials, creating Cross-Site WebSocket Hijacking risk.
+
+Allowlist example in Nginx:
+
+~~~nginx
+# Place in http { ... }.
+map $http_origin $ws_origin_allowed {
+    default 0;
+    "https://app.example.test" 1;
+    "https://admin.example.test" 1;
+}
+
+server {
+    listen 443 ssl;
+    server_name app.example.test;
+
+    location /ws/ {
+        if ($ws_origin_allowed = 0) {
+            return 403;
+        }
+
+        proxy_pass http://websocket_pool;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+    }
+}
+~~~
+
+This policy example allows only the two listed Origins. If non-browser clients exist that omit Origin, explicitly decide whether empty Origin should be permitted; never expand the allowlist carelessly. Origin validation **is not user authentication**: non-browser clients can set Origin headers themselves. Sessions, tokens, or application authentication are still required.
+
+### 4.3. CORS Does Not Replace WebSocket Origin Checks
+
+WebSocket handshakes do not use CORS preflights or normal fetch/XHR response semantics. Setting Access-Control-Allow-Origin does not replace backend Origin verification during the handshake. Maintain clear policies on the backend, optionally reinforced at Nginx.
+
+### 4.4. Sec-WebSocket-Protocol
+
+Clients can propose one or more subprotocols:
+
+~~~http
+Sec-WebSocket-Protocol: chat, superchat
+~~~
+
+The backend selects one matching subprotocol and returns it in the 101 response. Both sides must agree on the message format. Nginx normally passes these headers like any other HTTP header; altering or stripping them can prevent client and backend from agreeing on a format.
+
+### 4.5. Cookie and Authorization
+
+Handshakes can carry cookies or Authorization headers. Nginx must forward them per application policy while keeping tokens/cookies out of access logs. The backend must authenticate before returning 101; once upgraded, regular HTTP middleware no longer runs for individual WebSocket frames.
+
+If a token expires during a long session, the application must define how to re-authenticate, close the connection, or reissue permissions. Never assume a single check at handshake suffices for multi-hour sessions.
+
+## 5. WSS: Client-Side TLS and Upstream-Side TLS
+
+WSS is WebSocket running over TLS. When browsers use wss://, Nginx typically terminates TLS at the frontend and forwards WebSockets to the backend over HTTP or HTTPS depending on architecture.
+
+### 5.1. WSS Frontend, Plaintext WebSocket to Backend
+
+~~~nginx
+server {
+    listen 443 ssl;
+    server_name ws.example.test;
+
+    ssl_certificate     /etc/nginx/certs/ws-fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/ws.key;
+
+    location /ws/ {
+        proxy_pass http://websocket_pool;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+    }
+}
+~~~
+
+Clients encrypt the leg to Nginx. Nginx decrypts the handshake/frames and sends them over internal TCP to the backend. Use this model only if the network between Nginx and the backend is protected and data policy permits it.
+
+### 5.2. WSS Frontend, WSS to Backend
+
+~~~nginx
+location /ws/ {
+    proxy_pass https://websocket_tls_pool;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Host ws.service.internal;
+
+    proxy_ssl_server_name on;
+    proxy_ssl_name ws.service.internal;
+    proxy_ssl_verify on;
+    proxy_ssl_trusted_certificate /etc/nginx/ca/websocket-root.pem;
+    proxy_ssl_verify_depth 2;
+}
+~~~
+
+Nginx acts as a TLS client on the upstream hop. HTTPS in proxy_pass protects handshakes and frames on the Nginx → backend link; proxy_ssl_* directives verify server identity. Frontend certificates and upstream trusted CAs serve two separate purposes.
+
+### 5.3. Do Not Confuse WSS Reverse Proxy with TLS Passthrough
+
+With an HTTP reverse proxy using proxy_pass https://, Nginx terminates upstream TLS and processes the HTTP handshake. With stream TCP passthrough, Nginx relays raw TLS streams without inspecting HTTP Upgrade, Origin, or path. The two models differ in diagnostics and security policies.
+
+## 6. Common Error Codes During Handshake
+
+A successful WebSocket handshake typically yields status **101**. Other codes should be categorized by where the response originated:
+
+| Status/Symptom | Possible Cause | How to Check |
+| --- | --- | --- |
+| **400 Bad Request** | Invalid handshake key/version/headers; backend rejected request | Check Sec-WebSocket-Key, Version, Upgrade, Connection, and backend logs |
+| **401 Unauthorized** | Missing or expired authentication credentials | Cookies, Authorization, token/session, and middleware |
+| **403 Forbidden** | Disallowed Origin, ACL, or wrong permissions | Origin allowlist, auth, IP policy |
+| **404 Not Found** | Wrong Nginx location or backend path | location, proxy_pass URI slash, Host, and backend route |
+| **426 Upgrade Required** | Backend expects Upgrade, yet forwarded request lacks matching headers | proxy_http_version, Upgrade, Connection |
+| **301/302 Redirect** | URL redirected due to HTTP→HTTPS, canonical path, or trailing slash | Check Location; WebSocket clients do not necessarily follow redirects like browser navigation |
+| **200 OK** | Backend returned plain HTTP without performing Upgrade | Backend endpoint, Upgrade headers, middleware route |
+| **502 Bad Gateway** | Backend refused connection, DNS/TLS failed, or upstream closed abruptly | Nginx error log, upstream_addr, TCP/TLS |
+| **503 Service Unavailable** | No backend available or app refused service | upstream health, readiness, backend status |
+| **504 Gateway Timeout** | Failed to connect or receive data within deadline | proxy_connect_timeout, proxy_read_timeout, proxy_send_timeout |
+| **101 then closes immediately** | Handshake passed yet backend/app/client closed session, wrong subprotocol, or runtime error | WebSocket close event, backend logs, frames, and heartbeats |
+
+Never assume Nginx generated a status solely from the code the client sees. For example, 403 may come from an Nginx Origin allowlist or backend authorization; 502 may stem from DNS, TCP, TLS, or an invalid upstream response. Inspect error logs and upstream statuses.
+
+### 6.1. 200 OK Instead of 101
+
+If the client sends Upgrade yet receives 200:
+
+- The request may have matched a regular HTTP location.
+- Backend route /ws/ does not enable a WebSocket handler.
+- Nginx did not forward Upgrade/Connection.
+- Backend middleware handled the request as REST and returned a normal body.
+- An upstream/front proxy stripped the Upgrade header.
+
+Inspect the exact request received by the backend, not just the Nginx config file.
+
+### 6.2. 404 Due to Path Mapping
+
+Suppose the backend registers /ws/, yet Nginx uses:
+
+~~~nginx
+location /ws/ {
+    proxy_pass http://websocket_pool/;
+}
+~~~
+
+When the client requests /ws/, the backend may receive / instead of /ws/. If the backend route accepts only /ws/, it returns 404. Remove the trailing slash URI on proxy_pass or write an explicit rewrite matching the route contract.
+
+### 6.3. 502 Due to Upstream TLS
+
+If proxy_pass uses HTTPS, certificate verification, SNI, or TLS protocol errors can fail the upstream handshake before WebSocket 101. Check:
+
+- Does Nginx send the right SNI?
+- Does proxy_ssl_name match the certificate SAN?
+- Does proxy_ssl_trusted_certificate contain the required CA?
+- Does the backend serve the full intermediate chain and an unexpired certificate?
+- Does the backend require mTLS?
+
+Never disable TLS verification just to let the WebSocket handshake pass; fix the backend's identity and certificate properly.
+
+## 7. Connection Drops After Receiving 101
+
+After 101, shift from HTTP handshake troubleshooting to **long-lived WebSocket session** diagnostics.
+
+### 7.1. Default Nginx Timeouts
+
+In HTTP proxying, **proxy_read_timeout** commonly defaults to 60 seconds. This directive caps the interval between consecutive reads from upstream. If the backend sends no data within that window, Nginx may close the connection.
+
+This is not the maximum total lifetime of the WebSocket. A connection can stay open for hours as long as data/heartbeats keep flowing and timeouts along the entire path allow it.
+
+Example:
+
+~~~nginx
+location /ws/ {
+    proxy_pass http://websocket_pool;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+
+    proxy_read_timeout 75s;
+    proxy_send_timeout 75s;
+    send_timeout 75s;
+}
+~~~
+
+75-second values are illustrative only. Pick timeouts based on heartbeats, load balancer/firewall/CDN idle timeouts, and product requirements. Never set ultra-long durations without considering connection capacity.
+
+### 7.2. Distinguishing Timeouts
+
+| Directive | Direction/Target | Meaning |
+| --- | --- | --- |
+| **proxy_connect_timeout** | Nginx → upstream | Time to establish TCP/TLS connection to backend |
+| **proxy_send_timeout** | Nginx → upstream | Wait interval between writes to backend |
+| **proxy_read_timeout** | Upstream → Nginx | Wait interval between reads from backend |
+| **send_timeout** | Nginx → client | Wait interval between response/frame writes to client |
+| **client_header_timeout** | Client → Nginx | Wait time to receive initial request headers |
+| **client_body_timeout** | Client → Nginx | Interval between request body reads; not a post-Upgrade WebSocket frame timeout |
+| **keepalive_timeout** | Client HTTP keepalive | Idle HTTP connection hold time before next request; not the primary timer for an active WebSocket tunnel |
+
+Nginx send/read timeouts generally measure gaps between I/O operations rather than total session lifetime. Inspect logs to find which direction lacks data instead of raising every timeout at once.
+
+### 7.3. Heartbeats via Ping/Pong
+
+The WebSocket protocol provides **Ping** and **Pong** control frames. One side sends Ping, and the other should respond with Pong. Heartbeats help:
+
+- Detect dead connections before receiving FIN/RST.
+- Generate periodic traffic so intermediaries do not consider the session idle.
+- Measure latency and responsiveness.
+- Detect clients or backends that stopped processing frames.
+
+If the shortest idle timeout along the path is 60 seconds, the application might send Ping every 20–30 seconds depending on policy and load. The interval must be **shorter than the smallest idle timeout** with safety margin. Both client and backend must handle Pong; sending Ping from one side alone is unreliable if the path or app fails to respond.
+
+Nginx does not generate application-layer WebSocket Ping/Pong automatically merely by increasing proxy_read_timeout. Heartbeats are typically implemented by client and backend.
+
+### 7.4. TCP Keepalive Differs from WebSocket Heartbeat
+
+| Mechanism | Layer | Goal |
+| --- | --- | --- |
+| HTTP keepalive | HTTP | Reuse HTTP connections for subsequent requests |
+| TCP keepalive | TCP/kernel | Detect unresponsive peer/socket per OS timers |
+| WebSocket Ping/Pong | WebSocket | Verify application session and maintain tunnel traffic |
+
+The **proxy_socket_keepalive on** directive (where supported by version/build) enables SO_KEEPALIVE on upstream sockets. Probe timers are controlled by the OS and may exceed load balancer idle timeouts. It does not replace Ping/Pong and does not prove the application can still process messages.
+
+### 7.5. Intermediate Layer Timeouts
+
+A real path may look like:
+
+~~~text
+Browser
+  -> CDN / WAF
+  -> External Load Balancer
+  -> Nginx
+  -> Internal Load Balancer / Service Mesh
+  -> WebSocket backend
+~~~
+
+If any component has a 60-second idle timeout while Nginx and the backend both use 1 hour, the session can still be closed by the 60-second component. Map out every hop's timeout and pick a heartbeat shorter than the lowest limit.
+
+## 8. Connection Closure May Be Normal or Abnormal
+
+WebSocket uses Close frames and close codes to signal why a session ended. Common codes:
+
+| Close code | General Meaning |
+| --- | --- |
+| **1000** | Normal Closure |
+| **1001** | Going Away, e.g. endpoint shutting down or page navigating away |
+| **1002** | Protocol Error |
+| **1003** | Unsupported Data |
+| **1008** | Policy Violation |
+| **1011** | Unexpected Condition on server |
+| **1012** | Service Restart |
+| **1006** | Abnormal Closure used by client APIs when no close frame was received; never sent inside a Close frame on the wire |
+
+Code 1006 typically means the connection vanished without the client receiving a normal close handshake; it is not a close code a server can send directly. Possible causes include TCP reset, proxy timeout, network switch, killed process, or sleeping machine.
+
+### 8.1. Signs in the Browser
+
+In Developer Tools:
+
+1. Open the **Network** tab and filter by **WS**.
+2. Select the WebSocket request.
+3. Inspect URL, handshake status, Request Headers, and Response Headers.
+4. Check the Messages/Frames tab to see whether frames were sent/received.
+5. Note open and close timestamps, plus close code/reason if displayed by the browser.
+
+If no request appears or the handshake never starts, check JavaScript, URL scheme, DNS, and frontend TLS. If 101 appears with no messages, check the backend and application protocol. If it runs briefly and drops, focus on idle timeouts, heartbeats, and deployments.
+
+### 8.2. Signs on the Backend
+
+Applications should log:
+
+- Connection open/close timestamps.
+- Properly masked/anonymized user/session or connection IDs.
+- Close codes and reasons observed by both sides.
+- Message/byte counts sent and received, plus ping/pong latency.
+- Server-initiated close reasons, such as logout, policy, or shutdown.
+- Message processing errors and latencies.
+
+Nginx access logs do not parse WebSocket frame contents to log close codes. To learn business causes, log in the application or client.
+
+## 9. Load Balancing and WebSocket Session Lifecycle
+
+Nginx chooses a backend during the handshake. Once the backend returns 101, the session stays bound to that backend until the connection closes.
+
+~~~mermaid
+flowchart TD
+    C["Client opens WebSocket"] --> N["Nginx selects upstream"]
+    N --> A["Backend A returns 101"]
+    A --> T["Tunnel stays pinned to A"]
+    T --> M["Many bidirectional frames"]
+    M --> X["Connection closes"]
+    X --> C2["Client reconnects"]
+    C2 --> N2["Nginx selects a new peer"]
+    N2 --> B["Backend B may be selected"]
+~~~
+
+### 9.1. Do Not Rebalance Individual Messages
+
+One WebSocket connection can carry thousands of messages. Nginx does not re-pick a backend per frame; if backend A crashes mid-session, Nginx cannot shift the remaining byte stream to backend B and pretend the session never broke.
+
+Clients must reconnect, and the application must define state restoration, such as:
+
+- Using connection/session IDs.
+- Synchronizing state via a shared store.
+- Tracking message sequences/offsets.
+- Letting clients request replay from the last acknowledged position.
+- Designing idempotent messages when clients resend.
+
+### 9.2. least_conn Can Help Long-Lived Sessions
+
+Because WebSockets stay open long-term, round robin may distribute new sessions evenly while active session counts drift if session durations vary. The **least_conn** algorithm selects the backend with fewer active connections:
+
+~~~nginx
+upstream websocket_pool {
+    least_conn;
+    server 10.0.2.11:8080 weight=1;
+    server 10.0.2.12:8080 weight=1;
+}
+~~~
+
+least_conn uses active connection counts tracked by Nginx; it does not measure messages/second, CPU, memory, or per-session cost. If WebSocket workloads vary widely, maintain dedicated application metrics and capacity policies.
+
+### 9.3. Sticky Sessions Do Not Replace Shared State
+
+Some applications use session affinity so reconnecting clients return to the same backend. You may consider ip_hash or other sticky mechanisms if supported by your version/edition, though:
+
+- Many users behind one NAT share an IP.
+- Clients switching networks get different IPs.
+- The backend may have been replaced or put into maintenance.
+- Affinity does not recover data if the process/node crashes.
+
+A shared session store or resume mechanism is generally more resilient than relying solely on one specific backend.
+
+### 9.4. Retries Apply Only Before the Tunnel Is Established
+
+If Nginx cannot reach a backend or the handshake fails before returning a response to the client, proxy_next_upstream can try another peer under configured conditions while time permits. However, once 101 is sent and the tunnel is active, Nginx cannot retry or migrate an open session.
+
+Never increase retries to hide backends repeatedly dropping WebSockets. Diagnose handshake errors, runtime errors, and deployment faults separately.
+
+## 10. Capacity: Every WebSocket Consumes Long-Lived Resources
+
+One proxied WebSocket typically holds at least:
+
+- One socket on client → Nginx.
+- One socket on Nginx → backend.
+- Memory for connection state, buffers, timers, and event structures.
+- Corresponding resources on the backend.
+
+Directives:
+
+~~~nginx
+worker_processes auto;
+
+events {
+    worker_connections 4096;
+}
+~~~
+
+**worker_connections** is the maximum number of connections a single worker can open per configuration; it includes both client and upstream connections, not just client counts. Because one proxied WebSocket typically needs two connections in Nginx, theoretical session capacity is lower than total connection slots and is further bounded by file descriptors, OS limits, memory, other traffic, and load distribution across workers.
+
+Never treat worker_connections/2 as guaranteed capacity. Run controlled load tests and monitor:
+
+- Active WebSocket connections per worker/backend.
+- Open file descriptors and nofile limits.
+- Memory/buffers per connection.
+- CPU from frame rates, TLS, and compression.
+- Network throughput and message counts.
+- Concurrent reconnects following outages.
+
+### 10.1. Reconnect Storms After Backend Restarts
+
+If a backend restart closes tens of thousands of WebSockets at once, clients can reconnect simultaneously. Use:
+
+- Exponential backoff and jitter on clients.
+- Reconnect rate limits.
+- Connection drain windows before rollouts where possible.
+- State restoration or replay capabilities.
+- Enough capacity headroom for handshake and auth bursts.
+
+Nginx can receive massive bursts of new HTTP handshakes; design rate limiting and connection limits accordingly. Never let clients retry in tight zero-delay loops.
+
+## 11. TLS, DNS, and Backend Health in WebSocket Diagnostics
+
+A WebSocket can fail across multiple layers:
+
+~~~mermaid
+flowchart TD
+    A["Client opens wss://"] --> B{"Frontend DNS"}
+    B -->|"Fail"| C["Never reaches Nginx"]
+    B -->|"OK"| D{"TLS client → Nginx"}
+    D -->|"Fail"| E["Frontend cert/SNI/protocol"]
+    D -->|"OK"| F{"HTTP Upgrade route"}
+    F -->|"Fail"| G["Location, Origin, auth, headers"]
+    F -->|"Pass"| H{"Nginx → backend"}
+    H -->|"DNS/TCP/TLS fail"| I["502 / upstream error"]
+    H -->|"Handshake not 101"| J["400/404/426/200 or other status"]
+    H -->|"101"| K["WebSocket tunnel"]
+    K --> L{"Idle, heartbeat, process, network"}
+    L -->|"Error"| M["Connection closed"]
+    L -->|"Stable"| N["Frame exchange"]
+~~~
+
+### 11.1. Upstream DNS
+
+If Nginx uses backend hostnames, verify whether names resolve at config load or runtime. Static hostnames can pin old IPs until a successful reload; runtime resolvers require proper DNS servers. On failure, check error logs and upstream_addr instead of assuming every 502 is a WebSocket header bug.
+
+### 11.2. Upstream TLS
+
+When using proxy_pass https://:
+
+- The backend must serve TLS on the right port.
+- SNI must match the virtual host.
+- CA trust and hostname verification must be configured if identity validation is required.
+- The backend may require an mTLS client certificate.
+
+TLS errors happen prior to WebSocket 101; inspect SSL handshake logs, certificate chains, and proxy_ssl_*.
+
+### 11.3. Backend Readiness and Deployments
+
+A backend may open its TCP port while the WebSocket route is not ready yet or is shutting down. TCP health checks do not guarantee the WebSocket endpoint can complete handshakes. Expose a separate HTTP health endpoint while also running synthetic handshake checks in staging or monitoring.
+
+In rolling deployments, stop routing new sessions to draining nodes first, give existing sessions drain time if supported, and then close deliberately with an appropriate code. Never expect Nginx to move open tunnels to another node.
+
+## 12. Logging and Observing Failures
+
+### 12.1. Handshake Access Logs
+
+Example:
+
+~~~nginx
+log_format websocket_trace
+    'time="$time_iso8601" '
+    'rid="$request_id" '
+    'client="$remote_addr" '
+    'request="$request" status=$status '
+    'upgrade="$http_upgrade" connection="$http_connection" '
+    'upstream="$upstream_addr" upstream_status="$upstream_status" '
+    'connect_time="$upstream_connect_time" '
+    'upstream_time="$upstream_response_time" '
+    'request_time=$request_time';
+
+access_log /var/log/nginx/websocket-access.log websocket_trace;
+error_log /var/log/nginx/websocket-error.log warn;
+~~~
+
+For WebSockets, access logs are typically written when the request completes, meaning when the tunnel closes. Thus request_time approximates connection lifetime rather than just handshake duration. A connection lasting an hour may appear in the access log only after it ends.
+
+On a successful handshake, status is normally **101** and upstream_status also normally logs **101**. If Nginx tried multiple peers before succeeding, upstream variables can contain multiple corresponding values.
+
+### 12.2. Access Logs Do Not Capture Frame Contents
+
+Nginx HTTP access logs do not automatically log individual WebSocket messages, Ping/Pong payloads, or close codes. Logging payloads risks leaking sensitive data and bloating logs rapidly. Have the application record suitable metadata such as connection ID, lifetime, close code, frame/byte counts, and close reasons without logging tokens or private contents unless explicitly required and controlled.
+
+### 12.3. Enable Debug Logs Selectively
+
+Nginx debug logs provide detailed event and connection traces, yet require a debug-enabled build and proper configuration. Enable them briefly, narrowly scoped, with protected permissions and log-size bounds. Never leave debug logging enabled across all production traffic long-term without evaluating impact.
+
+### 12.4. Metrics to Monitor
+
+| Metric | What to Detect |
+| --- | --- |
+| Handshake attempts/s and 101 rate | Handshake failures or reconnect bursts |
+| 400/401/403/404/426/502/503/504 | Layer-by-layer error classification |
+| Active connections per upstream | Backend imbalance or capacity exhaustion |
+| Connection duration | Premature drops or abnormal session lifetimes |
+| Disconnects by close code | App errors, policy, shutdown, abnormal closes |
+| Ping/Pong RTT and heartbeat misses | Latency, dead connections, idle timeouts |
+| Bytes/messages per connection | Workload and resource consumption |
+| Upstream connect/response time | Backend connectivity and handshake health |
+| Reconnect rate | Client retry storms |
+| File descriptors, memory, worker connections | Nginx/OS limits |
+
+## 13. Lab: Setting Up a WebSocket Echo Backend Behind Nginx
+
+The lab uses a small Node.js app with the ws library and Nginx running on localhost. The goal is observing a 101 handshake, testing a missing Upgrade header error, and simulating timeouts without heartbeats. Run only on test machines/VMs; never expose lab ports to the Internet.
+
+### 13.1. Create the Echo Server
+
+Create the lab directory and install the library:
+
+~~~bash
+mkdir nginx-websocket-lab
+cd nginx-websocket-lab
+npm init -y
+npm install ws
+~~~
+
+Create server.js:
+
+~~~javascript
+const http = require("node:http");
+const { WebSocketServer } = require("ws");
+
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { "Content-Type": "text/plain" });
+  res.end("HTTP backend is alive\n");
+});
+
+const wss = new WebSocketServer({
+  server,
+  path: "/ws/"
+});
+
+wss.on("connection", (socket, request) => {
+  console.log("connected", request.socket.remoteAddress);
+  socket.send("connected to websocket backend");
+
+  socket.on("message", (data, isBinary) => {
+    socket.send(data, { binary: isBinary });
+  });
+
+  socket.on("close", (code, reason) => {
+    console.log("closed", code, reason.toString());
+  });
+});
+
+const heartbeat = setInterval(() => {
+  for (const socket of wss.clients) {
+    if (socket.isAlive === false) {
+      socket.terminate();
+      continue;
+    }
+
+    socket.isAlive = false;
+    socket.ping();
+  }
+}, 25000);
+
+wss.on("connection", (socket) => {
+  socket.isAlive = true;
+  socket.on("pong", () => {
+    socket.isAlive = true;
+  });
+});
+
+wss.on("close", () => clearInterval(heartbeat));
+
+server.listen(19099, "127.0.0.1", () => {
+  console.log("HTTP and WebSocket backend listening on 127.0.0.1:19099");
+});
+~~~
+
+The app emits Ping every 25 seconds; the ws library auto-replies Pong on compatible clients. The server marks unresponsive sockets and terminates them on the next cycle. This is an illustrative heartbeat; production requires tighter timer management, server shutdown handling, and error observation.
+
+Run:
+
+~~~bash
+node server.js
+~~~
+
+### 13.2. Lab Nginx Configuration
+
+Place map in the **http** context and add the upstream/server blocks to your test configuration:
+
+~~~nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+upstream websocket_lab_pool {
+    server 127.0.0.1:19099;
+}
+
+server {
+    listen 127.0.0.1:18099;
+    server_name _;
+
+    location /ws/ {
+        proxy_pass http://websocket_lab_pool;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+    }
+}
+~~~
+
+Because proxy_pass has no trailing URI, path /ws/ is preserved for the backend. If changed to proxy_pass http://websocket_lab_pool/;, the backend may receive a different path.
+
+Before reloading, confirm the localhost ports are free and the config is included in the right context:
+
+~~~bash
+sudo nginx -t
+sudo nginx -s reload
+~~~
+
+### 13.3. Test the Handshake with curl
+
+Use a known sample WebSocket key:
+
+~~~bash
+curl -i --http1.1 --max-time 3 \
+  -H "Connection: Upgrade" \
+  -H "Upgrade: websocket" \
+  -H "Sec-WebSocket-Version: 13" \
+  -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
+  http://127.0.0.1:18099/ws/
+~~~
+
+Expect the handshake to return **101 Switching Protocols**, with Upgrade: websocket, Connection: Upgrade, and Sec-WebSocket-Accept. For this sample key, the standard expected Accept value is:
+
+~~~text
+Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+~~~
+
+Because the connection stays open after 101, curl may exit with a timeout due to --max-time after printing the headers. That does not mean the handshake failed. Here curl checks only the handshake response; to send/receive interactive frames, use a WebSocket client.
+
+### 13.4. Exchange Frames Using websocat or wscat
+
+If websocat is installed:
+
+~~~bash
+websocat -v ws://127.0.0.1:18099/ws/
+~~~
+
+Or use wscat:
+
+~~~bash
+npx wscat -c ws://127.0.0.1:18099/ws/
+~~~
+
+The client receives the connected message, sends a text line, and observes the server echoing it back. Leave the connection idle to observe Ping/Pong; the lab app sends Pings on a 25-second interval.
+
+### 13.5. Reproduce Handshake Failures
+
+Try omitting the Upgrade headers:
+
+~~~bash
+curl -i --http1.1 http://127.0.0.1:18099/ws/
+~~~
+
+This request is not a WebSocket handshake. The backend may return 200 from its HTTP handler or another error response depending on routing; it must not be mistaken for a successful WebSocket connection.
+
+Follow-up experiments:
+
+1. Change the Nginx location to /socket/ while still calling /ws/: observe 404 or another route.
+2. Temporarily remove proxy_set_header Upgrade and Connection: observe the backend failing to upgrade.
+3. Set a very short proxy_read_timeout and temporarily disable backend heartbeats: idle connections may close.
+4. Stop the backend after handshake: the active session drops; Nginx does not automatically move the tunnel to another peer.
+5. Restore valid configuration, check nginx -t, and reload.
+
+Never stop backends or alter timeouts on production services to reproduce errors. Keep the lab bound strictly to localhost.
+
+### 13.6. Lab Limitations
+
+- Uses only one backend and one localhost Nginx listener; does not benchmark connection scale.
+- Uses the ws library; specific browser/client behavior may differ.
+- Curl tests the handshake, not frame exchange or close behavior.
+- Does not simulate CDNs, firewalls, load balancers, or public Internet TLS/WSS.
+- Testing upstream WSS requires adding certificates, CA trust, and dedicated proxy_ssl_* settings.
+
+## 14. Securing WebSocket Through a Reverse Proxy
+
+### 14.1. Expose Only Necessary Endpoints
+
+Route only explicit WebSocket paths such as /ws/. Never build dynamic proxy_pass targets directly from client URLs. Letting clients pick target hosts can create SSRF/open-proxy vulnerabilities into internal networks.
+
+### 14.2. Validate Origin and Identity
+
+Backends must authenticate cookies/tokens/sessions and check Origin against an allowlist where appropriate. Origin does not replace authentication because non-browser clients can set it arbitrarily. For cookies, pay attention to SameSite, Secure, and session lifetimes.
+
+### 14.3. Connection and Message Limits
+
+WebSockets are long-lived connections. Applications must bound:
+
+- Concurrent connections per user/tenant.
+- Message size and message rate.
+- Subscription/channel counts and room counts.
+- Inactivity duration.
+- Reconnect attempts within a time window.
+
+Nginx can limit connections via appropriate modules/configs, yet cannot inspect user IDs or message rates inside WebSocket frames. Business quotas must be enforced in the application.
+
+### 14.4. Do Not Trust Client-Supplied Headers
+
+X-Forwarded-For, X-Forwarded-Proto, and custom headers must be generated at trusted proxies. If Nginx sits behind an LB, configure realip strictly for trusted proxy ranges. Never let clients spoof origin IPs to bypass ACLs or quotas.
+
+### 14.5. TLS and Frame Data
+
+Use wss:// for clients over untrusted networks. If Nginx forwards plaintext to the backend, restrict the network path and evaluate risk; for sensitive data, consider upstream TLS/mTLS and certificate verification. Never log frames, tokens, or cookies unnecessarily.
+
+## 15. Symptom-Driven Diagnostic Workflow Table
+
+| Symptom | First Evidence | Layer to Inspect |
+| --- | --- | --- |
+| Browser does not initiate WS request | Console, JavaScript, URL scheme | Frontend application/DNS/TLS |
+| Handshake returns 400 | Request/response headers and backend logs | Handshake format, key/version, middleware |
+| Handshake returns 403 | Origin, cookie, Authorization | Origin policy, authentication/authorization |
+| Handshake returns 404 | Request URI, server_name, location, backend path | Virtual host and URI mapping |
+| Handshake returns 426 | Upgrade headers and server protocol expectations | proxy_http_version, Upgrade, Connection |
+| Handshake returns 200 | Does the backend process Upgrade? | Route/middleware, header forwarding |
+| Handshake returns 502 | Error log and upstream_addr | DNS, TCP, TLS, backend process |
+| Handshake returns 504 | Connect/read timeouts | Network, backend saturation, timeouts |
+| Returns 101 then closes immediately | Close event, first frame, app logs | Subprotocol, auth, backend exception |
+| Closes after ~60s idle | Heartbeat and proxy_read_timeout | Nginx/intermediary timeouts |
+| Only one backend errors | upstream_addr and node certificate/health | Pool consistency |
+| Fails after deploy | Shutdown timestamps, drain, reconnect burst | Rollout, graceful shutdown, client backoff |
+| Fails only through CDN | Headers, idle timeout, CDN WebSocket support | Each hop along the path |
+| Fails when client switches network | TCP reconnect and session resume | Client reconnect/state recovery |
+
+An effective workflow:
+
+1. Record URL, timestamp, client, backend, and correlation ID.
+2. Verify whether the handshake reaches Nginx.
+3. Confirm the request carries valid Upgrade/Connection headers.
+4. Determine whether response status is 101 or an error code.
+5. If not 101, check route/auth/DNS/TCP/TLS/backend.
+6. If 101, determine disconnect timing and which data direction went idle.
+7. Compare the shortest timeout across all hops against the heartbeat interval.
+8. Read close codes on client/backend and log connection duration.
+9. Identify the chosen backend; never assume retries can migrate a tunnel.
+10. Change one setting in staging and re-test both handshake and long sessions.
+
+## 16. Common Misconceptions
+
+### 16.1. Only proxy_pass Is Needed for WebSocket to Work
+
+False. Nginx needs HTTP/1.1 upstream and explicit Upgrade/Connection forwarding. Without them, backends may return plain HTTP responses instead of 101.
+
+### 16.2. Status 200 Means the Handshake Succeeded
+
+False. A classic WebSocket handshake requires 101 Switching Protocols and valid response headers.
+
+### 16.3. Frontend HTTPS Automatically Protects the Backend
+
+False. The Nginx → backend hop can be plaintext HTTP or separate TLS. If using upstream HTTPS, verify certificates per policy.
+
+### 16.4. keepalive_timeout Governs WebSocket Lifetime
+
+False. That is the timeout for idle client HTTP connections. After 101, the WebSocket tunnel has its own I/O timeouts and idle policy.
+
+### 16.5. proxy_read_timeout Is Total Session Lifetime
+
+False. It is the wait interval between consecutive reads from upstream. Periodic heartbeats can keep a session alive longer than the timeout value.
+
+### 16.6. TCP Keepalive Equals WebSocket Ping
+
+False. TCP keepalive belongs to kernel/sockets; Ping/Pong are WebSocket-layer frames checking peer responsiveness per protocol.
+
+### 16.7. Nginx Can Switch Backends After 101
+
+False. The tunnel is bound to the backend. When a backend dies, clients must reconnect and the application must restore state.
+
+### 16.8. CORS Automatically Secures WebSocket
+
+False. WebSocket requires proper Origin policies and authentication; Access-Control-Allow-Origin does not replace handshake checks.
+
+## 17. Operations Checklist for WebSocket Through Nginx
+
+1. Confirm whether clients use ws:// or wss:// and verify exact endpoint/path.
+2. Verify Nginx frontend has valid TLS/certificates when using wss://.
+3. Place Connection map and Upgrade forwarding in the proper http context.
+4. Use proxy_http_version 1.1 for classic HTTP/1.1 handshakes.
+5. Check proxy_pass URI and expected backend path.
+6. Configure Host, forwarded headers, and upstream SNI per service contract.
+7. If upstream uses HTTPS, verify CA, SAN, SNI, and certificate expiry.
+8. Validate Origin, cookies/tokens, authentication, and subprotocols before 101.
+9. Verify 101 response with valid Upgrade/Connection/Sec-WebSocket-Accept.
+10. Set proxy_read_timeout/proxy_send_timeout around heartbeats and idle timeouts across every hop.
+11. Implement Ping/Pong and close behavior on client/backend.
+12. Monitor active connections, worker_connections, file descriptors, memory, and backend capacity.
+13. Design least_conn/weights, session state, and reconnect/resume for backend changes.
+14. Do not expect proxy_next_upstream to shift an open tunnel to another peer.
+15. Log status, upstream_addr, upstream_status, connection duration, and application close codes.
+16. Test valid handshakes, failed handshakes, idle disconnects, and backend restarts in staging.
+17. Use jitter/backoff on reconnects to prevent reconnect storms.
+18. Review Origin, auth, message size/rate limits, and network egress.
+
+## 18. Practice Exercises
+
+### Scenario A — Nginx Returns 200 Instead of 101
+
+The client sends GET /ws/ with Upgrade: websocket, yet the response is 200 OK. The backend works normally when called directly.
+
+**Task:** check proxy_http_version, Upgrade, Connection, location, and backend route. Why is Connection a hop-by-hop header and not automatically forwarded like Host?
+
+### Scenario B — 404 Due to a Trailing Slash
+
+The backend accepts only /ws/, while Nginx uses location /ws/ and proxy_pass http://websocket_pool/.
+
+**Task:** predict the URI received by the backend, fix proxy_pass to preserve the original path, and verify in backend logs.
+
+### Scenario C — Handshake Returns 403
+
+A browser from https://evil.example opens a WebSocket to app.example.test. The backend uses a valid session cookie yet does not verify Origin.
+
+**Task:** analyze Cross-Site WebSocket Hijacking, design an Origin allowlist, and explain why Origin does not replace authentication.
+
+### Scenario D — 101 Then Closes After 60 Seconds
+
+WebSocket works immediately after opening, yet always closes near 60 seconds without messages. Nginx uses default proxy_read_timeout.
+
+**Task:** explain the interval between reads, design a ~20–30 second Ping/Pong, and check CDN/LB idle timeouts. Why is keepalive_timeout not the primary directive here?
+
+### Scenario E — Backend Restart
+
+One backend node holding 5,000 WebSocket sessions is restarted. Nginx has two other backends in the pool.
+
+**Task:** explain why existing tunnels do not auto-migrate peers, and design close codes/reconnect jitter, session store, and resume/replay.
+
+### Scenario F — Only One Node Returns 502
+
+A pool has three backends; only node B uses an expired certificate under proxy_pass https://. Errors happen intermittently.
+
+**Task:** use upstream_addr, error log, openssl s_client with SNI, and hostname verification to isolate the node; propose fixing the certificate and draining the node from the pool.
+
+### Scenario G — Uneven Session Distribution
+
+Round robin distributes new connections evenly, yet backend A holds three times as many active WebSockets as backend B because A's sessions live longer.
+
+**Task:** explain the difference between new connections and active sessions; evaluate least_conn, weights, session affinity, and per-message workload.
+
+### Scenario H — Measuring Capacity
+
+Nginx has 4 workers and worker_connections 4096. Each proxied WebSocket holds one client socket and one upstream socket.
+
+**Task:** calculate a preliminary theoretical ceiling if all slots served only WebSockets; then name at least five factors making real capacity lower. Never treat the division result as a production guarantee.
+
+### Scenario I — Handshake Lab
+
+Stand up the Node.js echo server and Nginx per Section 13. Call with a curl handshake and then websocat/wscat. Omit Upgrade headers, change location, and lower proxy_read_timeout to observe each failure.
+
+**Task:** record status, error log, upstream status, lifetime, and close behavior for each experiment; restore valid config after testing.
+
+### Self-Check Questions
+
+1. Which HTTP method and status does a classic WebSocket handshake use?
+2. What roles do Sec-WebSocket-Key and Sec-WebSocket-Accept play?
+3. Why must Nginx forward both Upgrade and Connection?
+4. What problem does map $http_upgrade solve?
+5. Which hop does proxy_http_version 1.1 affect?
+6. How does a trailing slash on proxy_pass affect the URI?
+7. How do Host and Origin differ?
+8. Why does CORS not replace WebSocket Origin validation?
+9. What error categories can statuses 200/404/426/502 indicate?
+10. When is a handshake considered successful?
+11. Does proxy_read_timeout measure total WebSocket lifetime or the idle gap between reads?
+12. Distinguish TCP keepalive from WebSocket Ping/Pong.
+13. Why can an open WebSocket session not be load balanced per message?
+14. What advantages and limitations does least_conn have for long-lived sessions?
+15. When can upstream retries still help, and when can a tunnel not be migrated?
+16. When is an Nginx access log typically written for a long tunnel?
+17. Why are access logs insufficient to reveal WebSocket close codes?
+18. At least how many sockets does each proxied WebSocket session typically occupy on Nginx?
+19. Which OS/worker limits should be watched when raising concurrent session counts?
+20. Why do client reconnects require backoff and jitter?
+
+**Conclusion:** WebSocket handshakes through Nginx require proper **HTTP/1.1 Upgrade, Connection, and a 101 response**; thereafter the session becomes a bidirectional tunnel bound to one backend. When handshakes fail, check routes, headers, Origin/auth, DNS, TCP, and TLS. When 101 succeeds yet disconnects occur, focus on heartbeats, proxy_read_timeout, per-hop timeouts, backend restarts, and connection resources. Nginx does not move an open tunnel to another backend; resilience must be built via reconnects, backoff, shared state, and resume logic in clients and applications.

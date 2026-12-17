@@ -479,3 +479,4 @@ menu:
   - Reading performance profiles and stack traces to locate bottlenecks or waits
   - Simulating missing dependencies, permission errors, and quota exhaustion
   - Recording shutdown sequences, exit codes, and cleanup of a sample program
+status: TRANSLATE
